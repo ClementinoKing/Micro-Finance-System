@@ -1,0 +1,637 @@
+import { supabase } from './supabase';
+import type { Client } from './clients';
+import type { LoanProduct } from './loanProducts';
+
+export interface LoanApplication {
+  id: string;
+  application_number: string;
+  client_id: string;
+  product_id: string;
+  amount: number;
+  term: number;
+  interest_rate: number;
+  processing_fee: number;
+  monthly_payment: number;
+  total_interest: number;
+  total_amount: number;
+  employee_number: string | null;
+  national_id: string | null;
+  psm_verified: boolean | null;
+  payroll_deduction: boolean | null;
+  employer_id: string | null;
+  disbursement_destination: string | null;
+  collateral_type: string | null;
+  collateral_value: number | null;
+  group_deposit: number | null;
+  status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  approved_at: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  submitted_by_user_id: string | null;
+  reviewed_by_user_id: string | null;
+  approved_by_user_id: string | null;
+  rejected_by_user_id: string | null;
+  referred_by_agent_id: string | null;
+  notes: string | null;
+  internal_notes: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  // Joined data
+  client?: Client;
+  product?: LoanProduct;
+}
+
+export interface LoanApplicationWithRelations extends LoanApplication {
+  client: Client;
+  product: LoanProduct;
+}
+
+export interface CreateLoanApplicationData {
+  client_id: string;
+  product_id: string;
+  amount: number;
+  term: number;
+  interest_rate: number;
+  processing_fee: number;
+  monthly_payment: number;
+  total_interest: number;
+  total_amount: number;
+  employee_number?: string | null;
+  national_id?: string | null;
+  psm_verified?: boolean | null;
+  payroll_deduction?: boolean | null;
+  employer_id?: string | null;
+  disbursement_destination?: string | null;
+  collateral_type?: string | null;
+  collateral_value?: number | null;
+  group_deposit?: number | null;
+  status?: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
+  referred_by_agent_id?: string | null;
+  notes?: string | null;
+  internal_notes?: string | null;
+}
+
+export interface UpdateLoanApplicationData {
+  client_id?: string;
+  product_id?: string;
+  amount?: number;
+  term?: number;
+  interest_rate?: number;
+  processing_fee?: number;
+  monthly_payment?: number;
+  total_interest?: number;
+  total_amount?: number;
+  employee_number?: string | null;
+  national_id?: string | null;
+  psm_verified?: boolean | null;
+  payroll_deduction?: boolean | null;
+  employer_id?: string | null;
+  disbursement_destination?: string | null;
+  collateral_type?: string | null;
+  collateral_value?: number | null;
+  group_deposit?: number | null;
+  status?: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
+  referred_by_agent_id?: string | null;
+  notes?: string | null;
+  internal_notes?: string | null;
+  rejection_reason?: string | null;
+}
+
+export interface LoanApplicationStatusHistory {
+  id: string;
+  application_id: string;
+  status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
+  changed_by_user_id: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+/**
+ * Generate a unique application number (format: APP-YYYY-NNNN)
+ */
+async function generateApplicationNumber(): Promise<string> {
+  const year = new Date().getFullYear();
+  const prefix = `APP-${year}-`;
+  
+  // Get the latest application number for this year
+  const { data, error } = await supabase
+    .from('loan_applications')
+    .select('application_number')
+    .like('application_number', `${prefix}%`)
+    .order('application_number', { ascending: false })
+    .limit(1);
+
+  if (error || !data || data.length === 0) {
+    return `${prefix}0001`;
+  }
+
+  const lastNumber = data[0].application_number;
+  const lastSequence = parseInt(lastNumber.split('-')[2] || '0', 10);
+  const nextSequence = (lastSequence + 1).toString().padStart(4, '0');
+
+  return `${prefix}${nextSequence}`;
+}
+
+/**
+ * Fetch all loan applications with client and product data (excluding soft-deleted)
+ */
+export async function fetchLoanApplications(): Promise<{
+  data: LoanApplicationWithRelations[] | null;
+  error: any;
+}> {
+  try {
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .select(`
+        *,
+        client:clients(*),
+        product:loan_products(*)
+      `)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Type the data properly
+    const typedData = (data || []).map((item: any) => ({
+      ...item,
+      client: item.client as Client,
+      product: item.product as LoanProduct,
+    })) as LoanApplicationWithRelations[];
+
+    return { data: typedData, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Fetch a single loan application by ID with all relations
+ */
+export async function fetchLoanApplication(
+  id: string
+): Promise<{ data: LoanApplicationWithRelations | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .select(`
+        *,
+        client:clients(*),
+        product:loan_products(*)
+      `)
+      .eq('id', id)
+      .is('deleted_at', null)
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    const typedData = {
+      ...data,
+      client: data.client as Client,
+      product: data.product as LoanProduct,
+    } as LoanApplicationWithRelations;
+
+    return { data: typedData, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Create a new loan application
+ * Auto-generates application_number and sets status to draft
+ */
+export async function createLoanApplication(
+  applicationData: CreateLoanApplicationData
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    // Get the current authenticated user
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Generate application number
+    const application_number = await generateApplicationNumber();
+
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .insert({
+        ...applicationData,
+        application_number,
+        status: applicationData.status || 'draft',
+      })
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Create initial status history entry
+    if (data) {
+      await createStatusHistory(data.id, 'draft', user.id, 'Application created');
+    }
+
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Update a loan application
+ */
+export async function updateLoanApplication(
+  id: string,
+  applicationData: UpdateLoanApplicationData
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    // Filter out undefined values
+    const updateData: Record<string, any> = {
+      updated_at: new Date().toISOString(),
+    };
+
+    Object.keys(applicationData).forEach((key) => {
+      const value = (applicationData as any)[key];
+      if (value !== undefined) {
+        updateData[key] = value;
+      }
+    });
+
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update(updateData)
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Soft delete a loan application
+ */
+export async function deleteLoanApplication(id: string): Promise<{ error: any }> {
+  try {
+    const { error } = await supabase
+      .from('loan_applications')
+      .update({
+        deleted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .is('deleted_at', null);
+
+    return { error };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/**
+ * Create a status history entry
+ */
+export async function createStatusHistory(
+  application_id: string,
+  status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled',
+  changed_by_user_id: string | null,
+  notes?: string | null
+): Promise<{ data: LoanApplicationStatusHistory | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('loan_application_status_history')
+      .insert({
+        application_id,
+        status,
+        changed_by_user_id,
+        notes: notes || null,
+      })
+      .select()
+      .single();
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Submit an application (draft -> submitted)
+ * Step 2 of lifecycle: loan_application status moves (submitted → under_review)
+ * Optionally auto-assigns to a credit officer based on loan type
+ */
+export async function submitApplication(
+  id: string,
+  autoAssignReviewer: boolean = false
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Update application status
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update({
+        status: 'submitted',
+        submitted_at: new Date().toISOString(),
+        submitted_by_user_id: user.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Create status history
+    if (data) {
+      await createStatusHistory(data.id, 'submitted', user.id, 'Application submitted');
+      
+      // Auto-assign to reviewer if enabled
+      if (autoAssignReviewer && data.product_id) {
+        // Fetch product to get loan type
+        const { data: product } = await supabase
+          .from('loan_products')
+          .select('type')
+          .eq('id', data.product_id)
+          .single();
+        
+        if (product) {
+          // Find available credit officer for this loan type
+          const { data: reviewer } = await supabase
+            .from('users')
+            .select('id')
+            .eq('role', 'credit_officer')
+            .eq('credit_officer_loan_type', product.type)
+            .eq('status', 'active')
+            .is('deleted_at', null)
+            .limit(1)
+            .single();
+          
+          if (reviewer) {
+            await reviewApplication(data.id, reviewer.id);
+          }
+        }
+      }
+    }
+
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Assign reviewer and move to under_review (submitted -> under_review)
+ */
+export async function reviewApplication(
+  id: string,
+  reviewer_id: string
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Update application status
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update({
+        status: 'under_review',
+        reviewed_at: new Date().toISOString(),
+        reviewed_by_user_id: reviewer_id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Create status history
+    if (data) {
+      await createStatusHistory(data.id, 'under_review', reviewer_id, 'Application under review');
+    }
+
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Approve an application (under_review -> approved)
+ */
+export async function approveApplication(
+  id: string
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Update application status
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update({
+        status: 'approved',
+        approved_at: new Date().toISOString(),
+        approved_by_user_id: user.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Create status history
+    if (data) {
+      await createStatusHistory(data.id, 'approved', user.id, 'Application approved');
+    }
+
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Reject an application (under_review -> rejected)
+ */
+export async function rejectApplication(
+  id: string,
+  rejection_reason: string
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Update application status
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update({
+        status: 'rejected',
+        rejected_at: new Date().toISOString(),
+        rejected_by_user_id: user.id,
+        rejection_reason,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Create status history
+    if (data) {
+      await createStatusHistory(data.id, 'rejected', user.id, `Application rejected: ${rejection_reason}`);
+    }
+
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Cancel an application (any status -> cancelled)
+ */
+export async function cancelApplication(
+  id: string,
+  reason?: string
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Update application status
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update({
+        status: 'cancelled',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Create status history
+    if (data) {
+      await createStatusHistory(data.id, 'cancelled', user.id, reason || 'Application cancelled');
+    }
+
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Fetch status history for an application
+ */
+export async function fetchApplicationStatusHistory(
+  application_id: string
+): Promise<{ data: LoanApplicationStatusHistory[] | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('loan_application_status_history')
+      .select('*')
+      .eq('application_id', application_id)
+      .order('created_at', { ascending: true });
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Calculate loan terms (monthly payment, total interest, total amount)
+ * Using simple interest calculation for now
+ */
+export function calculateLoanTerms(
+  amount: number,
+  term: number,
+  interest_rate: number,
+  processing_fee: number
+): {
+  monthly_payment: number;
+  total_interest: number;
+  total_amount: number;
+} {
+  // Simple interest calculation: I = P * R * T
+  // Where P = Principal, R = Rate (monthly), T = Time (months)
+  const monthly_rate = interest_rate / 100 / 12;
+  const total_interest = amount * monthly_rate * term;
+  const total_amount = amount + total_interest + processing_fee;
+  const monthly_payment = total_amount / term;
+
+  return {
+    monthly_payment: Math.round(monthly_payment * 100) / 100,
+    total_interest: Math.round(total_interest * 100) / 100,
+    total_amount: Math.round(total_amount * 100) / 100,
+  };
+}
+

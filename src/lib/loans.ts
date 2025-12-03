@@ -1,0 +1,626 @@
+import { supabase } from './supabase';
+import type { Client } from './clients';
+import type { LoanProduct } from './loanProducts';
+import type { LoanApplication } from './loanApplications';
+import { generateRepaymentSchedules } from './repaymentSchedules';
+import { createDisbursementJournal, postJournal } from './financialJournal';
+import { sendDelinquencyNotifications } from './collections';
+
+export interface Loan {
+  id: string;
+  loan_number: string;
+  application_id: string;
+  client_id: string;
+  product_id: string;
+  principal_amount: number;
+  interest_rate: number;
+  processing_fee: number;
+  total_interest: number;
+  total_amount: number;
+  monthly_payment: number;
+  term_months: number;
+  interest_method: 'simple_compound' | 'true_compound' | 'reducing_balance';
+  repayment_start_delay: number;
+  application_date: string;
+  approved_date: string | null;
+  disbursement_date: string | null;
+  start_date: string | null;
+  maturity_date: string | null;
+  next_payment_date: string | null;
+  last_payment_date: string | null;
+  status: 'pending' | 'active' | 'completed' | 'defaulted' | 'written_off' | 'cancelled';
+  total_paid: number;
+  principal_paid: number;
+  interest_paid: number;
+  outstanding_principal: number;
+  outstanding_interest: number;
+  total_outstanding: number;
+  days_overdue: number;
+  payments_made: number;
+  payments_remaining: number;
+  disbursement_method: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque' | null;
+  disbursement_account: string | null;
+  disbursement_reference: string | null;
+  approved_by_user_id: string | null;
+  disbursed_by_user_id: string | null;
+  referred_by_agent_id: string | null;
+  notes: string | null;
+  internal_notes: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  // Joined data
+  client?: Client;
+  product?: LoanProduct;
+  application?: LoanApplication;
+}
+
+export interface LoanWithRelations extends Loan {
+  client: Client;
+  product: LoanProduct;
+  application: LoanApplication;
+}
+
+/**
+ * Fetch all loans with relations (excluding soft-deleted)
+ * Uses regular supabase client - RLS policies handle permissions
+ */
+export async function fetchLoans(): Promise<{
+  data: LoanWithRelations[] | null;
+  error: any;
+}> {
+  try {
+    const { data, error } = await supabase
+      .from('loans')
+      .select(`
+        *,
+        client:clients(*),
+        product:loan_products(*),
+        application:loan_applications(*)
+      `)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Type the data properly
+    const typedData = (data || []).map((item: any) => ({
+      ...item,
+      client: item.client as Client,
+      product: item.product as LoanProduct,
+      application: item.application as LoanApplication,
+    })) as LoanWithRelations[];
+
+    return { data: typedData, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Fetch a single loan by ID with all relations
+ */
+export async function fetchLoan(
+  id: string
+): Promise<{ data: LoanWithRelations | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('loans')
+      .select(`
+        *,
+        client:clients(*),
+        product:loan_products(*),
+        application:loan_applications(*)
+      `)
+      .eq('id', id)
+      .is('deleted_at', null)
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    const typedData = {
+      ...data,
+      client: data.client as Client,
+      product: data.product as LoanProduct,
+      application: data.application as LoanApplication,
+    } as LoanWithRelations;
+
+    return { data: typedData, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Generate a unique loan number (format: LOAN-YYYY-NNNN)
+ */
+async function generateLoanNumber(): Promise<string> {
+  const year = new Date().getFullYear();
+  const prefix = `LOAN-${year}-`;
+  
+  const { data, error } = await supabase
+    .from('loans')
+    .select('loan_number')
+    .like('loan_number', `${prefix}%`)
+    .order('loan_number', { ascending: false })
+    .limit(1);
+
+  if (error || !data || data.length === 0) {
+    return `${prefix}0001`;
+  }
+
+  const lastNumber = data[0].loan_number;
+  const lastSequence = parseInt(lastNumber.split('-')[2] || '0', 10);
+  const nextSequence = (lastSequence + 1).toString().padStart(4, '0');
+
+  return `${prefix}${nextSequence}`;
+}
+
+/**
+ * Calculate dates for loan
+ */
+function calculateLoanDates(
+  applicationDate: string,
+  termMonths: number,
+  repaymentStartDelay: number
+): {
+  startDate: string;
+  maturityDate: string;
+  nextPaymentDate: string;
+} {
+  const appDate = new Date(applicationDate);
+  const startDate = new Date(appDate);
+  startDate.setDate(startDate.getDate() + repaymentStartDelay);
+  
+  const maturityDate = new Date(startDate);
+  maturityDate.setMonth(maturityDate.getMonth() + termMonths);
+  
+  const nextPaymentDate = new Date(startDate);
+  nextPaymentDate.setMonth(nextPaymentDate.getMonth() + 1);
+
+  return {
+    startDate: startDate.toISOString().split('T')[0],
+    maturityDate: maturityDate.toISOString().split('T')[0],
+    nextPaymentDate: nextPaymentDate.toISOString().split('T')[0],
+  };
+}
+
+/**
+ * Create a loan from an approved application
+ * Step 3 of lifecycle: Approval & creation of loan
+ * - Creates loans row
+ * - Generates repayment_schedules
+ * - Creates financial_journal entry for disbursement
+ */
+export async function createLoanFromApplication(
+  applicationId: string
+): Promise<{ data: Loan | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+      return { data: null, error: { message: 'User not authenticated' } };
+    }
+
+    // 1. Fetch the approved application
+    const { data: application, error: appError } = await supabase
+      .from('loan_applications')
+      .select('*')
+      .eq('id', applicationId)
+      .eq('status', 'approved')
+      .is('deleted_at', null)
+      .single();
+
+    if (appError || !application) {
+      return { data: null, error: { message: 'Application not found or not approved' } };
+    }
+
+    // 2. Generate loan_number
+    const loan_number = await generateLoanNumber();
+
+    // 3. Fetch product to get interest_method and repayment_start_delay
+    const { data: product } = await supabase
+      .from('loan_products')
+      .select('interest_method, repayment_start_delay')
+      .eq('id', application.product_id)
+      .single();
+
+    const repaymentStartDelay = product?.repayment_start_delay || 1;
+    const interestMethod = (product?.interest_method || 'simple_compound') as 'simple_compound' | 'true_compound' | 'reducing_balance';
+
+    // 4. Calculate dates
+    const dates = calculateLoanDates(
+      application.created_at,
+      application.term,
+      repaymentStartDelay
+    );
+
+    // 5. Create loan record
+    const loanData = {
+      loan_number,
+      application_id: application.id,
+      client_id: application.client_id,
+      product_id: application.product_id,
+      principal_amount: application.amount,
+      interest_rate: application.interest_rate,
+      processing_fee: application.processing_fee,
+      total_interest: application.total_interest,
+      total_amount: application.total_amount,
+      monthly_payment: application.monthly_payment,
+      term_months: application.term,
+      interest_method: interestMethod,
+      repayment_start_delay: repaymentStartDelay,
+      application_date: application.created_at.split('T')[0],
+      approved_date: application.approved_at?.split('T')[0] || new Date().toISOString().split('T')[0],
+      start_date: dates.startDate,
+      maturity_date: dates.maturityDate,
+      next_payment_date: dates.nextPaymentDate,
+      status: 'pending',
+      outstanding_principal: application.amount,
+      outstanding_interest: application.total_interest,
+      total_outstanding: application.total_amount,
+      payments_remaining: application.term,
+      approved_by_user_id: application.approved_by_user_id,
+      referred_by_agent_id: application.referred_by_agent_id,
+      notes: application.notes,
+      internal_notes: application.internal_notes,
+    };
+
+    const { data: loan, error: loanError } = await supabase
+      .from('loans')
+      .insert(loanData)
+      .select()
+      .single();
+
+    if (loanError || !loan) {
+      return { data: null, error: loanError };
+    }
+
+    // 6. Generate repayment schedules
+    const { error: scheduleError } = await generateRepaymentSchedules(
+      loan.id,
+      loan.principal_amount,
+      loan.monthly_payment,
+      loan.term_months,
+      loan.interest_rate,
+      loan.start_date!,
+      loan.interest_method
+    );
+
+    if (scheduleError) {
+      // Rollback loan creation if schedules fail
+      await supabase.from('loans').delete().eq('id', loan.id);
+      return { data: null, error: scheduleError };
+    }
+
+    // 7. Create financial journal entry for disbursement (draft, not posted yet)
+    const { error: journalError } = await createDisbursementJournal(
+      loan.id,
+      loan.principal_amount,
+      'draft' // Will be posted when disbursed
+    );
+
+    if (journalError) {
+      console.error('Failed to create disbursement journal:', journalError);
+      // Don't fail the loan creation, but log the error
+    }
+
+    return { data: loan, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Record loan disbursement
+ * Step 4 of lifecycle: Disbursement
+ * Sets disbursement method, posts journal, activates loan
+ */
+export async function disburseLoan(
+  loanId: string,
+  disbursementMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque',
+  disbursementAccount?: string,
+  disbursementReference?: string
+): Promise<{ data: Loan | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+      return { data: null, error: { message: 'User not authenticated' } };
+    }
+
+    // 0. Verify user is admin (only admins can disburse loans)
+    const { data: userProfile, error: profileError } = await supabase
+      .from('users')
+      .select('role')
+      .eq('id', user.id)
+      .is('deleted_at', null)
+      .single();
+
+    if (profileError || !userProfile || userProfile.role !== 'admin') {
+      return { data: null, error: { message: 'Only administrators can disburse loans' } };
+    }
+
+    // 1. Fetch loan to get principal amount
+    const { data: loanData, error: loanFetchError } = await supabase
+      .from('loans')
+      .select('principal_amount, status')
+      .eq('id', loanId)
+      .single();
+
+    if (loanFetchError || !loanData) {
+      return { data: null, error: { message: 'Loan not found' } };
+    }
+
+    if (loanData.status !== 'pending') {
+      return { data: null, error: { message: `Loan cannot be disbursed. Current status: ${loanData.status}` } };
+    }
+
+    // 2. Find or create the disbursement journal for this loan
+    let journalId: string | null = null;
+
+    // Try to find existing journal
+    const { data: existingJournal, error: journalQueryError } = await supabase
+      .from('financial_journal')
+      .select('id')
+      .eq('related_entity_type', 'loan')
+      .eq('related_entity_id', loanId)
+      .eq('journal_type', 'disbursement')
+      .eq('posted', false)
+      .maybeSingle();
+
+    if (journalQueryError && journalQueryError.code !== 'PGRST116') {
+      // PGRST116 is "not found" which is okay, we'll create it
+      return { data: null, error: journalQueryError };
+    }
+
+    if (existingJournal) {
+      journalId = existingJournal.id;
+    } else {
+      // Create the journal if it doesn't exist
+      const { data: newJournal, error: createJournalError } = await createDisbursementJournal(
+        loanId,
+        loanData.principal_amount,
+        'draft'
+      );
+
+      if (createJournalError || !newJournal) {
+        return { data: null, error: createJournalError || { message: 'Failed to create disbursement journal' } };
+      }
+
+      journalId = newJournal.id;
+    }
+
+    if (!journalId) {
+      return { data: null, error: { message: 'Failed to get or create disbursement journal' } };
+    }
+
+    // 3. Post the financial journal
+    const { error: postError } = await postJournal(journalId);
+    if (postError) {
+      return { data: null, error: postError };
+    }
+
+    // 3. Update loan with disbursement details and activate
+    const { data, error } = await supabase
+      .from('loans')
+      .update({
+        disbursement_date: new Date().toISOString().split('T')[0],
+        disbursement_method: disbursementMethod,
+        disbursement_account: disbursementAccount || null,
+        disbursement_reference: disbursementReference || null,
+        disbursed_by_user_id: user.id,
+        status: 'active',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', loanId)
+      .select()
+      .single();
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Update delinquency status for loans
+ * Step 6 of lifecycle: Delinquency & default
+ * Should be run periodically (daily cron job)
+ */
+export async function updateDelinquencyStatus(): Promise<{ error: any }> {
+  try {
+    const today = new Date().toISOString().split('T')[0];
+
+    // 1. Find overdue repayment schedules
+    const { data: overdueSchedules, error: scheduleError } = await supabase
+      .from('repayment_schedules')
+      .select('loan_id, due_date, payment_number, id')
+      .lt('due_date', today)
+      .in('status', ['pending', 'overdue', 'partial']);
+
+    if (scheduleError) {
+      return { error: scheduleError };
+    }
+
+    // 2. Update schedules to overdue and calculate days_overdue for loans
+    if (overdueSchedules && overdueSchedules.length > 0) {
+      const loanIds = [...new Set(overdueSchedules.map(s => s.loan_id))];
+      
+      for (const loanId of loanIds) {
+        const loanSchedules = overdueSchedules.filter(s => s.loan_id === loanId);
+        const oldestOverdue = loanSchedules.sort((a, b) => 
+          new Date(a.due_date).getTime() - new Date(b.due_date).getTime()
+        )[0];
+
+        if (oldestOverdue) {
+          const daysOverdue = Math.floor(
+            (new Date(today).getTime() - new Date(oldestOverdue.due_date).getTime()) / 
+            (1000 * 60 * 60 * 24)
+          );
+
+          // Update loan days_overdue
+          await supabase
+            .from('loans')
+            .update({
+              days_overdue: daysOverdue,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', loanId);
+
+          // Update schedules to overdue
+          await supabase
+            .from('repayment_schedules')
+            .update({
+              status: 'overdue',
+              updated_at: new Date().toISOString(),
+            })
+            .in('id', loanSchedules.map(s => s.id));
+
+          // Send notifications if overdue
+          if (daysOverdue > 0) {
+            await sendDelinquencyNotifications(loanId);
+          }
+        }
+      }
+    }
+
+    return { error: null };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/**
+ * Create loan extension request
+ * Step 7 of lifecycle: Restructuring & extensions
+ */
+export async function createExtensionRequest(
+  loanId: string,
+  newTerm: number,
+  reason: string
+): Promise<{ data: any | null; error: any }> {
+  try {
+    const { data: loan } = await supabase
+      .from('loans')
+      .select('term_months')
+      .eq('id', loanId)
+      .single();
+
+    if (!loan) {
+      return { data: null, error: { message: 'Loan not found' } };
+    }
+
+    const { data, error } = await supabase
+      .from('loan_extension_requests')
+      .insert({
+        loan_id: loanId,
+        original_term: loan.term_months,
+        new_term: newTerm,
+        reason,
+        status: 'pending',
+        requested_date: new Date().toISOString().split('T')[0],
+      })
+      .select()
+      .single();
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Approve extension and regenerate schedules
+ * Step 7 of lifecycle: Restructuring & extensions
+ */
+export async function approveExtension(
+  extensionRequestId: string
+): Promise<{ data: Loan | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+      return { data: null, error: { message: 'User not authenticated' } };
+    }
+
+    // 1. Fetch extension request
+    const { data: request } = await supabase
+      .from('loan_extension_requests')
+      .select('*')
+      .eq('id', extensionRequestId)
+      .eq('status', 'pending')
+      .single();
+
+    if (!request) {
+      return { data: null, error: { message: 'Extension request not found' } };
+    }
+
+    // 2. Update extension request
+    await supabase
+      .from('loan_extension_requests')
+      .update({
+        status: 'approved',
+        approved_date: new Date().toISOString().split('T')[0],
+        approved_by_user_id: user.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', extensionRequestId);
+
+    // 3. Fetch loan
+    const { data: loan } = await supabase
+      .from('loans')
+      .select('*')
+      .eq('id', request.loan_id)
+      .single();
+
+    if (!loan) {
+      return { data: null, error: { message: 'Loan not found' } };
+    }
+
+    // 4. Delete existing unpaid schedules
+    await supabase
+      .from('repayment_schedules')
+      .delete()
+      .eq('loan_id', loan.id)
+      .in('status', ['pending', 'overdue']);
+
+    // 5. Regenerate schedules with new term
+    const remainingPayments = request.new_term - loan.payments_made;
+    const { error: scheduleError } = await generateRepaymentSchedules(
+      loan.id,
+      loan.outstanding_principal,
+      loan.monthly_payment,
+      remainingPayments,
+      loan.interest_rate,
+      loan.next_payment_date || new Date().toISOString().split('T')[0],
+      loan.interest_method
+    );
+
+    if (scheduleError) {
+      return { data: null, error: scheduleError };
+    }
+
+    // 6. Update loan
+    const newMaturityDate = new Date(loan.maturity_date || new Date());
+    newMaturityDate.setMonth(newMaturityDate.getMonth() + (request.new_term - request.original_term));
+
+    const { data: updatedLoan, error: updateError } = await supabase
+      .from('loans')
+      .update({
+        term_months: request.new_term,
+        maturity_date: newMaturityDate.toISOString().split('T')[0],
+        payments_remaining: remainingPayments,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', loan.id)
+      .select()
+      .single();
+
+    return { data: updatedLoan, error: updateError };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
