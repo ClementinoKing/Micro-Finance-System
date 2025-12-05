@@ -1,0 +1,1039 @@
+import { useState, useEffect } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  ArrowLeft,
+  CreditCard,
+  User,
+  DollarSign,
+  Calendar,
+  Clock,
+  AlertCircle,
+  FileText,
+  CheckCircle,
+  XCircle,
+  TrendingUp,
+  TrendingDown,
+  Receipt,
+  Percent,
+  CalendarDays,
+  Target,
+  Wallet,
+  Building2,
+  Phone,
+  Mail,
+  Info,
+  BarChart3,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import type { LoanWithRelations } from '@/lib/loans';
+import {
+  fetchLoan,
+  disburseLoan,
+} from '@/lib/loans';
+import { fetchRepaymentSchedules, type RepaymentSchedule } from '@/lib/repaymentSchedules';
+import { useAuth } from '@/contexts/AuthContext';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { Loader } from '@/components/ui/Loader';
+import { toast } from '@/lib/toast';
+import { DisbursementModal } from '@/components/DisbursementModal';
+
+export default function LoanDetail() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { userProfile } = useAuth();
+  const [loan, setLoan] = useState<LoanWithRelations | null>(null);
+  const [schedules, setSchedules] = useState<RepaymentSchedule[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingSchedules, setLoadingSchedules] = useState(false);
+  const [isDisbursementModalOpen, setIsDisbursementModalOpen] = useState(false);
+  const [isDisbursing, setIsDisbursing] = useState(false);
+
+  useEffect(() => {
+    if (id) {
+      loadLoan();
+    }
+  }, [id]);
+
+  const loadLoan = async () => {
+    if (!id) return;
+    setLoading(true);
+    try {
+      const { data, error } = await fetchLoan(id);
+      if (error) {
+        toast.error(`Failed to load loan: ${error.message || 'Unknown error'}`);
+        navigate('/loans');
+        return;
+      }
+      if (data) {
+        setLoan(data);
+        loadRepaymentSchedules(data.id);
+      }
+    } catch (error) {
+      toast.error('Failed to load loan');
+      navigate('/loans');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadRepaymentSchedules = async (loanId: string) => {
+    setLoadingSchedules(true);
+    try {
+      const { data, error } = await fetchRepaymentSchedules(loanId);
+      if (error) {
+        toast.error(`Failed to load repayment schedules: ${error.message || 'Unknown error'}`);
+      } else {
+        setSchedules(data || []);
+      }
+    } catch (error) {
+      toast.error('Failed to load repayment schedules');
+    } finally {
+      setLoadingSchedules(false);
+    }
+  };
+
+  const handleDisburse = () => {
+    setIsDisbursementModalOpen(true);
+  };
+
+  const handleDisbursementSubmit = async (data: {
+    disbursementMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque';
+    disbursementAccount?: string;
+    disbursementReference?: string;
+  }) => {
+    if (!loan) return;
+
+    setIsDisbursing(true);
+    try {
+      const { error } = await disburseLoan(
+        loan.id,
+        data.disbursementMethod,
+        data.disbursementAccount,
+        data.disbursementReference
+      );
+
+      if (error) {
+        toast.error(`Failed to disburse loan: ${error.message || 'Unknown error'}`);
+      } else {
+        await loadLoan();
+        setIsDisbursementModalOpen(false);
+        toast.success('Loan disbursed successfully');
+      }
+    } catch (error: any) {
+      toast.error(`Failed to disburse loan: ${error.message || 'Unknown error'}`);
+    } finally {
+      setIsDisbursing(false);
+    }
+  };
+
+  if (loading) {
+    return <PageLoader />;
+  }
+
+  if (!loan) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Card>
+          <CardContent className="pt-6">
+            <p className="text-destructive">Loan not found</p>
+            <Button onClick={() => navigate('/loans')} className="mt-4">
+              <ArrowLeft className="h-4 w-4 mr-2" />
+              Back to Loans
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  const canDisburse = loan.status === 'pending' && userProfile?.role === 'admin';
+
+  const getStatusBadgeClass = (status: string) => {
+    const classes: Record<string, string> = {
+      pending: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
+      active: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+      completed: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
+      defaulted: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+      written_off: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
+      cancelled: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
+    };
+    return classes[status] || 'bg-gray-100 text-gray-800';
+  };
+
+  const getStatusLabel = (status: string) => {
+    const labels: Record<string, string> = {
+      pending: 'Pending',
+      active: 'Active',
+      completed: 'Completed',
+      defaulted: 'Defaulted',
+      written_off: 'Written Off',
+      cancelled: 'Cancelled',
+    };
+    return labels[status] || status;
+  };
+
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case 'active':
+        return <CheckCircle className="h-5 w-5" />;
+      case 'completed':
+        return <CheckCircle className="h-5 w-5" />;
+      case 'defaulted':
+        return <XCircle className="h-5 w-5" />;
+      case 'pending':
+        return <Clock className="h-5 w-5" />;
+      default:
+        return <FileText className="h-5 w-5" />;
+    }
+  };
+
+  const getScheduleStatusBadge = (status: string) => {
+    const classes: Record<string, string> = {
+      pending: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
+      paid: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+      overdue: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+      partial: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
+      skipped: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
+    };
+    return classes[status] || 'bg-gray-100 text-gray-800';
+  };
+
+  const formatCurrency = (value: number) => {
+    return new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(value);
+  };
+
+  const formatDate = (dateString: string | null | undefined) => {
+    if (!dateString) return 'N/A';
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+  };
+
+  const formatDateTime = (dateString: string | null | undefined) => {
+    if (!dateString) return 'N/A';
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const paidSchedules = schedules.filter(s => s.status === 'paid').length;
+  const overdueSchedules = schedules.filter(s => s.status === 'overdue').length;
+  const pendingSchedules = schedules.filter(s => s.status === 'pending').length;
+  
+  // Calculate progress percentages
+  const paymentProgress = loan.term_months > 0 
+    ? Math.round((loan.payments_made / loan.term_months) * 100) 
+    : 0;
+  const repaymentProgress = loan.total_amount > 0 
+    ? Math.round((loan.total_paid / loan.total_amount) * 100) 
+    : 0;
+  const principalProgress = loan.principal_amount > 0 
+    ? Math.round((loan.principal_paid / loan.principal_amount) * 100) 
+    : 0;
+
+  return (
+    <div className="space-y-6 relative">
+      {/* Loading Overlay */}
+      {isDisbursing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 backdrop-blur-sm">
+          <div className="bg-background rounded-lg p-6 shadow-lg border flex flex-col items-center">
+            <div className="w-16 h-16">
+              <Loader />
+            </div>
+            <p className="text-sm text-muted-foreground mt-4 text-center">Processing disbursement...</p>
+          </div>
+        </div>
+      )}
+
+      {/* Header Section */}
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center gap-4">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => navigate('/loans')}
+            className="h-9 w-9"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <div className="flex-1">
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
+                Loan Details
+              </h1>
+              <span className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
+                getStatusBadgeClass(loan.status)
+              )}>
+                {getStatusIcon(loan.status)}
+                {getStatusLabel(loan.status)}
+              </span>
+            </div>
+            <p className="text-sm text-muted-foreground mt-1.5">
+              Loan Number: <span className="font-medium text-foreground">{loan.loan_number}</span>
+            </p>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {canDisburse && (
+            <Button
+              onClick={handleDisburse}
+              disabled={isDisbursing}
+                className="bg-green-600 hover:bg-green-700 text-white shadow-sm"
+            >
+              <CreditCard className="h-4 w-4 mr-2" />
+              Disburse Loan
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            onClick={() => navigate('/repayments')}
+              className="shadow-sm"
+          >
+            <Receipt className="h-4 w-4 mr-2" />
+            View Repayments
+          </Button>
+          </div>
+        </div>
+
+        {/* Key Metrics Summary Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <Card className="border-l-4 border-l-primary shadow-sm">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">Total Amount</CardTitle>
+              <DollarSign className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">
+                MWK {formatCurrency(loan.total_amount)}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Principal + Interest
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className={cn(
+            "border-l-4 shadow-sm",
+            loan.total_outstanding > 0 
+              ? "border-l-orange-500" 
+              : "border-l-green-500"
+          )}>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">Outstanding</CardTitle>
+              <TrendingDown className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className={cn(
+                "text-2xl font-bold",
+                loan.total_outstanding > 0 ? "text-orange-600" : "text-green-600"
+              )}>
+                MWK {formatCurrency(loan.total_outstanding)}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                {loan.total_outstanding > 0 ? "Remaining balance" : "Fully paid"}
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className="border-l-4 border-l-blue-500 shadow-sm">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">Total Paid</CardTitle>
+              <TrendingUp className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold text-green-600">
+                MWK {formatCurrency(loan.total_paid)}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                {repaymentProgress}% of total amount
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className={cn(
+            "border-l-4 shadow-sm",
+            loan.days_overdue > 0 
+              ? "border-l-red-500 bg-red-50 dark:bg-red-950/20" 
+              : "border-l-green-500"
+          )}>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">Payment Status</CardTitle>
+              {loan.days_overdue > 0 ? (
+                <AlertCircle className="h-4 w-4 text-red-600" />
+              ) : (
+                <CheckCircle className="h-4 w-4 text-green-600" />
+              )}
+            </CardHeader>
+            <CardContent>
+              <div className={cn(
+                "text-2xl font-bold",
+                loan.days_overdue > 0 ? "text-red-600" : "text-green-600"
+              )}>
+                {loan.payments_made} / {loan.term_months}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                {loan.days_overdue > 0 
+                  ? `${loan.days_overdue} days overdue` 
+                  : `${loan.payments_remaining} remaining`}
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* Main Content Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left Column - Main Details */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* Client Information Card */}
+          <Card className="shadow-sm">
+            <CardHeader className="border-b">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-primary/10">
+                  <User className="h-5 w-5 text-primary" />
+                </div>
+                <CardTitle>Client Information</CardTitle>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <User className="h-4 w-4" />
+                    Full Name
+                  </div>
+                  <div className="text-base font-semibold text-foreground">
+                    {loan.client.first_name} {loan.client.last_name}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Mail className="h-4 w-4" />
+                    Email Address
+                </div>
+                  <div className="text-base text-foreground">{loan.client.email}</div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Phone className="h-4 w-4" />
+                    Phone Number
+                  </div>
+                  <div className="text-base text-foreground">{loan.client.main_phone}</div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <CheckCircle className="h-4 w-4" />
+                    Client Status
+                  </div>
+                  <div className="text-base">
+                    <span className={cn(
+                      'inline-flex items-center rounded-full px-3 py-1 text-xs font-medium',
+                      loan.client.status === 'active'
+                        ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                        : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
+                    )}>
+                      {loan.client.status.charAt(0).toUpperCase() + loan.client.status.slice(1)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Loan Details Card */}
+          <Card className="shadow-sm">
+            <CardHeader className="border-b">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-blue-500/10">
+                  <FileText className="h-5 w-5 text-blue-600" />
+                </div>
+                <CardTitle>Loan Details</CardTitle>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Building2 className="h-4 w-4" />
+                    Product
+                  </div>
+                  <div className="text-base font-semibold text-foreground">
+                    {loan.product.name}
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    Code: {loan.product.code}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <DollarSign className="h-4 w-4" />
+                    Principal Amount
+                  </div>
+                  <div className="text-xl font-bold text-primary">
+                    MWK {formatCurrency(loan.principal_amount)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <CalendarDays className="h-4 w-4" />
+                    Term
+                  </div>
+                  <div className="text-base font-semibold text-foreground">
+                    {loan.term_months} months
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Percent className="h-4 w-4" />
+                    Interest Rate
+                  </div>
+                  <div className="text-base font-semibold text-foreground">
+                    {loan.interest_rate}% per annum
+                </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Receipt className="h-4 w-4" />
+                    Processing Fee
+                  </div>
+                  <div className="text-base text-foreground">
+                    MWK {formatCurrency(loan.processing_fee)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Wallet className="h-4 w-4" />
+                    Monthly Payment
+                  </div>
+                  <div className="text-base font-semibold text-foreground">
+                    MWK {formatCurrency(loan.monthly_payment)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <TrendingUp className="h-4 w-4" />
+                    Total Interest
+                  </div>
+                  <div className="text-base text-foreground">
+                    MWK {formatCurrency(loan.total_interest)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Target className="h-4 w-4" />
+                    Total Amount
+                  </div>
+                  <div className="text-xl font-bold text-primary">
+                    MWK {formatCurrency(loan.total_amount)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Info className="h-4 w-4" />
+                    Interest Method
+                  </div>
+                  <div className="text-base text-foreground">
+                    {loan.interest_method.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <Clock className="h-4 w-4" />
+                    Repayment Start Delay
+                  </div>
+                  <div className="text-base text-foreground">
+                    {loan.repayment_start_delay} day(s)
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Payment Summary Card */}
+          <Card className="shadow-sm">
+            <CardHeader className="border-b">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-green-500/10">
+                  <BarChart3 className="h-5 w-5 text-green-600" />
+                </div>
+                <CardTitle>Payment Summary</CardTitle>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6">
+              {/* Progress Indicators */}
+              <div className="space-y-4 mb-6">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium text-muted-foreground">Payment Progress</span>
+                    <span className="font-semibold text-foreground">{paymentProgress}%</span>
+                  </div>
+                  <div className="w-full bg-muted rounded-full h-2.5">
+                    <div 
+                      className="bg-primary h-2.5 rounded-full transition-all duration-300"
+                      style={{ width: `${paymentProgress}%` }}
+                    />
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {loan.payments_made} of {loan.term_months} payments completed
+                  </div>
+                </div>
+                
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium text-muted-foreground">Repayment Progress</span>
+                    <span className="font-semibold text-foreground">{repaymentProgress}%</span>
+                  </div>
+                  <div className="w-full bg-muted rounded-full h-2.5">
+                    <div 
+                      className="bg-green-600 h-2.5 rounded-full transition-all duration-300"
+                      style={{ width: `${repaymentProgress}%` }}
+                    />
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    MWK {formatCurrency(loan.total_paid)} of MWK {formatCurrency(loan.total_amount)} paid
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium text-muted-foreground">Principal Repayment</span>
+                    <span className="font-semibold text-foreground">{principalProgress}%</span>
+                  </div>
+                  <div className="w-full bg-muted rounded-full h-2.5">
+                    <div 
+                      className="bg-blue-600 h-2.5 rounded-full transition-all duration-300"
+                      style={{ width: `${principalProgress}%` }}
+                    />
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    MWK {formatCurrency(loan.principal_paid)} of MWK {formatCurrency(loan.principal_amount)} paid
+                  </div>
+                </div>
+              </div>
+
+              {/* Payment Details Grid */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t">
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Total Paid</div>
+                  <div className="text-lg font-bold text-green-600">
+                    MWK {formatCurrency(loan.total_paid)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Principal Paid</div>
+                  <div className="text-base font-semibold text-foreground">
+                    MWK {formatCurrency(loan.principal_paid)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Interest Paid</div>
+                  <div className="text-base font-semibold text-foreground">
+                    MWK {formatCurrency(loan.interest_paid)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Total Outstanding</div>
+                  <div className={cn(
+                    "text-lg font-bold",
+                    loan.total_outstanding > 0 ? "text-orange-600" : "text-green-600"
+                  )}>
+                    MWK {formatCurrency(loan.total_outstanding)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Outstanding Principal</div>
+                  <div className="text-base text-foreground">
+                    MWK {formatCurrency(loan.outstanding_principal)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Outstanding Interest</div>
+                  <div className="text-base text-foreground">
+                    MWK {formatCurrency(loan.outstanding_interest)}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Payments Made</div>
+                  <div className="text-base font-semibold text-foreground">
+                    {loan.payments_made} / {loan.term_months}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground">Payments Remaining</div>
+                  <div className="text-base font-semibold text-foreground">
+                    {loan.payments_remaining}
+                  </div>
+                </div>
+              </div>
+              
+              {loan.days_overdue > 0 && (
+                <div className="mt-6 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-lg">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="h-5 w-5 text-red-600 mt-0.5" />
+                    <div className="flex-1">
+                      <div className="text-sm font-semibold text-red-900 dark:text-red-100 mb-1">
+                        {loan.days_overdue} Days Overdue
+                      </div>
+                      <div className="text-xs text-red-800 dark:text-red-200">
+                        This loan has overdue payments. Please follow up with the client.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Repayment Schedules Card */}
+          <Card className="shadow-sm">
+            <CardHeader className="border-b">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-purple-500/10">
+                    <Receipt className="h-5 w-5 text-purple-600" />
+                  </div>
+                  <CardTitle>Repayment Schedule</CardTitle>
+                </div>
+                <div className="flex items-center gap-4 text-sm flex-wrap">
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-100 dark:bg-green-900/30">
+                    <div className="w-2 h-2 rounded-full bg-green-500" />
+                    <span className="font-medium text-green-800 dark:text-green-200">Paid: {paidSchedules}</span>
+                  </div>
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-yellow-100 dark:bg-yellow-900/30">
+                    <div className="w-2 h-2 rounded-full bg-yellow-500" />
+                    <span className="font-medium text-yellow-800 dark:text-yellow-200">Pending: {pendingSchedules}</span>
+                  </div>
+                  {overdueSchedules > 0 && (
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-100 dark:bg-red-900/30">
+                      <div className="w-2 h-2 rounded-full bg-red-500" />
+                      <span className="font-medium text-red-800 dark:text-red-200">Overdue: {overdueSchedules}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6">
+              {loadingSchedules ? (
+                <div className="flex flex-col items-center justify-center py-12">
+                  <Loader />
+                  <div className="text-sm text-muted-foreground mt-4">Loading schedules...</div>
+                </div>
+              ) : schedules.length === 0 ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  <Receipt className="h-12 w-12 mx-auto mb-3 opacity-50" />
+                  <p className="text-sm font-medium">No repayment schedules available</p>
+                </div>
+              ) : (
+                <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-muted/50">
+                        <TableHead className="font-semibold">Payment #</TableHead>
+                        <TableHead className="font-semibold">Due Date</TableHead>
+                        <TableHead className="text-right font-semibold">Principal</TableHead>
+                        <TableHead className="text-right font-semibold">Interest</TableHead>
+                        <TableHead className="text-right font-semibold">Total Amount</TableHead>
+                        <TableHead className="text-right font-semibold">Balance After</TableHead>
+                        <TableHead className="font-semibold">Status</TableHead>
+                        <TableHead className="font-semibold">Paid Date</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {schedules.map((schedule) => (
+                        <TableRow 
+                          key={schedule.id}
+                          className={cn(
+                            "hover:bg-muted/50 transition-colors",
+                            schedule.status === 'paid' && "bg-green-50/50 dark:bg-green-950/10",
+                            schedule.status === 'overdue' && "bg-red-50/50 dark:bg-red-950/10"
+                          )}
+                        >
+                          <TableCell className="font-medium">
+                            #{schedule.payment_number}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+                              {formatDate(schedule.due_date)}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-medium">
+                            MWK {formatCurrency(schedule.principal_amount)}
+                          </TableCell>
+                          <TableCell className="text-right font-medium">
+                            MWK {formatCurrency(schedule.interest_amount)}
+                          </TableCell>
+                          <TableCell className="text-right font-bold text-primary">
+                            MWK {formatCurrency(schedule.total_amount)}
+                          </TableCell>
+                          <TableCell className="text-right text-muted-foreground">
+                            MWK {formatCurrency(schedule.balance_after_payment)}
+                          </TableCell>
+                          <TableCell>
+                            <span className={cn(
+                              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium',
+                              getScheduleStatusBadge(schedule.status)
+                            )}>
+                              {schedule.status === 'paid' && <CheckCircle className="h-3 w-3" />}
+                              {schedule.status === 'overdue' && <XCircle className="h-3 w-3" />}
+                              {schedule.status === 'pending' && <Clock className="h-3 w-3" />}
+                              {schedule.status.charAt(0).toUpperCase() + schedule.status.slice(1)}
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {schedule.paid_date ? (
+                              <div className="flex items-center gap-2">
+                                <CheckCircle className="h-3.5 w-3.5 text-green-600" />
+                                {formatDate(schedule.paid_date)}
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Disbursement Information Card */}
+          {loan.disbursement_date && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-emerald-500/10">
+                    <CreditCard className="h-5 w-5 text-emerald-600" />
+                  </div>
+                  <CardTitle>Disbursement Information</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <Calendar className="h-4 w-4" />
+                      Disbursement Date
+                    </div>
+                    <div className="text-base font-semibold text-foreground">
+                      {formatDate(loan.disbursement_date)}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <CreditCard className="h-4 w-4" />
+                      Disbursement Method
+                    </div>
+                    <div className="text-base text-foreground">
+                      {loan.disbursement_method
+                        ? loan.disbursement_method.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())
+                        : 'N/A'}
+                    </div>
+                  </div>
+                  {loan.disbursement_account && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                        <Wallet className="h-4 w-4" />
+                        Disbursement Account
+                      </div>
+                      <div className="text-base text-foreground font-mono">{loan.disbursement_account}</div>
+                    </div>
+                  )}
+                  {loan.disbursement_reference && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                        <FileText className="h-4 w-4" />
+                        Reference Number
+                      </div>
+                      <div className="text-base text-foreground font-mono">{loan.disbursement_reference}</div>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Notes Card */}
+          {(loan.notes || loan.internal_notes) && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-amber-500/10">
+                    <FileText className="h-5 w-5 text-amber-600" />
+                  </div>
+                  <CardTitle>Notes</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="space-y-6">
+                  {loan.notes && (
+                    <div>
+                      <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-3">
+                        <User className="h-4 w-4" />
+                        Client Notes
+                      </div>
+                      <div className="text-base p-4 bg-muted/50 rounded-lg border text-foreground leading-relaxed">
+                        {loan.notes}
+                      </div>
+                    </div>
+                  )}
+                  {loan.internal_notes && (
+                    <div>
+                      <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-3">
+                        <Info className="h-4 w-4" />
+                        Internal Notes
+                      </div>
+                      <div className="text-base p-4 bg-blue-50 dark:bg-blue-950/20 rounded-lg border border-blue-200 dark:border-blue-900 text-foreground leading-relaxed">
+                        {loan.internal_notes}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+
+        {/* Right Column - Timeline & Metadata */}
+        <div className="space-y-6">
+          {/* Loan Timeline Card */}
+          <Card className="shadow-sm">
+            <CardHeader className="border-b">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-indigo-500/10">
+                  <Calendar className="h-5 w-5 text-indigo-600" />
+                </div>
+                <CardTitle>Loan Timeline</CardTitle>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6">
+              <div className="space-y-5 relative">
+                {/* Timeline line */}
+                <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-border" />
+                
+                <div className="relative pl-10 space-y-1">
+                  <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-primary border-2 border-background" />
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Application Date</div>
+                  <div className="text-sm font-medium text-foreground">{formatDate(loan.application_date)}</div>
+              </div>
+                
+              {loan.approved_date && (
+                  <div className="relative pl-10 space-y-1">
+                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-blue-500 border-2 border-background" />
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Approved Date</div>
+                    <div className="text-sm font-medium text-foreground">{formatDate(loan.approved_date)}</div>
+                </div>
+              )}
+                
+              {loan.disbursement_date && (
+                  <div className="relative pl-10 space-y-1">
+                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-green-500 border-2 border-background" />
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Disbursement Date</div>
+                    <div className="text-sm font-medium text-foreground">{formatDate(loan.disbursement_date)}</div>
+                </div>
+              )}
+                
+              {loan.start_date && (
+                  <div className="relative pl-10 space-y-1">
+                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-purple-500 border-2 border-background" />
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Start Date</div>
+                    <div className="text-sm font-medium text-foreground">{formatDate(loan.start_date)}</div>
+                </div>
+              )}
+                
+              {loan.next_payment_date && (
+                  <div className="relative pl-10 space-y-1">
+                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-orange-500 border-2 border-background animate-pulse" />
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Next Payment Date</div>
+                    <div className="text-sm font-semibold text-primary">{formatDate(loan.next_payment_date)}</div>
+                </div>
+              )}
+                
+              {loan.last_payment_date && (
+                  <div className="relative pl-10 space-y-1">
+                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-green-600 border-2 border-background" />
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Last Payment Date</div>
+                    <div className="text-sm font-medium text-foreground">{formatDate(loan.last_payment_date)}</div>
+                </div>
+              )}
+                
+                {loan.maturity_date && (
+                  <div className="relative pl-10 space-y-1">
+                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-gray-500 border-2 border-background" />
+                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Maturity Date</div>
+                    <div className="text-sm font-medium text-foreground">{formatDate(loan.maturity_date)}</div>
+                  </div>
+                )}
+                
+                <div className="relative pl-10 space-y-1 pt-4 border-t">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Last Updated</div>
+                  <div className="text-sm text-muted-foreground">{formatDateTime(loan.updated_at)}</div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Application Link Card */}
+          {loan.application && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-cyan-500/10">
+                    <FileText className="h-5 w-5 text-cyan-600" />
+                  </div>
+                  <CardTitle>Related Application</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <Link
+                  to={`/applications/${loan.application.id}`}
+                  className="inline-flex items-center gap-2 text-primary hover:text-primary/80 font-semibold hover:underline transition-colors"
+                >
+                  <FileText className="h-4 w-4" />
+                  {loan.application.application_number}
+                </Link>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      </div>
+
+      {/* Disbursement Modal */}
+      <DisbursementModal
+        isOpen={isDisbursementModalOpen}
+        onClose={() => setIsDisbursementModalOpen(false)}
+        onDisburse={handleDisbursementSubmit}
+        loan={loan}
+        isLoading={isDisbursing}
+      />
+    </div>
+  );
+}

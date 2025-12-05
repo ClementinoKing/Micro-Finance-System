@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Card,
   CardContent,
@@ -40,7 +41,6 @@ import {
 import { cn } from '@/lib/utils';
 import {
   fetchLoans,
-  fetchLoan,
   disburseLoan,
   type LoanWithRelations,
 } from '@/lib/loans';
@@ -116,6 +116,7 @@ function getStatusLabel(status: string): string {
 }
 
 export default function Loans() {
+  const navigate = useNavigate();
   const { userProfile } = useAuth();
   const [loans, setLoans] = useState<LoanWithRelations[]>([]);
   const [products, setProducts] = useState<LoanProduct[]>([]);
@@ -135,8 +136,6 @@ export default function Loans() {
   const [itemsPerPage, setItemsPerPage] = useState(10);
 
   // Modal state
-  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
-  const [viewingLoan, setViewingLoan] = useState<LoanWithRelations | null>(null);
   const [isDisbursementModalOpen, setIsDisbursementModalOpen] = useState(false);
   const [disbursingLoan, setDisbursingLoan] = useState<LoanWithRelations | null>(null);
   const [isDisbursing, setIsDisbursing] = useState(false);
@@ -324,12 +323,8 @@ export default function Loans() {
   };
 
   // Handle view
-  const handleView = async (loanId: string) => {
-    const { data } = await fetchLoan(loanId);
-    if (data) {
-      setViewingLoan(data);
-      setIsDetailModalOpen(true);
-    }
+  const handleView = (loanId: string) => {
+    navigate(`/loans/${loanId}`);
   };
 
   // Handle disburse
@@ -549,27 +544,27 @@ export default function Loans() {
                       <ArrowUpDown className="h-4 w-4" />
                     </div>
                   </TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paginatedLoans.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={10} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                       No loans found
                     </TableCell>
                   </TableRow>
                 ) : (
                   paginatedLoans.map((loan) => {
                     return (
-                      <TableRow key={loan.id}>
+                      <TableRow
+                        key={loan.id}
+                        className="cursor-pointer hover:bg-muted/50"
+                        onClick={() => handleView(loan.id)}
+                      >
                         <TableCell className="font-medium">
-                          <button
-                            className="text-primary hover:underline"
-                            onClick={() => handleView(loan.id)}
-                          >
+                          <span className="text-primary hover:underline">
                             {loan.loan_number}
-                          </button>
+                          </span>
                         </TableCell>
                         <TableCell>
                           <div>
@@ -623,29 +618,6 @@ export default function Loans() {
                           ) : (
                             <span className="text-muted-foreground">0</span>
                           )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-2">
-                            {loan.status === 'pending' && userProfile?.role === 'admin' && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => handleDisburse(loan)}
-                                title="Disburse Loan"
-                                className="text-green-600 hover:text-green-700 hover:bg-green-50"
-                              >
-                                <CreditCard className="h-4 w-4" />
-                              </Button>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleView(loan.id)}
-                              title="View Details"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -715,56 +687,6 @@ export default function Loans() {
         isLoading={isDisbursing}
       />
 
-      {/* Loan Detail Modal - Placeholder for future implementation */}
-      {isDetailModalOpen && viewingLoan && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <Card className="w-full max-w-2xl max-h-[90vh] overflow-y-auto m-4">
-            <CardHeader>
-              <CardTitle>Loan Details</CardTitle>
-              <CardDescription>{viewingLoan.loan_number}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Client</p>
-                  <p className="text-base">
-                    {viewingLoan.client.first_name} {viewingLoan.client.last_name}
-                  </p>
-                  <p className="text-sm text-muted-foreground">{viewingLoan.client.email}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Product</p>
-                  <p className="text-base">{viewingLoan.product.name}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Principal Amount</p>
-                  <p className="text-base">{formatCurrency(viewingLoan.principal_amount)}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Status</p>
-                  <span
-                    className={cn(
-                      'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                      getStatusBadgeColor(viewingLoan.status)
-                    )}
-                  >
-                    {getStatusLabel(viewingLoan.status)}
-                  </span>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Outstanding Amount</p>
-                  <p className="text-base">{formatCurrency(viewingLoan.total_outstanding)}</p>
-                </div>
-              </div>
-            </CardContent>
-            <div className="flex justify-end gap-2 p-6 border-t">
-              <Button variant="outline" onClick={() => setIsDetailModalOpen(false)}>
-                Close
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
     </div>
   );
 }

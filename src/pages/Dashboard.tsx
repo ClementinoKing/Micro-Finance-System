@@ -495,13 +495,6 @@ export default function Dashboard() {
                     <CardTitle>Important Notifications</CardTitle>
                     <CardDescription>Items requiring immediate attention</CardDescription>
                   </div>
-                  {(pendingApprovals.length > 0 || reviewAssignments.length > 0 || pendingDisbursements.length > 0 || overdueLoans.length > 0 || delinquentAccounts.length > 0) && (
-                    <Link to="/notifications">
-                      <Button variant="ghost" size="sm" className="text-xs">
-                        View All
-                      </Button>
-                    </Link>
-                  )}
                 </div>
               </CardHeader>
               <CardContent>

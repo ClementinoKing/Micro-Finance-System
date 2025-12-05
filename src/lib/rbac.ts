@@ -47,7 +47,6 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
   if (!userRole) {
     return [
       '/dashboard',
-      '/notifications',
       '/applications',
       '/clients',
       '/loans',
@@ -70,7 +69,6 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
   if (userRole === 'admin') {
     return [
       '/dashboard',
-      '/notifications',
       '/applications',
       '/clients',
       '/loans',
@@ -93,7 +91,6 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
   if (userRole === 'credit_officer') {
     return [
       '/dashboard',
-      '/notifications',
       '/applications',
       '/clients',
       '/loans',

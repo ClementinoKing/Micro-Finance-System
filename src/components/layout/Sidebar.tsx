@@ -27,7 +27,6 @@ import {
   User,
   X,
   History,
-  Bell,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -39,7 +38,6 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
-  { label: 'Notifications', path: '/notifications', icon: Bell },
   { label: 'Applications', path: '/applications', icon: FileText },
   { label: 'Clients', path: '/clients', icon: Users },
   { label: 'Loans', path: '/loans', icon: CreditCard },

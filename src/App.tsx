@@ -14,12 +14,12 @@ const ApplicationDetail = lazy(() => import('./pages/ApplicationDetail'))
 const Users = lazy(() => import('./pages/Users'))
 const Clients = lazy(() => import('./pages/Clients'))
 const Loans = lazy(() => import('./pages/Loans'))
+const LoanDetail = lazy(() => import('./pages/LoanDetail'))
 const Repayments = lazy(() => import('./pages/Repayments'))
 const Products = lazy(() => import('./pages/Products'))
 const AuditLogs = lazy(() => import('./pages/AuditLogs'))
 const Help = lazy(() => import('./pages/Help'))
 const Settings = lazy(() => import('./pages/Settings'))
-const Notifications = lazy(() => import('./pages/Notifications'))
 const Collections = lazy(() => import('./pages/Collections'))
 const Accounting = lazy(() => import('./pages/Accounting'))
 const Reconciliation = lazy(() => import('./pages/Reconciliation'))
@@ -145,6 +145,18 @@ function App() {
           }
         />
         <Route
+          path="/loans/:id"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <LoanDetail />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/repayments"
           element={
             <ProtectedRoute>
@@ -211,18 +223,6 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Settings />
-                </Suspense>
-              </DashboardLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/notifications"
-          element={
-            <ProtectedRoute>
-              <DashboardLayout>
-                <Suspense fallback={<PageLoader />}>
-                  <Notifications />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>
