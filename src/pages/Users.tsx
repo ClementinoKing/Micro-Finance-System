@@ -31,12 +31,14 @@ import {
   type UpdateUserData,
 } from '@/lib/users';
 import { UserFormModal } from '@/components/UserFormModal';
+import { ConfirmModal } from '@/components/ConfirmModal';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { toast } from '@/lib/toast';
 
 function getRoleLabel(role: string): string {
   const labels: Record<string, string> = {
     admin: 'Admin',
     credit_officer: 'Credit Officer',
-    agent: 'Agent',
   };
   return labels[role] || role;
 }
@@ -57,6 +59,8 @@ export default function Users() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
 
   // Fetch users
   useEffect(() => {
@@ -116,17 +120,21 @@ export default function Users() {
   };
 
   // Handle delete
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this user?')) {
-      return;
-    }
+  const handleDelete = (id: string) => {
+    setDeletingUserId(id);
+    setIsDeleteModalOpen(true);
+  };
 
-    const { error } = await deleteUser(id);
+  const handleDeleteConfirm = async () => {
+    if (!deletingUserId) return;
+    const { error } = await deleteUser(deletingUserId);
     if (error) {
-      alert(`Failed to delete user: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to delete user: ${error.message || 'Unknown error'}`);
     } else {
       await loadUsers();
-      alert('User deleted successfully');
+      toast.success('User deleted successfully');
+      setIsDeleteModalOpen(false);
+      setDeletingUserId(null);
     }
   };
 
@@ -141,19 +149,19 @@ export default function Users() {
         if (error) {
           throw new Error(error.message || 'Failed to update user');
         }
-        alert('User updated successfully');
+        toast.success('User updated successfully');
       } else {
         const { error } = await createUser(data as CreateUserData);
         if (error) {
           throw new Error(error.message || 'Failed to create user');
         }
-        alert('User created successfully');
+        toast.success('User created successfully');
       }
       await loadUsers();
       setIsModalOpen(false);
       setEditingUser(null);
     } catch (err: any) {
-      alert(err.message || 'An error occurred');
+      toast.error(err.message || 'An error occurred');
     } finally {
       setIsSubmitting(false);
     }
@@ -167,8 +175,8 @@ export default function Users() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading users...</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
       </div>
     );
   }
@@ -321,6 +329,21 @@ export default function Users() {
         onSubmit={handleFormSubmit}
         user={editingUser}
         isLoading={isSubmitting}
+      />
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false);
+          setDeletingUserId(null);
+        }}
+        onConfirm={handleDeleteConfirm}
+        title="Delete User"
+        message="Are you sure you want to delete this user? This action cannot be undone."
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="danger"
       />
     </div>
   );

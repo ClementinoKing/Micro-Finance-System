@@ -16,7 +16,6 @@ import {
   Bell,
   Moon,
   Sun,
-  Mail,
   Shield,
   CheckCircle,
   AlertCircle,
@@ -307,7 +306,6 @@ export default function Settings() {
     const labels: Record<string, string> = {
       admin: 'Administrator',
       credit_officer: 'Credit Officer',
-      agent: 'Agent',
     };
     return labels[role] || role;
   };

@@ -18,13 +18,7 @@ import {
   CreditCard,
   Receipt,
   Package,
-  FolderKanban,
   BookOpen as BookIcon,
-  RefreshCw,
-  FileBarChart,
-  File,
-  DollarSign,
-  Settings,
   CheckCircle,
   ArrowRight,
   Mail,
@@ -118,19 +112,6 @@ export default function Help() {
       icon: CheckCircle,
       color: 'text-blue-600',
     },
-    {
-      name: 'Agent',
-      description: 'Limited access for field operations and client management.',
-      permissions: [
-        'Create and submit loan applications',
-        'View assigned clients',
-        'Access basic loan information',
-        'View documents',
-        'Limited dashboard access',
-      ],
-      icon: Users,
-      color: 'text-green-600',
-    },
   ];
 
   const commonTasks = [
@@ -182,7 +163,7 @@ export default function Help() {
     },
     {
       question: 'Why can\'t I see certain features?',
-      answer: 'Your access to features depends on your role. Agents have limited access, while Credit Officers and Admins have broader permissions. Contact your administrator if you need additional access.',
+      answer: 'Your access to features depends on your role. Credit Officers and Admins have different permission levels. Contact your administrator if you need additional access.',
     },
     {
       question: 'How do I export data?',
@@ -194,7 +175,7 @@ export default function Help() {
     },
     {
       question: 'How do I filter applications?',
-      answer: 'Use the filters section on the Applications page. You can filter by status, product, agent, or search by application number, client name, or email.',
+      answer: 'Use the filters section on the Applications page. You can filter by status, product, or search by application number, client name, or email.',
     },
     {
       question: 'What should I do if I see an error?',
@@ -240,7 +221,7 @@ export default function Help() {
                   ? 'Administrator'
                   : userProfile.role === 'credit_officer'
                   ? 'Credit Officer'
-                  : 'Agent'
+                  : 'Unknown'
                 : 'Not assigned'}
             </span>
           </div>

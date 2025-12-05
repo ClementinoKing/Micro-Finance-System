@@ -1,0 +1,127 @@
+import { createPortal } from 'react-dom';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { AlertTriangle, X } from 'lucide-react';
+import { cn } from '@/lib/utils';
+
+interface ConfirmModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirm: () => void | Promise<void>;
+  title: string;
+  message: string;
+  confirmText?: string;
+  cancelText?: string;
+  variant?: 'default' | 'danger';
+  isLoading?: boolean;
+}
+
+export function ConfirmModal({
+  isOpen,
+  onClose,
+  onConfirm,
+  title,
+  message,
+  confirmText = 'Confirm',
+  cancelText = 'Cancel',
+  variant = 'default',
+  isLoading = false,
+}: ConfirmModalProps) {
+  const handleConfirm = async () => {
+    try {
+      await onConfirm();
+      onClose();
+    } catch (error) {
+      // Error is handled by the parent component
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      {/* Backdrop */}
+      <div
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+        onClick={onClose}
+      />
+
+      {/* Modal */}
+      <Card className="relative z-50 w-full max-w-md mx-4 shadow-lg">
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className={cn(
+                'flex items-center justify-center w-12 h-12 rounded-full',
+                variant === 'danger' 
+                  ? 'bg-red-100 dark:bg-red-900' 
+                  : 'bg-yellow-100 dark:bg-yellow-900'
+              )}>
+                <AlertTriangle className={cn(
+                  'h-6 w-6',
+                  variant === 'danger' 
+                    ? 'text-red-600 dark:text-red-400' 
+                    : 'text-yellow-600 dark:text-yellow-400'
+                )} />
+              </div>
+              <div>
+                <CardTitle>{title}</CardTitle>
+                <CardDescription>
+                  {message}
+                </CardDescription>
+              </div>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onClose}
+              className="h-8 w-8"
+              disabled={isLoading}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="flex gap-3 pt-2">
+            <Button
+              variant="outline"
+              onClick={onClose}
+              disabled={isLoading}
+              className="flex-1"
+            >
+              {cancelText}
+            </Button>
+            <Button
+              onClick={handleConfirm}
+              disabled={isLoading}
+              className={cn(
+                'flex-1',
+                variant === 'danger'
+                  ? 'bg-red-600 hover:bg-red-700'
+                  : 'bg-primary hover:bg-primary/90'
+              )}
+            >
+              {isLoading ? (
+                <>
+                  <div className="h-4 w-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Processing...
+                </>
+              ) : (
+                confirmText
+              )}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </div>,
+    document.body
+  );
+}
+

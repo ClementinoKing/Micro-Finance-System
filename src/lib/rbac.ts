@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'credit_officer' | 'agent';
+export type UserRole = 'admin' | 'credit_officer';
 
 /**
  * Check if user has a specific role
@@ -28,21 +28,6 @@ export function canAccessRoute(userRole: UserRole | null | undefined, route: str
     return userRole === 'admin';
   }
 
-  // Agent-accessible routes
-  const agentRoutes = [
-    '/dashboard',
-    '/applications',
-    '/clients',
-    '/loans',
-    '/repayments',
-    '/documents',
-    '/help',
-  ];
-
-  if (userRole === 'agent') {
-    return agentRoutes.includes(route);
-  }
-
   // Credit officer and admin can access all routes except admin-only ones
   if (userRole === 'credit_officer' || userRole === 'admin') {
     return !adminOnlyRoutes.includes(route) || userRole === 'admin';
@@ -62,6 +47,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
   if (!userRole) {
     return [
       '/dashboard',
+      '/notifications',
       '/applications',
       '/clients',
       '/loans',
@@ -73,7 +59,6 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/reports',
       '/documents',
       '/communications',
-      '/commissions',
       '/settings',
       '/admin',
       '/audit-log',
@@ -85,6 +70,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
   if (userRole === 'admin') {
     return [
       '/dashboard',
+      '/notifications',
       '/applications',
       '/clients',
       '/loans',
@@ -96,7 +82,6 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/reports',
       '/documents',
       '/communications',
-      '/commissions',
       '/settings',
       '/admin',
       '/audit-log',
@@ -108,6 +93,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
   if (userRole === 'credit_officer') {
     return [
       '/dashboard',
+      '/notifications',
       '/applications',
       '/clients',
       '/loans',
@@ -119,21 +105,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/reports',
       '/documents',
       '/communications',
-      '/commissions',
       '/settings',
-      '/help',
-    ];
-  }
-
-  // Agent can only access limited routes
-  if (userRole === 'agent') {
-    return [
-      '/dashboard',
-      '/applications',
-      '/clients',
-      '/loans',
-      '/repayments',
-      '/documents',
       '/help',
     ];
   }
@@ -183,16 +155,6 @@ export function getAccessibleDashboardSections(
       showCharts: true,
       showActivities: true,
       showAlerts: true,
-    };
-  }
-
-  // Agent: Only KPIs
-  if (userRole === 'agent') {
-    return {
-      showKPIs: true,
-      showCharts: false,
-      showActivities: false,
-      showAlerts: false,
     };
   }
 

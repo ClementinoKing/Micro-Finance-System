@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { canAccessRoute } from '@/lib/rbac'
+import { Loader } from '@/components/ui/Loader'
 
 interface ProtectedRouteProps {
   children: React.ReactNode
@@ -10,10 +11,10 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { user, userProfile, loading } = useAuth()
   const location = useLocation()
 
-  if (loading) {
+  if (loading || (user && !userProfile)) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-muted-foreground">Loading...</div>
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <Loader />
       </div>
     )
   }

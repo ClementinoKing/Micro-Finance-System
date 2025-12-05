@@ -1,0 +1,233 @@
+import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { X, Loader2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { fetchUsers, type User } from '@/lib/users';
+import { toast } from '@/lib/toast';
+
+interface AssignReviewerModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onAssign: (reviewerId: string) => Promise<void>;
+  applicationId?: string;
+}
+
+export function AssignReviewerModal({
+  isOpen,
+  onClose,
+  onAssign,
+  applicationId: _applicationId,
+}: AssignReviewerModalProps) {
+  const [selectedReviewerId, setSelectedReviewerId] = useState<string>('');
+  const [creditOfficers, setCreditOfficers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (isOpen) {
+      loadCreditOfficers();
+      setSelectedReviewerId('');
+      setErrors({});
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [isOpen]);
+
+  const loadCreditOfficers = async () => {
+    setLoading(true);
+    try {
+      const { data, error } = await fetchUsers();
+      if (error) {
+        toast.error(`Failed to load credit officers: ${error.message || 'Unknown error'}`);
+        return;
+      }
+
+      // Filter to only credit officers with active status
+      const officers = (data || []).filter(
+        (user) => user.role === 'credit_officer' && user.status === 'active'
+      );
+      setCreditOfficers(officers);
+    } catch (error) {
+      toast.error('Failed to load credit officers');
+      console.error('Error loading credit officers:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const validate = (): boolean => {
+    const newErrors: Record<string, string> = {};
+
+    if (!selectedReviewerId) {
+      newErrors.reviewerId = 'Please select a credit officer';
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!validate()) {
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await onAssign(selectedReviewerId);
+      onClose();
+    } catch (error) {
+      console.error('Assign reviewer error:', error);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Handle Escape key to close
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isOpen) {
+        onClose();
+      }
+    };
+
+    if (isOpen) {
+      document.addEventListener('keydown', handleEscape);
+    }
+
+    return () => {
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      {/* Backdrop */}
+      <div
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+        onClick={onClose}
+      />
+
+      {/* Modal */}
+      <Card className="relative z-50 w-full max-w-md mx-4 shadow-lg">
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Assign Reviewer</CardTitle>
+              <CardDescription>
+                Select a credit officer to review this application
+              </CardDescription>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onClose}
+              className="h-8 w-8"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit}>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="reviewer">
+                  Credit Officer <span className="text-destructive">*</span>
+                </FieldLabel>
+                {loading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                  </div>
+                ) : creditOfficers.length === 0 ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <p>No active credit officers available</p>
+                  </div>
+                ) : (
+                  <Select
+                    value={selectedReviewerId}
+                    onValueChange={(value) => {
+                      setSelectedReviewerId(value);
+                      if (errors.reviewerId) {
+                        setErrors((prev) => {
+                          const newErrors = { ...prev };
+                          delete newErrors.reviewerId;
+                          return newErrors;
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      id="reviewer"
+                      className={cn(errors.reviewerId && 'border-destructive')}
+                    >
+                      <SelectValue placeholder="Select a credit officer" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {creditOfficers.map((officer) => (
+                        <SelectItem key={officer.id} value={officer.id}>
+                          {officer.name} {officer.email && `(${officer.email})`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {errors.reviewerId && (
+                  <p className="text-sm text-destructive mt-1">{errors.reviewerId}</p>
+                )}
+              </Field>
+            </FieldGroup>
+
+            <div className="flex justify-end gap-3 mt-6">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClose}
+                disabled={submitting}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting || loading || creditOfficers.length === 0}>
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Assigning...
+                  </>
+                ) : (
+                  'Assign Reviewer'
+                )}
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>,
+    document.body
+  );
+}
+

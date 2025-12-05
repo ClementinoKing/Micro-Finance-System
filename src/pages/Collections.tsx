@@ -1,0 +1,617 @@
+import { useState, useMemo, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  exportToCSV,
+  getNextSortDirection,
+  type SortConfig,
+} from '@/lib/utils';
+import {
+  Eye,
+  Download,
+  ChevronLeft,
+  ChevronRight,
+  ArrowUpDown,
+  X,
+  Mail,
+  CheckCircle,
+  AlertTriangle,
+  Calendar,
+  AlertCircle,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { toast } from '@/lib/toast';
+import { type CollectionItem } from '@/data/mockCollectionsData';
+import { fetchCollections } from '@/lib/collections';
+import { RepaymentScheduleModal } from '@/components/RepaymentScheduleModal';
+
+type FilterStatus = 'all' | 'overdue' | 'delinquent' | 'in_collections' | 'resolved';
+
+// Utility functions
+function formatCurrency(value: number): string {
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+function formatDate(dateString: string | null | undefined): string {
+  if (!dateString) return 'N/A';
+  const date = new Date(dateString);
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
+function getStatusBadgeColor(status: string): string {
+  switch (status) {
+    case 'overdue':
+      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
+    case 'delinquent':
+      return 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200';
+    case 'in_collections':
+      return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
+    case 'resolved':
+      return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+    default:
+      return 'bg-gray-100 text-gray-800';
+  }
+}
+
+function getStatusLabel(status: string): string {
+  switch (status) {
+    case 'overdue':
+      return 'Overdue';
+    case 'delinquent':
+      return 'Delinquent';
+    case 'in_collections':
+      return 'In Collections';
+    case 'resolved':
+      return 'Resolved';
+    default:
+      return status;
+  }
+}
+
+function getPriorityBadgeColor(priority: string): string {
+  switch (priority) {
+    case 'low':
+      return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
+    case 'medium':
+      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
+    case 'high':
+      return 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200';
+    case 'critical':
+      return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
+    default:
+      return 'bg-gray-100 text-gray-800';
+  }
+}
+
+function getPriorityLabel(priority: string): string {
+  switch (priority) {
+    case 'low':
+      return 'Low';
+    case 'medium':
+      return 'Medium';
+    case 'high':
+      return 'High';
+    case 'critical':
+      return 'Critical';
+    default:
+      return priority;
+  }
+}
+
+export default function Collections() {
+  const navigate = useNavigate();
+  const [collections, setCollections] = useState<CollectionItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Filter state
+  const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Sorting state
+  const [sortConfig, setSortConfig] = useState<SortConfig<CollectionItem> | null>(null);
+
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage] = useState(10);
+
+  // Repayment schedule modal state
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [selectedLoanId, setSelectedLoanId] = useState<string>('');
+  const [selectedLoanNumber, setSelectedLoanNumber] = useState<string>('');
+
+  // Load data
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { data, error } = await fetchCollections();
+      if (error) {
+        setError(error.message || 'Failed to load collections data');
+        setCollections([]);
+      } else {
+        setCollections(data || []);
+      }
+    } catch (err: any) {
+      setError(err.message || 'An error occurred');
+      setCollections([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Filter collections
+  const filteredCollections = useMemo(() => {
+    let filtered = collections;
+
+    // Status filter
+    if (statusFilter !== 'all') {
+      filtered = filtered.filter((item) => item.status === statusFilter);
+    }
+
+    // Search query
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter(
+        (item) =>
+          item.loan_number.toLowerCase().includes(query) ||
+          item.client_name.toLowerCase().includes(query) ||
+          item.client_email.toLowerCase().includes(query)
+      );
+    }
+
+    return filtered;
+  }, [collections, statusFilter, searchQuery]);
+
+  // Sort collections
+  const sortedCollections = useMemo(() => {
+    if (!sortConfig) return filteredCollections;
+
+    return [...filteredCollections].sort((a, b) => {
+      let aValue: any = a[sortConfig.key as keyof CollectionItem];
+      let bValue: any = b[sortConfig.key as keyof CollectionItem];
+
+      if (aValue === null || aValue === undefined) return 1;
+      if (bValue === null || bValue === undefined) return -1;
+
+      if (typeof aValue === 'string' && typeof bValue === 'string') {
+        const comparison = aValue.localeCompare(bValue);
+        return sortConfig.direction === 'asc' ? comparison : -comparison;
+      }
+
+      if (typeof aValue === 'number' && typeof bValue === 'number') {
+        const comparison = aValue - bValue;
+        return sortConfig.direction === 'asc' ? comparison : -comparison;
+      }
+
+      return 0;
+    });
+  }, [filteredCollections, sortConfig]);
+
+  // Pagination
+  const totalPages = Math.ceil(sortedCollections.length / itemsPerPage);
+  const paginatedCollections = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    return sortedCollections.slice(startIndex, startIndex + itemsPerPage);
+  }, [sortedCollections, currentPage, itemsPerPage]);
+
+  const handleSort = (key: keyof CollectionItem) => {
+    const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
+    setSortConfig(newDirection ? { key, direction: newDirection } : null);
+  };
+
+  const handleExport = () => {
+    const exportData = paginatedCollections.map((item) => ({
+      'Loan Number': item.loan_number,
+      'Client Name': item.client_name,
+      'Client Email': item.client_email,
+      'Outstanding Amount': item.outstanding_amount,
+      'Days Overdue': item.days_overdue,
+      'Status': getStatusLabel(item.status),
+      'Priority': getPriorityLabel(item.collection_priority),
+      'Last Payment Date': formatDate(item.last_payment_date),
+    }));
+
+    exportToCSV(exportData, `collections-${new Date().toISOString().split('T')[0]}.csv`);
+  };
+
+  const handleSendReminder = (item: CollectionItem) => {
+    toast.info(`Reminder sent to ${item.client_name} for loan ${item.loan_number}`);
+  };
+
+  const handleMarkResolved = (item: CollectionItem) => {
+    toast.success(`Collection case for ${item.loan_number} marked as resolved`);
+    loadData();
+  };
+
+  const handleViewSchedule = (item: CollectionItem) => {
+    setSelectedLoanId(item.loan_id);
+    setSelectedLoanNumber(item.loan_number);
+    setScheduleModalOpen(true);
+  };
+
+  const clearFilters = () => {
+    setStatusFilter('all');
+    setSearchQuery('');
+  };
+
+  // Reset to first page when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [statusFilter, searchQuery]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 md:space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
+            Collections
+          </h1>
+          <p className="text-sm md:text-base text-muted-foreground">
+            Collections due this month (shown 7 days before due date)
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <Card className="border-destructive">
+          <CardContent className="pt-6">
+            <p className="text-destructive">{error}</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Filters and Actions Bar */}
+      <div className="flex flex-col md:flex-row gap-3">
+        <div className="flex-1">
+          <Input
+            placeholder="Search by loan number, client name, or email..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-9"
+          />
+        </div>
+        <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as FilterStatus)}>
+          <SelectTrigger className="w-[180px] h-9">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Statuses</SelectItem>
+            <SelectItem value="overdue">Overdue</SelectItem>
+            <SelectItem value="delinquent">Delinquent</SelectItem>
+            <SelectItem value="in_collections">In Collections</SelectItem>
+            <SelectItem value="resolved">Resolved</SelectItem>
+          </SelectContent>
+        </Select>
+        {(statusFilter !== 'all' || searchQuery) && (
+          <Button variant="ghost" size="sm" onClick={clearFilters} className="h-9">
+            <X className="h-4 w-4" />
+          </Button>
+        )}
+        <Button variant="outline" size="sm" onClick={handleExport} className="h-9">
+          <Download className="h-4 w-4 mr-2" />
+          Export
+        </Button>
+      </div>
+
+      {/* Collections Table */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Collection Cases</CardTitle>
+          <CardDescription>
+            {sortedCollections.length} case{sortedCollections.length !== 1 ? 's' : ''} found
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {paginatedCollections.length === 0 ? (
+            <div className="text-center py-12 text-muted-foreground">
+              <AlertTriangle className="h-12 w-12 mx-auto mb-4 opacity-50" />
+              <p>No collection cases found</p>
+            </div>
+          ) : (
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('loan_number')}
+                        className="h-8 -ml-3"
+                      >
+                        Loan Number
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('client_name')}
+                        className="h-8 -ml-3"
+                      >
+                        Client
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead className="text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('outstanding_amount')}
+                        className="h-8 -ml-3"
+                      >
+                        Outstanding Amount
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('next_payment_date')}
+                        className="h-8 -ml-3"
+                      >
+                        Due Date
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead className="text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('days_overdue')}
+                        className="h-8 -ml-3"
+                      >
+                        Days Overdue
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('status')}
+                        className="h-8 -ml-3"
+                      >
+                        Status
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('collection_priority')}
+                        className="h-8 -ml-3"
+                      >
+                        Priority
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {paginatedCollections.map((item) => (
+                    <TableRow
+                      key={item.id}
+                      className="cursor-pointer hover:bg-muted/50"
+                      onClick={() => navigate(`/loans`)}
+                    >
+                      <TableCell className="font-medium">
+                        {item.loan_number}
+                      </TableCell>
+                      <TableCell>
+                        <div>
+                          <div className="font-medium">{item.client_name}</div>
+                          <div className="text-sm text-muted-foreground">
+                            {item.client_email}
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right font-medium">
+                        MWK {formatCurrency(item.outstanding_amount)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium">
+                            {formatDate(item.next_payment_date)}
+                          </span>
+                          {item.notes?.includes('Due today') && (
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+                                'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
+                              )}
+                              title="Due today - Important"
+                            >
+                              <AlertCircle className="h-3 w-3" />
+                              Important
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <span className={cn(
+                          'font-medium',
+                          item.days_overdue > 60 ? 'text-red-600' :
+                          item.days_overdue > 30 ? 'text-orange-600' :
+                          item.days_overdue > 0 ? 'text-yellow-600' :
+                          'text-green-600'
+                        )}>
+                          {item.days_overdue > 0 ? item.days_overdue : '0'}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                            getStatusBadgeColor(item.status)
+                          )}
+                        >
+                          {getStatusLabel(item.status)}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                            getPriorityBadgeColor(item.collection_priority)
+                          )}
+                        >
+                          {getPriorityLabel(item.collection_priority)}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleViewSchedule(item);
+                            }}
+                            title="View Repayment Schedule"
+                            className="text-purple-600 hover:text-purple-700 hover:bg-purple-50"
+                          >
+                            <Calendar className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSendReminder(item);
+                            }}
+                            title="Send Reminder"
+                            className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                          >
+                            <Mail className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate(`/loans`);
+                            }}
+                            title="View Loan Details"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                          {item.status !== 'resolved' && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMarkResolved(item);
+                              }}
+                              title="Mark as Resolved"
+                              className="text-green-600 hover:text-green-700 hover:bg-green-50"
+                            >
+                              <CheckCircle className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between mt-4">
+                  <div className="text-sm text-muted-foreground">
+                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
+                    {Math.min(currentPage * itemsPerPage, sortedCollections.length)} of{' '}
+                    {sortedCollections.length} cases
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                      disabled={currentPage === 1}
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                      Previous
+                    </Button>
+                    <div className="text-sm">
+                      Page {currentPage} of {totalPages}
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                      disabled={currentPage === totalPages}
+                    >
+                      Next
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Repayment Schedule Modal */}
+      <RepaymentScheduleModal
+        isOpen={scheduleModalOpen}
+        onClose={() => setScheduleModalOpen(false)}
+        loanId={selectedLoanId}
+        loanNumber={selectedLoanNumber}
+      />
+    </div>
+  );
+}
+

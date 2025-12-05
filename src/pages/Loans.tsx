@@ -47,6 +47,8 @@ import {
 import { DisbursementModal } from '@/components/DisbursementModal';
 import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
 import { useAuth } from '@/contexts/AuthContext';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { toast } from '@/lib/toast';
 
 type FilterStatus = 'all' | 'pending' | 'active' | 'completed' | 'defaulted' | 'written_off' | 'cancelled';
 
@@ -220,7 +222,7 @@ export default function Loans() {
     const currentDirection = sortConfig?.direction;
 
     if (currentKey === key) {
-      const nextDirection = getNextSortDirection(currentDirection);
+      const nextDirection = getNextSortDirection(currentDirection ?? null);
       setSortConfig(nextDirection ? { key: key as keyof LoanWithRelations, direction: nextDirection } : null);
     } else {
       setSortConfig({ key: key as keyof LoanWithRelations, direction: 'asc' });
@@ -353,15 +355,15 @@ export default function Loans() {
       );
 
       if (error) {
-        alert(`Failed to disburse loan: ${error.message || 'Unknown error'}`);
+        toast.error(`Failed to disburse loan: ${error.message || 'Unknown error'}`);
       } else {
         await loadData();
         setIsDisbursementModalOpen(false);
         setDisbursingLoan(null);
-        alert('Loan disbursed successfully');
+        toast.success('Loan disbursed successfully');
       }
     } catch (error: any) {
-      alert(`Failed to disburse loan: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to disburse loan: ${error.message || 'Unknown error'}`);
     } finally {
       setIsDisbursing(false);
     }
@@ -374,8 +376,8 @@ export default function Loans() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading loans...</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
       </div>
     );
   }

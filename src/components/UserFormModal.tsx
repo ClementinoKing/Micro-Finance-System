@@ -9,7 +9,6 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -30,28 +29,6 @@ interface UserFormModalProps {
   isLoading?: boolean;
 }
 
-// Helper function to get role label
-function getRoleLabel(role: string): string {
-  const labels: Record<string, string> = {
-    admin: 'Admin',
-    credit_officer: 'Credit Officer',
-    agent: 'Agent',
-  };
-  return labels[role] || role;
-}
-
-// Helper function to get loan type label
-function getLoanTypeLabel(loanType: string | null): string {
-  if (!loanType) return '';
-  const labels: Record<string, string> = {
-    civil: 'Civil',
-    business: 'Business',
-    contract: 'Contract',
-    private_employee: 'Private Employee',
-    group: 'Group',
-  };
-  return labels[loanType] || loanType;
-}
 
 export function UserFormModal({
   isOpen,
@@ -66,7 +43,7 @@ export function UserFormModal({
     name: '',
     email: '',
     password: '',
-    role: 'agent' as 'admin' | 'credit_officer' | 'agent',
+    role: 'credit_officer' as 'admin' | 'credit_officer',
     credit_officer_loan_type: null as 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null,
     status: 'active' as 'active' | 'inactive' | 'suspended',
   });
@@ -83,7 +60,7 @@ export function UserFormModal({
           name: user.name,
           email: user.email,
           password: '',
-          role: user.role || 'agent', // Ensure role always has a value
+          role: user.role || 'credit_officer', // Ensure role always has a value
           credit_officer_loan_type: user.credit_officer_loan_type,
           status: user.status,
         });
@@ -92,7 +69,7 @@ export function UserFormModal({
           name: '',
           email: '',
           password: '',
-          role: 'agent',
+          role: 'credit_officer',
           credit_officer_loan_type: null,
           status: 'active',
         });
@@ -279,7 +256,7 @@ export function UserFormModal({
                 <Select
                   key={`role-${user?.id || 'new'}-${formData.role}`}
                   value={formData.role}
-                  onValueChange={(value: 'admin' | 'credit_officer' | 'agent') =>
+                  onValueChange={(value: 'admin' | 'credit_officer') =>
                     setFormData({
                       ...formData,
                       role: value,
@@ -298,7 +275,6 @@ export function UserFormModal({
                   <SelectContent className="z-[10000]">
                     <SelectItem value="admin">Admin</SelectItem>
                     <SelectItem value="credit_officer">Credit Officer</SelectItem>
-                    <SelectItem value="agent">Agent</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>

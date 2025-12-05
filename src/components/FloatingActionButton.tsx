@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -17,37 +18,53 @@ interface QuickAction {
   onClick: () => void;
 }
 
-const quickActions: QuickAction[] = [
-  {
-    label: 'Create New Application',
-    icon: FileText,
-    onClick: () => console.log('Create New Application'),
-  },
-  {
-    label: 'Add New Client',
-    icon: Users,
-    onClick: () => console.log('Add New Client'),
-  },
-  {
-    label: 'Record Payment',
-    icon: Receipt,
-    onClick: () => console.log('Record Payment'),
-  },
-  {
-    label: 'Generate Report',
-    icon: FileBarChart,
-    onClick: () => console.log('Generate Report'),
-  },
-  {
-    label: 'Run Reconciliation',
-    icon: RefreshCw,
-    onClick: () => console.log('Run Reconciliation'),
-  },
-];
-
 export function FloatingActionButton() {
+  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const fabRef = useRef<HTMLDivElement>(null);
+
+  const quickActions: QuickAction[] = [
+    {
+      label: 'Create New Application',
+      icon: FileText,
+      onClick: () => {
+        navigate('/applications');
+        setIsOpen(false);
+      },
+    },
+    {
+      label: 'Add New Client',
+      icon: Users,
+      onClick: () => {
+        navigate('/clients');
+        setIsOpen(false);
+      },
+    },
+    {
+      label: 'Record Payment',
+      icon: Receipt,
+      onClick: () => {
+        navigate('/repayments');
+        setIsOpen(false);
+      },
+    },
+    {
+      label: 'Generate Report',
+      icon: FileBarChart,
+      onClick: () => {
+        navigate('/reports');
+        setIsOpen(false);
+      },
+    },
+    {
+      label: 'Run Reconciliation',
+      icon: RefreshCw,
+      onClick: () => {
+        navigate('/reconciliation');
+        setIsOpen(false);
+      },
+    },
+  ];
 
   const toggleOpen = () => {
     setIsOpen(!isOpen);

@@ -25,6 +25,7 @@ import {
   type AuditLog,
   type AuditLogFilters,
 } from '@/lib/auditLogs';
+import { PageLoader } from '@/components/ui/PageLoader';
 
 export default function AuditLogs() {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -83,8 +84,8 @@ export default function AuditLogs() {
 
   if (loading && auditLogs.length === 0) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading audit logs...</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
       </div>
     );
   }

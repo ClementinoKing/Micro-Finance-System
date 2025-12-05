@@ -56,9 +56,9 @@ export interface Repayment {
 
 export interface RepaymentWithRelations extends Repayment {
   loan: Loan;
-  schedule: RepaymentSchedule | null;
-  recorded_by_user: User | null;
-  confirmed_by_user: User | null;
+  schedule?: RepaymentSchedule;
+  recorded_by_user?: User;
+  confirmed_by_user?: User;
 }
 
 export interface CreateRepaymentData {
@@ -321,7 +321,7 @@ export async function processRepayment(
     // 3. Update loan aggregates
     const { data: loan } = await supabase
       .from('loans')
-      .select('total_paid, principal_paid, interest_paid, outstanding_principal, outstanding_interest, total_outstanding, payments_made, payments_remaining, total_interest')
+      .select('status, total_paid, principal_paid, interest_paid, outstanding_principal, outstanding_interest, total_outstanding, payments_made, payments_remaining, total_interest')
       .eq('id', repaymentData.loan_id)
       .single();
 
@@ -392,6 +392,46 @@ export async function processRepayment(
     }
 
     return { data: repayment, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Confirm a repayment (admin only)
+ * Updates repayment status to 'confirmed' and sets confirmed_by_user_id
+ */
+export async function confirmRepayment(
+  repaymentId: string
+): Promise<{ data: Repayment | null; error: any }> {
+  try {
+    // Get the current authenticated user
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Update repayment status to confirmed
+    const { data, error } = await supabase
+      .from('repayments')
+      .update({
+        status: 'confirmed',
+        confirmed_by_user_id: user.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', repaymentId)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    return { data, error: null };
   } catch (error) {
     return { data: null, error };
   }

@@ -1,0 +1,603 @@
+import { useState, useMemo, useEffect } from 'react';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  exportToCSV,
+  getNextSortDirection,
+  type SortConfig,
+} from '@/lib/utils';
+import {
+  Eye,
+  Download,
+  Send,
+  ChevronLeft,
+  ChevronRight,
+  ArrowUpDown,
+  X,
+  Mail,
+  MessageSquare,
+  Phone,
+  User,
+  FileText,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { mockCommunications, type Communication } from '@/data/mockCommunicationsData';
+
+type FilterCommunicationType = 'all' | Communication['communication_type'];
+type FilterDirection = 'all' | Communication['direction'];
+
+// Utility functions
+function formatDate(dateString: string | null | undefined): string {
+  if (!dateString) return 'N/A';
+  const date = new Date(dateString);
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function getCommunicationTypeIcon(type: string) {
+  switch (type) {
+    case 'email':
+      return Mail;
+    case 'sms':
+      return MessageSquare;
+    case 'phone':
+      return Phone;
+    case 'in_person':
+      return User;
+    case 'letter':
+      return FileText;
+    default:
+      return MessageSquare;
+  }
+}
+
+function getCommunicationTypeLabel(type: string): string {
+  const labels: Record<string, string> = {
+    email: 'Email',
+    sms: 'SMS',
+    phone: 'Phone',
+    in_person: 'In Person',
+    letter: 'Letter',
+  };
+  return labels[type] || type;
+}
+
+function getDirectionBadgeColor(direction: string): string {
+  switch (direction) {
+    case 'inbound':
+      return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
+    case 'outbound':
+      return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+    default:
+      return 'bg-gray-100 text-gray-800';
+  }
+}
+
+function getStatusBadgeColor(status: string): string {
+  switch (status) {
+    case 'sent':
+      return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+    case 'delivered':
+      return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
+    case 'failed':
+      return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
+    case 'pending':
+      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
+    default:
+      return 'bg-gray-100 text-gray-800';
+  }
+}
+
+function getStatusLabel(status: string): string {
+  switch (status) {
+    case 'sent':
+      return 'Sent';
+    case 'delivered':
+      return 'Delivered';
+    case 'failed':
+      return 'Failed';
+    case 'pending':
+      return 'Pending';
+    default:
+      return status;
+  }
+}
+
+export default function Communications() {
+  const [communications, setCommunications] = useState<Communication[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Filter state
+  const [communicationTypeFilter, setCommunicationTypeFilter] = useState<FilterCommunicationType>('all');
+  const [directionFilter, setDirectionFilter] = useState<FilterDirection>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Sorting state
+  const [sortConfig, setSortConfig] = useState<SortConfig<Communication> | null>(null);
+
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage] = useState(10);
+
+  // View detail state
+  const [viewingCommunication, setViewingCommunication] = useState<Communication | null>(null);
+
+  // Load data
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      // Simulate API call with mock data
+      await new Promise(resolve => setTimeout(resolve, 500));
+      setCommunications(mockCommunications);
+    } catch (err: any) {
+      setError(err.message || 'An error occurred');
+      setCommunications([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Filter communications
+  const filteredCommunications = useMemo(() => {
+    let filtered = communications;
+
+    // Communication type filter
+    if (communicationTypeFilter !== 'all') {
+      filtered = filtered.filter((comm) => comm.communication_type === communicationTypeFilter);
+    }
+
+    // Direction filter
+    if (directionFilter !== 'all') {
+      filtered = filtered.filter((comm) => comm.direction === directionFilter);
+    }
+
+    // Search query
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter(
+        (comm) =>
+          comm.client_name.toLowerCase().includes(query) ||
+          (comm.subject && comm.subject.toLowerCase().includes(query)) ||
+          comm.message.toLowerCase().includes(query) ||
+          (comm.loan_number && comm.loan_number.toLowerCase().includes(query))
+      );
+    }
+
+    return filtered;
+  }, [communications, communicationTypeFilter, directionFilter, searchQuery]);
+
+  // Sort communications
+  const sortedCommunications = useMemo(() => {
+    if (!sortConfig) return filteredCommunications;
+
+    return [...filteredCommunications].sort((a, b) => {
+      let aValue: any = a[sortConfig.key as keyof Communication];
+      let bValue: any = b[sortConfig.key as keyof Communication];
+
+      if (aValue === null || aValue === undefined) return 1;
+      if (bValue === null || bValue === undefined) return -1;
+
+      if (typeof aValue === 'string' && typeof bValue === 'string') {
+        const comparison = aValue.localeCompare(bValue);
+        return sortConfig.direction === 'asc' ? comparison : -comparison;
+      }
+
+      return 0;
+    });
+  }, [filteredCommunications, sortConfig]);
+
+  // Pagination
+  const totalPages = Math.ceil(sortedCommunications.length / itemsPerPage);
+  const paginatedCommunications = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    return sortedCommunications.slice(startIndex, startIndex + itemsPerPage);
+  }, [sortedCommunications, currentPage, itemsPerPage]);
+
+  const handleSort = (key: keyof Communication) => {
+    const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
+    setSortConfig(newDirection ? { key, direction: newDirection } : null);
+  };
+
+  const handleExport = () => {
+    const exportData = paginatedCommunications.map((comm) => ({
+      'Client': comm.client_name,
+      'Type': getCommunicationTypeLabel(comm.communication_type),
+      'Direction': comm.direction,
+      'Subject': comm.subject || 'N/A',
+      'Date': formatDate(comm.created_at),
+      'Status': getStatusLabel(comm.status),
+      'Loan Number': comm.loan_number || 'N/A',
+    }));
+
+    exportToCSV(exportData, `communications-${new Date().toISOString().split('T')[0]}.csv`);
+  };
+
+  const clearFilters = () => {
+    setCommunicationTypeFilter('all');
+    setDirectionFilter('all');
+    setSearchQuery('');
+  };
+
+  // Reset to first page when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [communicationTypeFilter, directionFilter, searchQuery]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 md:space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
+            Communications
+          </h1>
+          <p className="text-sm md:text-base text-muted-foreground">
+            View and manage client communications
+          </p>
+        </div>
+        <Button>
+          <Send className="h-4 w-4 mr-2" />
+          Send Communication
+        </Button>
+      </div>
+
+      {error && (
+        <Card className="border-destructive">
+          <CardContent className="pt-6">
+            <p className="text-destructive">{error}</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Filters and Actions Bar */}
+      <div className="flex flex-col md:flex-row gap-3">
+        <div className="flex-1">
+          <Input
+            placeholder="Search by client name, subject, message, or loan number..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-9"
+          />
+        </div>
+        <Select value={communicationTypeFilter} onValueChange={(value) => setCommunicationTypeFilter(value as FilterCommunicationType)}>
+          <SelectTrigger className="w-[180px] h-9">
+            <SelectValue placeholder="Type" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Types</SelectItem>
+            <SelectItem value="email">Email</SelectItem>
+            <SelectItem value="sms">SMS</SelectItem>
+            <SelectItem value="phone">Phone</SelectItem>
+            <SelectItem value="in_person">In Person</SelectItem>
+            <SelectItem value="letter">Letter</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={directionFilter} onValueChange={(value) => setDirectionFilter(value as FilterDirection)}>
+          <SelectTrigger className="w-[180px] h-9">
+            <SelectValue placeholder="Direction" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Directions</SelectItem>
+            <SelectItem value="inbound">Inbound</SelectItem>
+            <SelectItem value="outbound">Outbound</SelectItem>
+          </SelectContent>
+        </Select>
+        {(communicationTypeFilter !== 'all' || directionFilter !== 'all' || searchQuery) && (
+          <Button variant="ghost" size="sm" onClick={clearFilters} className="h-9">
+            <X className="h-4 w-4" />
+          </Button>
+        )}
+        <Button variant="outline" size="sm" onClick={handleExport} className="h-9">
+          <Download className="h-4 w-4 mr-2" />
+          Export
+        </Button>
+      </div>
+
+      {/* Communications Table */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Communication History</CardTitle>
+          <CardDescription>
+            {sortedCommunications.length} communication{sortedCommunications.length !== 1 ? 's' : ''} found
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {paginatedCommunications.length === 0 ? (
+            <div className="text-center py-12 text-muted-foreground">
+              <MessageSquare className="h-12 w-12 mx-auto mb-4 opacity-50" />
+              <p>No communications found</p>
+            </div>
+          ) : (
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('client_name')}
+                        className="h-8 -ml-3"
+                      >
+                        Client
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('communication_type')}
+                        className="h-8 -ml-3"
+                      >
+                        Type
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('direction')}
+                        className="h-8 -ml-3"
+                      >
+                        Direction
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>Subject</TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('created_at')}
+                        className="h-8 -ml-3"
+                      >
+                        Date
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('status')}
+                        className="h-8 -ml-3"
+                      >
+                        Status
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {paginatedCommunications.map((comm) => {
+                    const Icon = getCommunicationTypeIcon(comm.communication_type);
+                    return (
+                      <TableRow key={comm.id}>
+                        <TableCell>
+                          <div>
+                            <div className="font-medium">{comm.client_name}</div>
+                            {comm.loan_number && (
+                              <div className="text-sm text-muted-foreground">
+                                {comm.loan_number}
+                              </div>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <Icon className="h-4 w-4 text-muted-foreground" />
+                            {getCommunicationTypeLabel(comm.communication_type)}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                              getDirectionBadgeColor(comm.direction)
+                            )}
+                          >
+                            {comm.direction === 'inbound' ? 'Inbound' : 'Outbound'}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          {comm.subject || (
+                            <span className="text-muted-foreground italic">No subject</span>
+                          )}
+                        </TableCell>
+                        <TableCell>{formatDate(comm.created_at)}</TableCell>
+                        <TableCell>
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                              getStatusBadgeColor(comm.status)
+                            )}
+                          >
+                            {getStatusLabel(comm.status)}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setViewingCommunication(comm)}
+                              title="View Details"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between mt-4">
+                  <div className="text-sm text-muted-foreground">
+                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
+                    {Math.min(currentPage * itemsPerPage, sortedCommunications.length)} of{' '}
+                    {sortedCommunications.length} communications
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                      disabled={currentPage === 1}
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                      Previous
+                    </Button>
+                    <div className="text-sm">
+                      Page {currentPage} of {totalPages}
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                      disabled={currentPage === totalPages}
+                    >
+                      Next
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* View Communication Detail Modal */}
+      {viewingCommunication && (
+        <Card className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <Card className="relative z-50 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <CardTitle>Communication Details</CardTitle>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setViewingCommunication(null)}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Client</p>
+                  <p className="text-base font-medium">{viewingCommunication.client_name}</p>
+                </div>
+                {viewingCommunication.loan_number && (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Loan Number</p>
+                    <p className="text-base">{viewingCommunication.loan_number}</p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Type</p>
+                  <p className="text-base">{getCommunicationTypeLabel(viewingCommunication.communication_type)}</p>
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Direction</p>
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                      getDirectionBadgeColor(viewingCommunication.direction)
+                    )}
+                  >
+                    {viewingCommunication.direction === 'inbound' ? 'Inbound' : 'Outbound'}
+                  </span>
+                </div>
+                {viewingCommunication.subject && (
+                  <div className="col-span-2">
+                    <p className="text-sm font-medium text-muted-foreground">Subject</p>
+                    <p className="text-base">{viewingCommunication.subject}</p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Date</p>
+                  <p className="text-base">{formatDate(viewingCommunication.created_at)}</p>
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Status</p>
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                      getStatusBadgeColor(viewingCommunication.status)
+                    )}
+                  >
+                    {getStatusLabel(viewingCommunication.status)}
+                  </span>
+                </div>
+                {viewingCommunication.created_by_user_name && (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Created By</p>
+                    <p className="text-base">{viewingCommunication.created_by_user_name}</p>
+                  </div>
+                )}
+              </div>
+              <div>
+                <p className="text-sm font-medium text-muted-foreground mb-2">Message</p>
+                <div className="bg-muted p-3 rounded-md">
+                  <p className="text-base whitespace-pre-wrap">{viewingCommunication.message}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </Card>
+      )}
+    </div>
+  );
+}
+

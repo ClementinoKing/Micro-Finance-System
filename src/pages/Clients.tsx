@@ -31,7 +31,10 @@ import {
   type UpdateClientData,
 } from '@/lib/clients';
 import { ClientFormModal } from '@/components/ClientFormModal';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { useAuth } from '@/contexts/AuthContext';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { toast } from '@/lib/toast';
 
 function getStatusLabel(status: string): string {
   const labels: Record<string, string> = {
@@ -68,6 +71,8 @@ export default function Clients() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deletingClientId, setDeletingClientId] = useState<string | null>(null);
 
   // Check if user can create/edit clients (admin or credit_officer)
   const canEdit = useMemo(() => {
@@ -147,17 +152,21 @@ export default function Clients() {
   };
 
   // Handle delete
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this client?')) {
-      return;
-    }
+  const handleDelete = (id: string) => {
+    setDeletingClientId(id);
+    setIsDeleteModalOpen(true);
+  };
 
-    const { error } = await deleteClient(id);
+  const handleDeleteConfirm = async () => {
+    if (!deletingClientId) return;
+    const { error } = await deleteClient(deletingClientId);
     if (error) {
-      alert(`Failed to delete client: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to delete client: ${error.message || 'Unknown error'}`);
     } else {
       await loadClients();
-      alert('Client deleted successfully');
+      toast.success('Client deleted successfully');
+      setIsDeleteModalOpen(false);
+      setDeletingClientId(null);
     }
   };
 
@@ -172,19 +181,19 @@ export default function Clients() {
         if (error) {
           throw new Error(error.message || 'Failed to update client');
         }
-        alert('Client updated successfully');
+        toast.success('Client updated successfully');
       } else {
         const { error } = await createClient(data as CreateClientData);
         if (error) {
           throw new Error(error.message || 'Failed to create client');
         }
-        alert('Client created successfully');
+        toast.success('Client created successfully');
       }
       await loadClients();
       setIsModalOpen(false);
       setEditingClient(null);
     } catch (err: any) {
-      alert(err.message || 'An error occurred');
+      toast.error(err.message || 'An error occurred');
     } finally {
       setIsSubmitting(false);
     }
@@ -197,8 +206,8 @@ export default function Clients() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading clients...</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
       </div>
     );
   }
@@ -362,6 +371,21 @@ export default function Clients() {
           isLoading={isSubmitting}
         />
       )}
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false);
+          setDeletingClientId(null);
+        }}
+        onConfirm={handleDeleteConfirm}
+        title="Delete Client"
+        message="Are you sure you want to delete this client? This action cannot be undone."
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="danger"
+      />
     </div>
   );
 }

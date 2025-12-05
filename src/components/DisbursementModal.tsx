@@ -198,7 +198,7 @@ export function DisbursementModal({
               {disbursementMethod !== 'cash' && (
                 <Field>
                   <FieldLabel htmlFor="disbursement_account">
-                    Account {disbursementMethod !== 'cash' && '*'}
+                    Account *
                   </FieldLabel>
                   <Input
                     id="disbursement_account"

@@ -31,7 +31,10 @@ import {
   type UpdateLoanProductData,
 } from '@/lib/loanProducts';
 import { ProductFormModal } from '@/components/ProductFormModal';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { useAuth } from '@/contexts/AuthContext';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { toast } from '@/lib/toast';
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US').format(value);
@@ -64,14 +67,7 @@ function getTypeLabel(type: string): string {
   return labels[type] || type;
 }
 
-function getInterestMethodLabel(method: string): string {
-  const labels: Record<string, string> = {
-    simple_compound: 'Simple Compound',
-    true_compound: 'True Compound',
-    reducing_balance: 'Reducing Balance',
-  };
-  return labels[method] || method;
-}
+// Removed unused function
 
 export default function Products() {
   const { userProfile } = useAuth();
@@ -90,6 +86,8 @@ export default function Products() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<LoanProduct | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
 
   // Check if user can create/edit products (admin only)
   const canEdit = useMemo(() => {
@@ -155,17 +153,21 @@ export default function Products() {
   };
 
   // Handle delete
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this product?')) {
-      return;
-    }
+  const handleDelete = (id: string) => {
+    setDeletingProductId(id);
+    setIsDeleteModalOpen(true);
+  };
 
-    const { error } = await deleteLoanProduct(id);
+  const handleDeleteConfirm = async () => {
+    if (!deletingProductId) return;
+    const { error } = await deleteLoanProduct(deletingProductId);
     if (error) {
-      alert(`Failed to delete product: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to delete product: ${error.message || 'Unknown error'}`);
     } else {
       await loadProducts();
-      alert('Product deleted successfully');
+      toast.success('Product deleted successfully');
+      setIsDeleteModalOpen(false);
+      setDeletingProductId(null);
     }
   };
 
@@ -180,19 +182,19 @@ export default function Products() {
         if (error) {
           throw new Error(error.message || 'Failed to update product');
         }
-        alert('Product updated successfully');
+        toast.success('Product updated successfully');
       } else {
         const { error } = await createLoanProduct(data as CreateLoanProductData);
         if (error) {
           throw new Error(error.message || 'Failed to create product');
         }
-        alert('Product created successfully');
+        toast.success('Product created successfully');
       }
       await loadProducts();
       setIsModalOpen(false);
       setEditingProduct(null);
     } catch (err: any) {
-      alert(err.message || 'An error occurred');
+      toast.error(err.message || 'An error occurred');
     } finally {
       setIsSubmitting(false);
     }
@@ -205,8 +207,8 @@ export default function Products() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading products...</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
       </div>
     );
   }
@@ -376,6 +378,21 @@ export default function Products() {
           isLoading={isSubmitting}
         />
       )}
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false);
+          setDeletingProductId(null);
+        }}
+        onConfirm={handleDeleteConfirm}
+        title="Delete Product"
+        message="Are you sure you want to delete this product? This action cannot be undone."
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="danger"
+      />
     </div>
   );
 }

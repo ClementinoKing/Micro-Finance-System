@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Card,
   CardContent,
@@ -41,40 +42,31 @@ import {
   ArrowUpDown,
   X,
   Trash2,
-  CreditCard,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   fetchLoanApplications,
-  fetchLoanApplication,
   createLoanApplication,
   updateLoanApplication,
   deleteLoanApplication,
   submitApplication,
   reviewApplication,
-  approveApplication,
-  rejectApplication,
   cancelApplication,
   type LoanApplicationWithRelations,
   type CreateLoanApplicationData,
   type UpdateLoanApplicationData,
 } from '@/lib/loanApplications';
-import { createLoanFromApplication } from '@/lib/loans';
+import { PageLoader } from '@/components/ui/PageLoader';
 import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
 import { fetchUsers, type User } from '@/lib/users';
 import { LoanApplicationFormModal } from '@/components/LoanApplicationFormModal';
-import { LoanApplicationDetailModal } from '@/components/LoanApplicationDetailModal';
+import { AssignReviewerModal } from '@/components/AssignReviewerModal';
+import { ConfirmModal } from '@/components/ConfirmModal';
 import { useAuth } from '@/contexts/AuthContext';
+import { toast } from '@/lib/toast';
 
 type FilterStatus = 'all' | 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
 
-// Utility functions
-function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(value);
-}
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US', {
@@ -132,6 +124,7 @@ function getStatusLabel(status: string): string {
 }
 
 export default function Applications() {
+  const navigate = useNavigate();
   const { userProfile } = useAuth();
   const [applications, setApplications] = useState<LoanApplicationWithRelations[]>([]);
   const [products, setProducts] = useState<LoanProduct[]>([]);
@@ -142,7 +135,6 @@ export default function Applications() {
   // Filter state
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
   const [productFilter, setProductFilter] = useState<string>('all');
-  const [agentFilter, setAgentFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Selection state
@@ -157,9 +149,13 @@ export default function Applications() {
 
   // Modal state
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
-  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [isAssignReviewerModalOpen, setIsAssignReviewerModalOpen] = useState(false);
+  const [assigningApplicationId, setAssigningApplicationId] = useState<string | null>(null);
   const [editingApplication, setEditingApplication] = useState<LoanApplicationWithRelations | null>(null);
-  const [viewingApplication, setViewingApplication] = useState<LoanApplicationWithRelations | null>(null);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [deletingApplicationId, setDeletingApplicationId] = useState<string | null>(null);
+  const [cancellingApplicationId, setCancellingApplicationId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Load data
@@ -213,11 +209,6 @@ export default function Applications() {
       filtered = filtered.filter((app) => app.product_id === productFilter);
     }
 
-    // Agent filter
-    if (agentFilter !== 'all') {
-      filtered = filtered.filter((app) => app.referred_by_agent_id === agentFilter);
-    }
-
     // Search query
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
@@ -231,7 +222,7 @@ export default function Applications() {
     }
 
     return filtered;
-  }, [applications, statusFilter, productFilter, agentFilter, searchQuery]);
+  }, [applications, statusFilter, productFilter, searchQuery]);
 
   // Sort applications
   const sortedApplications = useMemo(() => {
@@ -254,7 +245,7 @@ export default function Applications() {
     const currentDirection = sortConfig?.direction;
 
     if (currentKey === key) {
-      const nextDirection = getNextSortDirection(currentDirection);
+      const nextDirection = getNextSortDirection(currentDirection ?? null);
       setSortConfig(nextDirection ? { key: key as keyof LoanApplicationWithRelations, direction: nextDirection } : null);
     } else {
       setSortConfig({ key: key as keyof LoanApplicationWithRelations, direction: 'asc' });
@@ -349,7 +340,6 @@ export default function Applications() {
   const clearFilters = () => {
     setStatusFilter('all');
     setProductFilter('all');
-    setAgentFilter('all');
     setSearchQuery('');
   };
 
@@ -360,18 +350,17 @@ export default function Applications() {
     try {
       const promises = Array.from(selectedIds).map((id) => reviewApplication(id, reviewerId));
       await Promise.all(promises);
-      alert(`Assigned ${selectedIds.size} application(s) to reviewer`);
+      toast.success(`Assigned ${selectedIds.size} application(s) to reviewer`);
       setSelectedIds(new Set());
       await loadData();
     } catch (err: any) {
-      alert(`Failed to assign applications: ${err.message || 'Unknown error'}`);
+      toast.error(`Failed to assign applications: ${err.message || 'Unknown error'}`);
     }
   };
 
   // Handle export
   const handleExport = () => {
     const exportData = sortedApplications.map((app) => {
-      const agent = users.find((u) => u.id === app.referred_by_agent_id);
       return {
         'Application Number': app.application_number,
         'Client Name': `${app.client.first_name} ${app.client.last_name}`,
@@ -381,7 +370,6 @@ export default function Applications() {
         'Amount': formatNumber(app.amount),
         'Term (months)': app.term,
         'Status': getStatusLabel(app.status),
-        'Agent': agent?.name || 'N/A',
         'Submitted Date': app.submitted_at ? formatDate(app.submitted_at) : 'N/A',
         'Created Date': formatDate(app.created_at),
       };
@@ -402,27 +390,27 @@ export default function Applications() {
     setIsFormModalOpen(true);
   };
 
-  // Handle view
-  const handleView = async (applicationId: string) => {
-    const { data } = await fetchLoanApplication(applicationId);
-    if (data) {
-      setViewingApplication(data);
-      setIsDetailModalOpen(true);
-    }
+  // Handle view - navigate to detail page
+  const handleView = (applicationId: string) => {
+    navigate(`/applications/${applicationId}`);
   };
 
   // Handle delete
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this application?')) {
-      return;
-    }
+  const handleDelete = (id: string) => {
+    setDeletingApplicationId(id);
+    setIsDeleteModalOpen(true);
+  };
 
-    const { error } = await deleteLoanApplication(id);
+  const handleDeleteConfirm = async () => {
+    if (!deletingApplicationId) return;
+    const { error } = await deleteLoanApplication(deletingApplicationId);
     if (error) {
-      alert(`Failed to delete application: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to delete application: ${error.message || 'Unknown error'}`);
     } else {
       await loadData();
-      alert('Application deleted successfully');
+      toast.success('Application deleted successfully');
+      setIsDeleteModalOpen(false);
+      setDeletingApplicationId(null);
     }
   };
 
@@ -430,87 +418,46 @@ export default function Applications() {
   const handleSubmit = async (id: string) => {
     const { error } = await submitApplication(id);
     if (error) {
-      alert(`Failed to submit application: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to submit application: ${error.message || 'Unknown error'}`);
     } else {
       await loadData();
-      alert('Application submitted successfully');
+      toast.success('Application submitted successfully');
     }
   };
 
-  // Handle approve
-  const handleApprove = async (id: string) => {
-    const { error } = await approveApplication(id);
+  const handleCancelConfirm = async () => {
+    if (!cancellingApplicationId) return;
+    const { error } = await cancelApplication(cancellingApplicationId);
     if (error) {
-      alert(`Failed to approve application: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to cancel application: ${error.message || 'Unknown error'}`);
     } else {
       await loadData();
-      setIsDetailModalOpen(false);
-      alert('Application approved successfully');
-    }
-  };
-
-  // Handle reject
-  const handleReject = async (id: string, reason: string) => {
-    if (!reason.trim()) {
-      alert('Please provide a rejection reason');
-      return;
-    }
-
-    const { error } = await rejectApplication(id, reason);
-    if (error) {
-      alert(`Failed to reject application: ${error.message || 'Unknown error'}`);
-    } else {
-      await loadData();
-      setIsDetailModalOpen(false);
-      setShowRejectDialog(false);
-      setRejectReason('');
-      alert('Application rejected');
-    }
-  };
-
-  // Handle cancel
-  const handleCancel = async (id: string) => {
-    if (!confirm('Are you sure you want to cancel this application?')) {
-      return;
-    }
-
-    const { error } = await cancelApplication(id);
-    if (error) {
-      alert(`Failed to cancel application: ${error.message || 'Unknown error'}`);
-    } else {
-      await loadData();
-      setIsDetailModalOpen(false);
-      alert('Application cancelled');
+      toast.success('Application cancelled');
+      setIsCancelModalOpen(false);
+      setCancellingApplicationId(null);
     }
   };
 
   // Handle assign reviewer
-  const handleAssignReviewer = async (id: string, reviewerId: string) => {
-    const { error } = await reviewApplication(id, reviewerId);
+  const handleAssignReviewer = async (reviewerId: string) => {
+    if (!assigningApplicationId) return;
+    
+    const { error } = await reviewApplication(assigningApplicationId, reviewerId);
     if (error) {
-      alert(`Failed to assign reviewer: ${error.message || 'Unknown error'}`);
+      toast.error(`Failed to assign reviewer: ${error.message || 'Unknown error'}`);
+      throw error; // Re-throw to let modal handle it
     } else {
       await loadData();
-      setIsDetailModalOpen(false);
-      alert('Reviewer assigned successfully');
+      toast.success('Reviewer assigned successfully');
     }
   };
 
-  // Handle create loan from approved application
-  const handleCreateLoan = async (applicationId: string) => {
-    if (!confirm('Create a loan from this approved application? This will generate repayment schedules and create a disbursement journal entry.')) {
-      return;
-    }
-
-    const { data, error } = await createLoanFromApplication(applicationId);
-    if (error) {
-      alert(`Failed to create loan: ${error.message || 'Unknown error'}`);
-    } else {
-      await loadData();
-      setIsDetailModalOpen(false);
-      alert(`Loan ${data?.loan_number} created successfully. You can now disburse it from the Loans page.`);
-    }
+  // Open assign reviewer modal
+  const openAssignReviewerModal = (applicationId: string) => {
+    setAssigningApplicationId(applicationId);
+    setIsAssignReviewerModalOpen(true);
   };
+
 
   // Handle form submit
   const handleFormSubmit = async (data: CreateLoanApplicationData | UpdateLoanApplicationData) => {
@@ -521,19 +468,19 @@ export default function Applications() {
         if (error) {
           throw new Error(error.message || 'Failed to update application');
         }
-        alert('Application updated successfully');
+        toast.success('Application updated successfully');
       } else {
         const { error } = await createLoanApplication(data as CreateLoanApplicationData);
         if (error) {
           throw new Error(error.message || 'Failed to create application');
         }
-        alert('Application created successfully');
+        toast.success('Application created successfully');
       }
       await loadData();
       setIsFormModalOpen(false);
       setEditingApplication(null);
     } catch (err: any) {
-      alert(err.message || 'An error occurred');
+      toast.error(err.message || 'An error occurred');
     } finally {
       setIsSubmitting(false);
     }
@@ -542,12 +489,12 @@ export default function Applications() {
   // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, productFilter, agentFilter, searchQuery]);
+  }, [statusFilter, productFilter, searchQuery]);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading applications...</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
       </div>
     );
   }
@@ -617,22 +564,7 @@ export default function Applications() {
               ))}
             </SelectContent>
           </Select>
-          <Select value={agentFilter} onValueChange={setAgentFilter}>
-            <SelectTrigger className="w-[140px] h-9">
-              <SelectValue placeholder="Agent" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Agents</SelectItem>
-              {users
-                .filter((user) => user.role === 'agent' || user.role === 'credit_officer')
-                .map((user) => (
-                  <SelectItem key={user.id} value={user.id}>
-                    {user.name}
-                  </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
-          {(statusFilter !== 'all' || productFilter !== 'all' || agentFilter !== 'all' || searchQuery) && (
+          {(statusFilter !== 'all' || productFilter !== 'all' || searchQuery) && (
             <Button variant="ghost" size="sm" onClick={clearFilters} className="h-9">
               <X className="h-4 w-4" />
             </Button>
@@ -658,7 +590,7 @@ export default function Applications() {
               </SelectTrigger>
               <SelectContent>
                 {users
-                  .filter((user) => user.role === 'credit_officer' || user.role === 'admin')
+                  .filter((user) => user.role === 'credit_officer' && user.status === 'active')
                   .map((user) => (
                     <SelectItem key={user.id} value={user.id}>
                       {user.name}
@@ -736,7 +668,6 @@ export default function Applications() {
                     </div>
                   </TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Agent</TableHead>
                   <TableHead
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => handleSort('submitted_at')}
@@ -752,21 +683,35 @@ export default function Applications() {
               <TableBody>
                 {paginatedApplications.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={10} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                       No applications found
                     </TableCell>
                   </TableRow>
                 ) : (
                   paginatedApplications.map((app) => {
                     const isSelected = selectedIds.has(app.id);
-                    const agent = users.find((u) => u.id === app.referred_by_agent_id);
-                    const canEdit = app.status === 'draft' && userProfile?.role !== 'agent';
+                    const canEdit = app.status === 'draft';
                     const canDelete = (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer') && app.status === 'draft';
                     
                     return (
                       <TableRow
                         key={app.id}
-                        className={cn(isSelected && 'bg-muted/50')}
+                        className={cn(
+                          isSelected && 'bg-muted/50',
+                          'cursor-pointer hover:bg-muted/50'
+                        )}
+                        onClick={(e) => {
+                          // Don't navigate if clicking on buttons or checkbox
+                          const target = e.target as HTMLElement;
+                          if (
+                            target.closest('button') ||
+                            target.closest('input[type="checkbox"]') ||
+                            target.closest('[role="button"]')
+                          ) {
+                            return;
+                          }
+                          handleView(app.id);
+                        }}
                       >
                         <TableCell>
                           <Checkbox
@@ -819,9 +764,6 @@ export default function Applications() {
                           </span>
                         </TableCell>
                         <TableCell>
-                          {agent?.name || 'N/A'}
-                        </TableCell>
-                        <TableCell>
                           {app.submitted_at
                             ? formatDate(app.submitted_at)
                             : 'Not submitted'}
@@ -854,27 +796,11 @@ export default function Applications() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => {
-                                  const reviewerId = prompt('Enter reviewer user ID:');
-                                  if (reviewerId) {
-                                    handleAssignReviewer(app.id, reviewerId);
-                                  }
-                                }}
+                                onClick={() => openAssignReviewerModal(app.id)}
                                 title="Assign Reviewer"
                                 className="text-purple-600 hover:text-purple-700 hover:bg-purple-50"
                               >
                                 <UserCheck className="h-4 w-4" />
-                              </Button>
-                            )}
-                            {app.status === 'approved' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer') && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => handleCreateLoan(app.id)}
-                                title="Create Loan"
-                                className="text-green-600 hover:text-green-700 hover:bg-green-50"
-                              >
-                                <CreditCard className="h-4 w-4" />
                               </Button>
                             )}
                             <Button
@@ -966,51 +892,45 @@ export default function Applications() {
         isLoading={isSubmitting}
       />
 
-      {/* Application Detail Modal */}
-      <LoanApplicationDetailModal
-        isOpen={isDetailModalOpen}
+
+      <AssignReviewerModal
+        isOpen={isAssignReviewerModalOpen}
         onClose={() => {
-          setIsDetailModalOpen(false);
-          setViewingApplication(null);
+          setIsAssignReviewerModalOpen(false);
+          setAssigningApplicationId(null);
         }}
-        application={viewingApplication}
-        onEdit={() => {
-          if (viewingApplication) {
-            setIsDetailModalOpen(false);
-            setEditingApplication(viewingApplication);
-            setIsFormModalOpen(true);
-          }
+        onAssign={handleAssignReviewer}
+        applicationId={assigningApplicationId || undefined}
+      />
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false);
+          setDeletingApplicationId(null);
         }}
-        onSubmit={() => {
-          if (viewingApplication) {
-            handleSubmit(viewingApplication.id);
-          }
+        onConfirm={handleDeleteConfirm}
+        title="Delete Application"
+        message="Are you sure you want to delete this application? This action cannot be undone."
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="danger"
+      />
+
+      {/* Cancel Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isCancelModalOpen}
+        onClose={() => {
+          setIsCancelModalOpen(false);
+          setCancellingApplicationId(null);
         }}
-        onApprove={() => {
-          if (viewingApplication) {
-            handleApprove(viewingApplication.id);
-          }
-        }}
-        onReject={(reason: string) => {
-          if (viewingApplication) {
-            handleReject(viewingApplication.id, reason);
-          }
-        }}
-        onCancel={() => {
-          if (viewingApplication) {
-            handleCancel(viewingApplication.id);
-          }
-        }}
-        onAssignReviewer={(reviewerId: string) => {
-          if (viewingApplication) {
-            handleAssignReviewer(viewingApplication.id, reviewerId);
-          }
-        }}
-        onCreateLoan={() => {
-          if (viewingApplication) {
-            handleCreateLoan(viewingApplication.id);
-          }
-        }}
+        onConfirm={handleCancelConfirm}
+        title="Cancel Application"
+        message="Are you sure you want to cancel this application? This action cannot be undone."
+        confirmText="Cancel Application"
+        cancelText="Keep Application"
+        variant="danger"
       />
 
     </div>

@@ -36,18 +36,23 @@ import {
   ArrowUpDown,
   X,
   Plus,
+  Check,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   fetchRepayments,
   fetchRepayment,
   createRepayment,
+  confirmRepayment,
   type RepaymentWithRelations,
   type CreateRepaymentData,
 } from '@/lib/repayments';
 import { RepaymentFormModal } from '@/components/RepaymentFormModal';
+import { ConfirmRepaymentModal } from '@/components/ConfirmRepaymentModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import { PageLoader } from '@/components/ui/PageLoader';
+import { toast } from '@/lib/toast';
 
 type FilterStatus = 'all' | 'pending' | 'confirmed' | 'reversed' | 'failed';
 type FilterPaymentMethod = 'all' | 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque' | 'payroll_deduction';
@@ -148,6 +153,9 @@ export default function Repayments() {
   const [viewingRepayment, setViewingRepayment] = useState<RepaymentWithRelations | null>(null);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmingRepaymentId, setConfirmingRepaymentId] = useState<string | null>(null);
+  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [repaymentToConfirm, setRepaymentToConfirm] = useState<RepaymentWithRelations | null>(null);
 
   // Load data
   useEffect(() => {
@@ -195,8 +203,8 @@ export default function Repayments() {
         (repayment) =>
           repayment.repayment_number.toLowerCase().includes(query) ||
           repayment.loan.loan_number.toLowerCase().includes(query) ||
-          `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}`.toLowerCase().includes(query) ||
-          repayment.loan.client.email.toLowerCase().includes(query) ||
+          (repayment.loan.client && `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}`.toLowerCase().includes(query)) ||
+          (repayment.loan.client && repayment.loan.client.email.toLowerCase().includes(query)) ||
           (repayment.reference_number && repayment.reference_number.toLowerCase().includes(query))
       );
     }
@@ -225,7 +233,7 @@ export default function Repayments() {
     const currentDirection = sortConfig?.direction;
 
     if (currentKey === key) {
-      const nextDirection = getNextSortDirection(currentDirection);
+      const nextDirection = getNextSortDirection(currentDirection ?? null);
       setSortConfig(nextDirection ? { key: key as keyof RepaymentWithRelations, direction: nextDirection } : null);
     } else {
       setSortConfig({ key: key as keyof RepaymentWithRelations, direction: 'asc' });
@@ -252,8 +260,8 @@ export default function Repayments() {
         aValue = a.loan.loan_number;
         bValue = b.loan.loan_number;
       } else if (keyStr === 'client_name') {
-        aValue = `${a.loan.client.first_name} ${a.loan.client.last_name}`;
-        bValue = `${b.loan.client.first_name} ${b.loan.client.last_name}`;
+        aValue = a.loan.client ? `${a.loan.client.first_name} ${a.loan.client.last_name}` : '';
+        bValue = b.loan.client ? `${b.loan.client.first_name} ${b.loan.client.last_name}` : '';
       } else if (keyStr === 'payment_date') {
         aValue = a.payment_date;
         bValue = b.payment_date;
@@ -303,8 +311,8 @@ export default function Repayments() {
     const exportData = sortedRepayments.map((repayment) => ({
       'Repayment Number': repayment.repayment_number,
       'Loan Number': repayment.loan.loan_number,
-      'Client Name': `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}`,
-      'Client Email': repayment.loan.client.email,
+      'Client Name': repayment.loan.client ? `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}` : '',
+      'Client Email': repayment.loan.client?.email || '',
       'Payment Date': formatDate(repayment.payment_date),
       'Amount': formatNumber(repayment.amount),
       'Principal Amount': formatNumber(repayment.principal_amount),
@@ -312,7 +320,6 @@ export default function Repayments() {
       'Penalty Amount': formatNumber(repayment.penalty_amount),
       'Payment Method': getPaymentMethodLabel(repayment.payment_method),
       'Status': getStatusLabel(repayment.status),
-      'Reference Number': repayment.reference_number || 'N/A',
       'Receipt Number': repayment.receipt_number || 'N/A',
       'Recorded By': repayment.recorded_by_user?.name || 'N/A',
       'Confirmed By': repayment.confirmed_by_user?.name || 'N/A',
@@ -339,18 +346,44 @@ export default function Repayments() {
       if (error) {
         throw new Error(error.message || 'Failed to create repayment');
       }
-      alert('Repayment recorded successfully');
+      toast.success('Repayment recorded successfully');
       await loadData();
       setIsFormModalOpen(false);
     } catch (err: any) {
-      alert(err.message || 'An error occurred');
+      toast.error(err.message || 'An error occurred');
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  // Handle confirm repayment - open modal
+  const handleConfirmClick = (repayment: RepaymentWithRelations) => {
+    setRepaymentToConfirm(repayment);
+    setIsConfirmModalOpen(true);
+  };
+
+  // Handle confirm repayment - execute confirmation
+  const handleConfirmRepayment = async () => {
+    if (!repaymentToConfirm) return;
+
+    setConfirmingRepaymentId(repaymentToConfirm.id);
+    try {
+      const { error } = await confirmRepayment(repaymentToConfirm.id);
+      if (error) {
+        throw new Error(error.message || 'Failed to confirm repayment');
+      }
+      toast.success('Repayment confirmed successfully');
+      await loadData();
+    } catch (err: any) {
+      toast.error(err.message || 'An error occurred');
+      throw err; // Re-throw to let modal handle it
+    } finally {
+      setConfirmingRepaymentId(null);
+    }
+  };
+
   // Handle loan navigation
-  const handleLoanClick = (loanId: string) => {
+  const handleLoanClick = (_loanId: string) => {
     navigate(`/loans`);
     // Could scroll to loan or open loan detail modal
   };
@@ -362,8 +395,8 @@ export default function Repayments() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-muted-foreground">Loading repayments...</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <PageLoader />
       </div>
     );
   }
@@ -514,7 +547,6 @@ export default function Repayments() {
                       <ArrowUpDown className="h-4 w-4" />
                     </div>
                   </TableHead>
-                  <TableHead>Reference</TableHead>
                   <TableHead>Recorded By</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -522,7 +554,7 @@ export default function Repayments() {
               <TableBody>
                 {paginatedRepayments.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={13} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={12} className="text-center py-8 text-muted-foreground">
                       No repayments found
                     </TableCell>
                   </TableRow>
@@ -547,13 +579,8 @@ export default function Repayments() {
                           </button>
                         </TableCell>
                         <TableCell>
-                          <div>
-                            <div className="font-medium">
-                              {repayment.loan.client.first_name} {repayment.loan.client.last_name}
-                            </div>
-                            <div className="text-sm text-muted-foreground">
-                              {repayment.loan.client.email}
-                            </div>
+                          <div className="font-medium">
+                            {repayment.loan.client ? `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}` : 'N/A'}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -591,13 +618,21 @@ export default function Repayments() {
                           </span>
                         </TableCell>
                         <TableCell>
-                          {repayment.reference_number || '-'}
-                        </TableCell>
-                        <TableCell>
                           {repayment.recorded_by_user?.name || 'N/A'}
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center justify-end gap-2">
+                            {userProfile?.role === 'admin' && repayment.status === 'pending' && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => handleConfirmClick(repayment)}
+                                title="Confirm Repayment"
+                                disabled={confirmingRepaymentId === repayment.id}
+                              >
+                                <Check className="h-4 w-4 text-green-600" />
+                              </Button>
+                            )}
                             <Button
                               variant="ghost"
                               size="icon"
@@ -681,9 +716,9 @@ export default function Repayments() {
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">Client</p>
                   <p className="text-base">
-                    {viewingRepayment.loan.client.first_name} {viewingRepayment.loan.client.last_name}
+                    {viewingRepayment.loan.client ? `${viewingRepayment.loan.client.first_name} ${viewingRepayment.loan.client.last_name}` : 'N/A'}
                   </p>
-                  <p className="text-sm text-muted-foreground">{viewingRepayment.loan.client.email}</p>
+                  <p className="text-sm text-muted-foreground">{viewingRepayment.loan.client?.email || 'N/A'}</p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">Payment Date</p>
@@ -769,6 +804,19 @@ export default function Repayments() {
         onClose={() => setIsFormModalOpen(false)}
         onSubmit={handleFormSubmit}
         isLoading={isSubmitting}
+      />
+
+      {/* Confirm Repayment Modal */}
+      <ConfirmRepaymentModal
+        isOpen={isConfirmModalOpen}
+        onClose={() => {
+          setIsConfirmModalOpen(false);
+          setRepaymentToConfirm(null);
+        }}
+        onConfirm={handleConfirmRepayment}
+        repaymentNumber={repaymentToConfirm?.repayment_number}
+        amount={repaymentToConfirm?.amount}
+        isLoading={confirmingRepaymentId !== null}
       />
     </div>
   );

@@ -4,7 +4,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'credit_officer' | 'agent';
+  role: 'admin' | 'credit_officer';
   credit_officer_loan_type: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null;
   status: 'active' | 'inactive' | 'suspended';
   last_login_at: string | null;
@@ -17,7 +17,7 @@ export interface CreateUserData {
   name: string;
   email: string;
   password: string;
-  role: 'admin' | 'credit_officer' | 'agent';
+  role: 'admin' | 'credit_officer';
   credit_officer_loan_type?: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null;
   status: 'active' | 'inactive' | 'suspended';
 }

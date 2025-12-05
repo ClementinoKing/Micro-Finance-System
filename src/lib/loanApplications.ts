@@ -33,7 +33,6 @@ export interface LoanApplication {
   reviewed_by_user_id: string | null;
   approved_by_user_id: string | null;
   rejected_by_user_id: string | null;
-  referred_by_agent_id: string | null;
   notes: string | null;
   internal_notes: string | null;
   created_at: string;
@@ -69,7 +68,6 @@ export interface CreateLoanApplicationData {
   collateral_value?: number | null;
   group_deposit?: number | null;
   status?: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
-  referred_by_agent_id?: string | null;
   notes?: string | null;
   internal_notes?: string | null;
 }
@@ -94,7 +92,6 @@ export interface UpdateLoanApplicationData {
   collateral_value?: number | null;
   group_deposit?: number | null;
   status?: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
-  referred_by_agent_id?: string | null;
   notes?: string | null;
   internal_notes?: string | null;
   rejection_reason?: string | null;
@@ -468,7 +465,7 @@ export async function approveApplication(
       };
     }
 
-    // Update application status
+    // Update application status (explicitly select only needed fields to avoid referencing non-existent columns)
     const { data, error } = await supabase
       .from('loan_applications')
       .update({
@@ -479,7 +476,43 @@ export async function approveApplication(
       })
       .eq('id', id)
       .is('deleted_at', null)
-      .select()
+      .select(`
+        id,
+        application_number,
+        client_id,
+        product_id,
+        amount,
+        term,
+        interest_rate,
+        processing_fee,
+        monthly_payment,
+        total_interest,
+        total_amount,
+        employee_number,
+        national_id,
+        psm_verified,
+        payroll_deduction,
+        employer_id,
+        disbursement_destination,
+        collateral_type,
+        collateral_value,
+        group_deposit,
+        status,
+        submitted_at,
+        reviewed_at,
+        approved_at,
+        rejected_at,
+        rejection_reason,
+        submitted_by_user_id,
+        reviewed_by_user_id,
+        approved_by_user_id,
+        rejected_by_user_id,
+        notes,
+        internal_notes,
+        created_at,
+        updated_at,
+        deleted_at
+      `)
       .single();
 
     if (error) {

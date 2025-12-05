@@ -100,7 +100,7 @@ export function RepaymentFormModal({
   const loadSchedules = async (loanId: string) => {
     const { data } = await fetchRepaymentSchedules(loanId);
     if (data) {
-      setSchedules(data.filter(s => s.status === 'pending' || s.status === 'overdue'));
+      setSchedules(data.filter(s => s.status !== 'paid'));
     }
   };
 

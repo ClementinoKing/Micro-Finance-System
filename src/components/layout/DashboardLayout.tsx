@@ -3,6 +3,7 @@ import { Sidebar } from './Sidebar';
 import { Menu, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { FloatingActionButton } from '@/components/FloatingActionButton';
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -77,6 +78,9 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           {children}
         </div>
       </main>
+
+      {/* Floating Action Button - Available on all pages */}
+      <FloatingActionButton />
     </div>
   );
 }

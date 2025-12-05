@@ -32,7 +32,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'credit_officer' | 'agent';
+  role: 'admin' | 'credit_officer';
   status: 'active' | 'inactive' | 'suspended';
 }
 
@@ -77,7 +77,6 @@ export interface LoanApplication {
   reviewed_by_user_id?: string;
   approved_by_user_id?: string;
   rejected_by_user_id?: string;
-  referred_by_agent_id?: string;
   notes?: string;
   internal_notes?: string;
   created_at: string;
@@ -89,7 +88,6 @@ export interface ApplicationListItem {
   application: LoanApplication;
   client: Client;
   product: LoanProduct;
-  agent?: User;
   reviewer?: User;
   documentCount: number;
   latestStatusHistory?: LoanApplicationStatusHistory;
@@ -265,24 +263,10 @@ export const mockLoanProducts: LoanProduct[] = [
 
 export const mockUsers: User[] = [
   {
-    id: '1',
-    name: 'Michael Chen',
-    email: 'michael.chen@platinumfinance.com',
-    role: 'agent',
-    status: 'active',
-  },
-  {
     id: '2',
     name: 'Sarah Johnson',
     email: 'sarah.johnson@platinumfinance.com',
     role: 'credit_officer',
-    status: 'active',
-  },
-  {
-    id: '3',
-    name: 'Emily Davis',
-    email: 'emily.davis@platinumfinance.com',
-    role: 'agent',
     status: 'active',
   },
   {
@@ -317,7 +301,6 @@ export const mockLoanApplications: LoanApplication[] = [
     status: 'submitted',
     submitted_at: '2024-02-15T09:00:00Z',
     submitted_by_user_id: '1',
-    referred_by_agent_id: '1',
     created_at: '2024-02-10T10:00:00Z',
     updated_at: '2024-02-15T09:00:00Z',
   },
@@ -338,7 +321,6 @@ export const mockLoanApplications: LoanApplication[] = [
     reviewed_at: '2024-02-13T14:00:00Z',
     submitted_by_user_id: '3',
     reviewed_by_user_id: '2',
-    referred_by_agent_id: '3',
     created_at: '2024-02-08T10:00:00Z',
     updated_at: '2024-02-13T14:00:00Z',
   },
@@ -361,7 +343,6 @@ export const mockLoanApplications: LoanApplication[] = [
     submitted_by_user_id: '1',
     reviewed_by_user_id: '2',
     approved_by_user_id: '4',
-    referred_by_agent_id: '1',
     created_at: '2024-01-28T10:00:00Z',
     updated_at: '2024-02-05T15:00:00Z',
   },
@@ -385,7 +366,6 @@ export const mockLoanApplications: LoanApplication[] = [
     submitted_by_user_id: '3',
     reviewed_by_user_id: '2',
     rejected_by_user_id: '2',
-    referred_by_agent_id: '3',
     created_at: '2024-01-20T10:00:00Z',
     updated_at: '2024-01-27T14:00:00Z',
   },
@@ -403,7 +383,6 @@ export const mockLoanApplications: LoanApplication[] = [
     total_amount: 1446000,
     status: 'draft',
     submitted_by_user_id: '1',
-    referred_by_agent_id: '1',
     created_at: '2024-02-18T10:00:00Z',
     updated_at: '2024-02-18T10:00:00Z',
   },
@@ -422,7 +401,6 @@ export const mockLoanApplications: LoanApplication[] = [
     status: 'submitted',
     submitted_at: '2024-02-14T08:00:00Z',
     submitted_by_user_id: '3',
-    referred_by_agent_id: '3',
     created_at: '2024-02-12T10:00:00Z',
     updated_at: '2024-02-14T08:00:00Z',
   },
@@ -443,7 +421,6 @@ export const mockLoanApplications: LoanApplication[] = [
     reviewed_at: '2024-02-11T11:00:00Z',
     submitted_by_user_id: '1',
     reviewed_by_user_id: '4',
-    referred_by_agent_id: '1',
     created_at: '2024-02-05T10:00:00Z',
     updated_at: '2024-02-11T11:00:00Z',
   },
@@ -466,7 +443,6 @@ export const mockLoanApplications: LoanApplication[] = [
     submitted_by_user_id: '3',
     reviewed_by_user_id: '2',
     approved_by_user_id: '4',
-    referred_by_agent_id: '3',
     created_at: '2024-01-25T10:00:00Z',
     updated_at: '2024-02-01T14:00:00Z',
   },
@@ -485,7 +461,6 @@ export const mockLoanApplications: LoanApplication[] = [
     status: 'cancelled',
     submitted_at: '2024-01-15T10:00:00Z',
     submitted_by_user_id: '1',
-    referred_by_agent_id: '1',
     notes: 'Cancelled by client',
     created_at: '2024-01-10T10:00:00Z',
     updated_at: '2024-01-20T10:00:00Z',
@@ -505,7 +480,6 @@ export const mockLoanApplications: LoanApplication[] = [
     status: 'submitted',
     submitted_at: '2024-02-16T10:00:00Z',
     submitted_by_user_id: '3',
-    referred_by_agent_id: '3',
     created_at: '2024-02-14T10:00:00Z',
     updated_at: '2024-02-16T10:00:00Z',
   },
@@ -526,7 +500,6 @@ export const mockLoanApplications: LoanApplication[] = [
     reviewed_at: '2024-02-09T10:00:00Z',
     submitted_by_user_id: '1',
     reviewed_by_user_id: '4',
-    referred_by_agent_id: '1',
     created_at: '2024-02-03T10:00:00Z',
     updated_at: '2024-02-09T10:00:00Z',
   },
@@ -544,7 +517,6 @@ export const mockLoanApplications: LoanApplication[] = [
     total_amount: 363000,
     status: 'draft',
     submitted_by_user_id: '1',
-    referred_by_agent_id: '1',
     created_at: '2024-02-19T10:00:00Z',
     updated_at: '2024-02-19T10:00:00Z',
   },
@@ -567,7 +539,6 @@ export const mockLoanApplications: LoanApplication[] = [
     submitted_by_user_id: '3',
     reviewed_by_user_id: '2',
     approved_by_user_id: '4',
-    referred_by_agent_id: '3',
     created_at: '2024-01-15T10:00:00Z',
     updated_at: '2024-01-22T15:00:00Z',
   },
@@ -591,7 +562,6 @@ export const mockLoanApplications: LoanApplication[] = [
     submitted_by_user_id: '1',
     reviewed_by_user_id: '4',
     rejected_by_user_id: '4',
-    referred_by_agent_id: '1',
     created_at: '2024-02-01T10:00:00Z',
     updated_at: '2024-02-07T14:00:00Z',
   },
@@ -610,7 +580,6 @@ export const mockLoanApplications: LoanApplication[] = [
     status: 'submitted',
     submitted_at: '2024-02-17T10:00:00Z',
     submitted_by_user_id: '3',
-    referred_by_agent_id: '3',
     created_at: '2024-02-15T10:00:00Z',
     updated_at: '2024-02-17T10:00:00Z',
   },
@@ -640,9 +609,6 @@ export function getApplicationListItems(): ApplicationListItem[] {
   return mockLoanApplications.map((app) => {
     const client = mockClients.find((c) => c.id === app.client_id);
     const product = mockLoanProducts.find((p) => p.id === app.product_id);
-    const agent = app.referred_by_agent_id
-      ? mockUsers.find((u) => u.id === app.referred_by_agent_id)
-      : undefined;
     const reviewer = app.reviewed_by_user_id
       ? mockUsers.find((u) => u.id === app.reviewed_by_user_id)
       : undefined;
@@ -651,7 +617,6 @@ export function getApplicationListItems(): ApplicationListItem[] {
       application: app,
       client: client!,
       product: product!,
-      agent,
       reviewer,
       documentCount: documentCounts[app.id] || 0,
     };

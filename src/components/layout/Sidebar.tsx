@@ -16,7 +16,6 @@ import {
   FileBarChart,
   File,
   MessageSquare,
-  DollarSign,
   Settings,
   UserCog,
   HelpCircle,
@@ -28,6 +27,7 @@ import {
   User,
   X,
   History,
+  Bell,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -39,6 +39,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+  { label: 'Notifications', path: '/notifications', icon: Bell },
   { label: 'Applications', path: '/applications', icon: FileText },
   { label: 'Clients', path: '/clients', icon: Users },
   { label: 'Loans', path: '/loans', icon: CreditCard },
@@ -50,7 +51,6 @@ const navItems: NavItem[] = [
   { label: 'Reports', path: '/reports', icon: FileBarChart },
   { label: 'Documents', path: '/documents', icon: File },
   { label: 'Communications', path: '/communications', icon: MessageSquare },
-  { label: 'Commissions', path: '/commissions', icon: DollarSign },
   { label: 'Settings', path: '/settings', icon: Settings },
   { label: 'Users', path: '/admin', icon: UserCog },
   { label: 'Audit Log', path: '/audit-log', icon: History },

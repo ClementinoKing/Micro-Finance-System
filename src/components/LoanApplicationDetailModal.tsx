@@ -23,8 +23,7 @@ interface LoanApplicationDetailModalProps {
   onApprove?: () => void;
   onReject?: (reason: string) => void;
   onCancel?: () => void;
-  onAssignReviewer?: (reviewerId: string) => void;
-  onCreateLoan?: () => void;
+  onAssignReviewer?: () => void;
 }
 
 export function LoanApplicationDetailModal({
@@ -37,7 +36,6 @@ export function LoanApplicationDetailModal({
   onReject,
   onCancel,
   onAssignReviewer,
-  onCreateLoan,
 }: LoanApplicationDetailModalProps) {
   const { userProfile } = useAuth();
   const [statusHistory, setStatusHistory] = useState<LoanApplicationStatusHistory[]>([]);
@@ -86,13 +84,12 @@ export function LoanApplicationDetailModal({
 
   if (!isOpen || !application) return null;
 
-  const canEdit = application.status === 'draft' && userProfile?.role !== 'agent';
+  const canEdit = application.status === 'draft';
   const canSubmit = application.status === 'draft';
   const canApprove = application.status === 'under_review' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
   const canReject = application.status === 'under_review' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
   const canCancel = application.status !== 'approved' && application.status !== 'cancelled';
   const canAssignReviewer = application.status === 'submitted' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
-  const canCreateLoan = application.status === 'approved' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
 
   const getStatusBadgeClass = (status: string) => {
     const classes: Record<string, string> = {
@@ -282,7 +279,7 @@ export function LoanApplicationDetailModal({
                 <div className="p-4 text-center text-muted-foreground">No status history available</div>
               ) : (
                 <div className="space-y-2">
-                  {statusHistory.map((history, index) => (
+                  {statusHistory.map((history) => (
                     <div key={history.id} className="flex items-start gap-4 p-3 bg-muted rounded-md">
                       <div className="flex-1">
                         <div className="flex items-center gap-2">
@@ -334,12 +331,7 @@ export function LoanApplicationDetailModal({
           )}
           {canAssignReviewer && onAssignReviewer && (
             <Button
-              onClick={() => {
-                const reviewerId = prompt('Enter reviewer user ID:');
-                if (reviewerId && reviewerId.trim()) {
-                  onAssignReviewer(reviewerId.trim());
-                }
-              }}
+              onClick={onAssignReviewer}
             >
               <Eye className="h-4 w-4 mr-2" />
               Assign Reviewer
@@ -369,12 +361,6 @@ export function LoanApplicationDetailModal({
             <Button onClick={onCancel} variant="outline">
               <Ban className="h-4 w-4 mr-2" />
               Cancel
-            </Button>
-          )}
-          {canCreateLoan && onCreateLoan && (
-            <Button onClick={onCreateLoan} className="bg-green-600 hover:bg-green-700">
-              <CreditCard className="h-4 w-4 mr-2" />
-              Create Loan
             </Button>
           )}
         </div>

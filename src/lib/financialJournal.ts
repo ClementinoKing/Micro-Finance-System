@@ -135,7 +135,7 @@ export async function createDisbursementJournal(
  */
 export async function createRepaymentJournal(
   repaymentId: string,
-  loanId: string,
+  _loanId: string,
   principalAmount: number,
   interestAmount: number
 ): Promise<{ data: FinancialJournal | null; error: any }> {

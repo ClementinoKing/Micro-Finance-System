@@ -93,7 +93,6 @@ export function LoanApplicationFormModal({
     collateral_value: null,
     group_deposit: null,
     status: 'draft',
-    referred_by_agent_id: null,
     notes: null,
     internal_notes: null,
   });
@@ -131,7 +130,6 @@ export function LoanApplicationFormModal({
         collateral_value: application.collateral_value,
         group_deposit: application.group_deposit,
         status: application.status,
-        referred_by_agent_id: application.referred_by_agent_id,
         notes: application.notes,
         internal_notes: application.internal_notes,
       });
@@ -171,7 +169,6 @@ export function LoanApplicationFormModal({
         collateral_value: null,
         group_deposit: null,
         status: 'draft',
-        referred_by_agent_id: null,
         notes: null,
         internal_notes: null,
       });
@@ -490,7 +487,6 @@ export function LoanApplicationFormModal({
               collateral_value: formData.collateral_value,
               group_deposit: groupDeposit,
               status: formData.status,
-              referred_by_agent_id: formData.referred_by_agent_id,
               notes: formData.notes,
               internal_notes: formData.internal_notes,
             };
@@ -744,7 +740,7 @@ export function LoanApplicationFormModal({
                                 inputMode="numeric"
                                 value={member.amountDisplay}
                                 onChange={(e) => updateGroupMemberAmount(member.id, e.target.value)}
-                                onBlur={(e) => {
+                                onBlur={() => {
                                   if (member.amount > 0) {
                                     updateGroupMemberAmount(member.id, member.amount.toString());
                                   }
@@ -963,7 +959,7 @@ export function LoanApplicationFormModal({
                           setAmountDisplay(displayValue);
                         }
                       }}
-                      onBlur={(e) => {
+                      onBlur={() => {
                         // On blur, ensure the display is properly formatted
                         if (formData.amount > 0) {
                           setAmountDisplay(formData.amount.toLocaleString('en-US'));

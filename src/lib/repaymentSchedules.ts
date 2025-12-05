@@ -29,7 +29,7 @@ export async function generateRepaymentSchedules(
   termMonths: number,
   interestRate: number,
   startDate: string,
-  interestMethod: 'simple_compound' | 'true_compound' | 'reducing_balance' = 'simple_compound'
+  _interestMethod: 'simple_compound' | 'true_compound' | 'reducing_balance' = 'simple_compound'
 ): Promise<{ error: any }> {
   try {
     const schedules: Omit<RepaymentSchedule, 'id' | 'created_at' | 'updated_at'>[] = [];

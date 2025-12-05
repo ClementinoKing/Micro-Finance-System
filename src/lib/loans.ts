@@ -43,7 +43,6 @@ export interface Loan {
   disbursement_reference: string | null;
   approved_by_user_id: string | null;
   disbursed_by_user_id: string | null;
-  referred_by_agent_id: string | null;
   notes: string | null;
   internal_notes: string | null;
   created_at: string;
@@ -205,10 +204,26 @@ export async function createLoanFromApplication(
       return { data: null, error: { message: 'User not authenticated' } };
     }
 
-    // 1. Fetch the approved application
+    // 1. Fetch the approved application (select only needed fields to avoid referencing non-existent columns)
     const { data: application, error: appError } = await supabase
       .from('loan_applications')
-      .select('*')
+      .select(`
+        id,
+        client_id,
+        product_id,
+        amount,
+        term,
+        interest_rate,
+        processing_fee,
+        monthly_payment,
+        total_interest,
+        total_amount,
+        created_at,
+        approved_at,
+        approved_by_user_id,
+        notes,
+        internal_notes
+      `)
       .eq('id', applicationId)
       .eq('status', 'approved')
       .is('deleted_at', null)
@@ -264,7 +279,6 @@ export async function createLoanFromApplication(
       total_outstanding: application.total_amount,
       payments_remaining: application.term,
       approved_by_user_id: application.approved_by_user_id,
-      referred_by_agent_id: application.referred_by_agent_id,
       notes: application.notes,
       internal_notes: application.internal_notes,
     };
@@ -272,7 +286,7 @@ export async function createLoanFromApplication(
     const { data: loan, error: loanError } = await supabase
       .from('loans')
       .insert(loanData)
-      .select()
+      .select('*')
       .single();
 
     if (loanError || !loan) {
