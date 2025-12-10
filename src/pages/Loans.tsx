@@ -30,13 +30,11 @@ import {
   type SortConfig,
 } from '@/lib/utils';
 import {
-  Eye,
   Download,
   ChevronLeft,
   ChevronRight,
   ArrowUpDown,
   X,
-  CreditCard,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -46,20 +44,12 @@ import {
 } from '@/lib/loans';
 import { DisbursementModal } from '@/components/DisbursementModal';
 import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
-import { useAuth } from '@/contexts/AuthContext';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 
 type FilterStatus = 'all' | 'pending' | 'active' | 'completed' | 'defaulted' | 'written_off' | 'cancelled';
 
 // Utility functions
-function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 0,
@@ -115,9 +105,21 @@ function getStatusLabel(status: string): string {
   }
 }
 
+// Get display name: group name for group loans, client name for individual loans
+function getClientDisplayName(loan: LoanWithRelations): string {
+  // Check if it's a group loan (has application with group_name)
+  if (loan.application?.group_name) {
+    return loan.application.group_name;
+  }
+  // Otherwise, use client name
+  if (loan.client) {
+    return `${loan.client.first_name} ${loan.client.last_name}`;
+  }
+  return 'N/A';
+}
+
 export default function Loans() {
   const navigate = useNavigate();
-  const { userProfile } = useAuth();
   const [loans, setLoans] = useState<LoanWithRelations[]>([]);
   const [products, setProducts] = useState<LoanProduct[]>([]);
   const [loading, setLoading] = useState(true);
@@ -192,7 +194,7 @@ export default function Loans() {
       filtered = filtered.filter(
         (loan) =>
           loan.loan_number.toLowerCase().includes(query) ||
-          `${loan.client.first_name} ${loan.client.last_name}`.toLowerCase().includes(query) ||
+          getClientDisplayName(loan).toLowerCase().includes(query) ||
           loan.client.email.toLowerCase().includes(query)
       );
     }
@@ -245,8 +247,8 @@ export default function Loans() {
         aValue = a.loan_number;
         bValue = b.loan_number;
       } else if (keyStr === 'client_name') {
-        aValue = `${a.client.first_name} ${a.client.last_name}`;
-        bValue = `${b.client.first_name} ${b.client.last_name}`;
+        aValue = getClientDisplayName(a);
+        bValue = getClientDisplayName(b);
       } else if (keyStr === 'product_name') {
         aValue = a.product.name;
         bValue = b.product.name;
@@ -307,7 +309,7 @@ export default function Loans() {
   const handleExport = () => {
     const exportData = sortedLoans.map((loan) => ({
       'Loan Number': loan.loan_number,
-      'Client Name': `${loan.client.first_name} ${loan.client.last_name}`,
+      'Client Name': getClientDisplayName(loan),
       'Client Email': loan.client.email,
       'Product': loan.product.name,
       'Principal Amount': formatNumber(loan.principal_amount),
@@ -327,14 +329,8 @@ export default function Loans() {
     navigate(`/loans/${loanId}`);
   };
 
-  // Handle disburse
-  const handleDisburse = (loan: LoanWithRelations) => {
-    setDisbursingLoan(loan);
-    setIsDisbursementModalOpen(true);
-  };
-
   const handleDisbursementSubmit = async (data: {
-    disbursementMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque';
+    disbursementMethod: 'bank_transfer' | 'cash' | 'cheque';
     disbursementAccount?: string;
     disbursementReference?: string;
   }) => {
@@ -567,13 +563,8 @@ export default function Loans() {
                           </span>
                         </TableCell>
                         <TableCell>
-                          <div>
-                            <div className="font-medium">
-                              {loan.client.first_name} {loan.client.last_name}
-                            </div>
-                            <div className="text-sm text-muted-foreground">
-                              {loan.client.email}
-                            </div>
+                          <div className="font-medium">
+                            {getClientDisplayName(loan)}
                           </div>
                         </TableCell>
                         <TableCell>

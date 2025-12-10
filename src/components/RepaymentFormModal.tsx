@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -184,21 +185,17 @@ export function RepaymentFormModal({
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="loan_id">Loan *</FieldLabel>
-                <Select
+                <SearchableSelect
+                  options={loans.map((loan) => ({
+                    value: loan.id,
+                    label: `${loan.loan_number} - ${loan.client.first_name} ${loan.client.last_name}`,
+                  }))}
                   value={formData.loan_id}
                   onValueChange={(value) => setFormData({ ...formData, loan_id: value, schedule_id: null })}
-                >
-                  <SelectTrigger id="loan_id" className={cn(errors.loan_id && 'border-destructive')}>
-                    <SelectValue placeholder="Select a loan" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {loans.map((loan) => (
-                      <SelectItem key={loan.id} value={loan.id}>
-                        {loan.loan_number} - {loan.client.first_name} {loan.client.last_name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Select a loan"
+                  searchPlaceholder="Search loans..."
+                  error={!!errors.loan_id}
+                />
                 {errors.loan_id && <p className="text-sm text-destructive mt-1">{errors.loan_id}</p>}
               </Field>
 

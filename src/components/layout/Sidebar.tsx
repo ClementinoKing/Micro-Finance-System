@@ -44,7 +44,7 @@ const navItems: NavItem[] = [
   { label: 'Repayments', path: '/repayments', icon: Receipt },
   { label: 'Products', path: '/products', icon: Package },
   { label: 'Collections', path: '/collections', icon: FolderKanban },
-  { label: 'Accounting / Ledger', path: '/accounting', icon: BookOpen },
+  { label: 'Accounting', path: '/accounting', icon: BookOpen },
   { label: 'Reconciliation', path: '/reconciliation', icon: RefreshCw },
   { label: 'Reports', path: '/reports', icon: FileBarChart },
   { label: 'Documents', path: '/documents', icon: File },

@@ -37,11 +37,11 @@ import {
   X,
   CheckCircle,
   Clock,
+  RefreshCw,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
-import { mockJournalEntries } from '@/data/mockAccountingData';
-import type { FinancialJournal } from '@/lib/financialJournal';
+import { fetchAllJournals, fetchJournalEntries, type FinancialJournal, type FinancialJournalEntry } from '@/lib/financialJournal';
 
 type FilterJournalType = 'all' | FinancialJournal['journal_type'];
 type FilterPosted = 'all' | 'posted' | 'unposted';
@@ -113,6 +113,8 @@ export default function Accounting() {
 
   // View detail state
   const [viewingEntry, setViewingEntry] = useState<FinancialJournal | null>(null);
+  const [viewingEntryDetails, setViewingEntryDetails] = useState<FinancialJournalEntry[]>([]);
+  const [loadingEntryDetails, setLoadingEntryDetails] = useState(false);
 
   // Load data
   useEffect(() => {
@@ -123,9 +125,13 @@ export default function Accounting() {
     setLoading(true);
     setError(null);
     try {
-      // Simulate API call with mock data
-      await new Promise(resolve => setTimeout(resolve, 500));
-      setEntries(mockJournalEntries);
+      const { data, error: fetchError } = await fetchAllJournals();
+      if (fetchError) {
+        setError(fetchError.message || 'Failed to fetch journal entries');
+        setEntries([]);
+      } else {
+        setEntries(data || []);
+      }
     } catch (err: any) {
       setError(err.message || 'An error occurred');
       setEntries([]);
@@ -207,6 +213,23 @@ export default function Accounting() {
     setSortConfig(newDirection ? { key, direction: newDirection } : null);
   };
 
+  const handleViewEntry = async (entry: FinancialJournal) => {
+    setViewingEntry(entry);
+    setLoadingEntryDetails(true);
+    setViewingEntryDetails([]);
+    
+    try {
+      const { data, error } = await fetchJournalEntries(entry.id);
+      if (!error && data) {
+        setViewingEntryDetails(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch journal entry details:', err);
+    } finally {
+      setLoadingEntryDetails(false);
+    }
+  };
+
   const handleExport = () => {
     const exportData = paginatedEntries.map((entry) => ({
       'Journal Number': entry.journal_number,
@@ -233,6 +256,13 @@ export default function Accounting() {
   useEffect(() => {
     setCurrentPage(1);
   }, [journalTypeFilter, postedFilter, searchQuery]);
+  
+  // Reset to first page when sorting changes
+  useEffect(() => {
+    if (sortConfig) {
+      setCurrentPage(1);
+    }
+  }, [sortConfig?.key, sortConfig?.direction]);
 
   if (loading) {
     return (
@@ -248,7 +278,7 @@ export default function Accounting() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-            Accounting / Ledger
+            Accounting
           </h1>
           <p className="text-sm md:text-base text-muted-foreground">
             View and manage financial journal entries
@@ -421,7 +451,7 @@ export default function Accounting() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setViewingEntry(entry)}
+                            onClick={() => handleViewEntry(entry)}
                             title="View Details"
                           >
                             <Eye className="h-4 w-4" />
@@ -551,6 +581,53 @@ export default function Accounting() {
                   </pre>
                 </div>
               )}
+              
+              {/* Journal Entries Breakdown */}
+              <div>
+                <p className="text-sm font-medium text-muted-foreground mb-2">Journal Entries</p>
+                {loadingEntryDetails ? (
+                  <div className="text-center py-4 text-muted-foreground">
+                    <RefreshCw className="h-4 w-4 animate-spin mx-auto mb-2" />
+                    <p className="text-sm">Loading entries...</p>
+                  </div>
+                ) : viewingEntryDetails.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No entries found</p>
+                ) : (
+                  <div className="rounded-md border overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Type</TableHead>
+                          <TableHead>Account</TableHead>
+                          <TableHead className="text-right">Amount</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {viewingEntryDetails.map((entry) => (
+                          <TableRow key={entry.id}>
+                            <TableCell>
+                              <span
+                                className={cn(
+                                  'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium',
+                                  entry.entry_type === 'debit'
+                                    ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
+                                    : 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                                )}
+                              >
+                                {entry.entry_type === 'debit' ? 'Debit' : 'Credit'}
+                              </span>
+                            </TableCell>
+                            <TableCell className="font-medium">{entry.account}</TableCell>
+                            <TableCell className="text-right font-medium">
+                              {viewingEntry.currency} {formatCurrency(entry.amount)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
         </Card>
@@ -558,4 +635,3 @@ export default function Accounting() {
     </div>
   );
 }
-

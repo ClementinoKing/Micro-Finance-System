@@ -123,6 +123,19 @@ function getStatusLabel(status: string): string {
   }
 }
 
+// Get display name: group name for group loans, client name for individual loans
+function getClientDisplayName(application: LoanApplicationWithRelations): string {
+  // Check if it's a group loan (has group_name)
+  if (application.group_name) {
+    return application.group_name;
+  }
+  // Otherwise, use client name
+  if (application.client) {
+    return `${application.client.first_name} ${application.client.last_name}`;
+  }
+  return 'N/A';
+}
+
 export default function Applications() {
   const navigate = useNavigate();
   const { userProfile } = useAuth();
@@ -215,7 +228,7 @@ export default function Applications() {
       filtered = filtered.filter(
         (app) =>
           app.application_number.toLowerCase().includes(query) ||
-          `${app.client.first_name} ${app.client.last_name}`.toLowerCase().includes(query) ||
+          getClientDisplayName(app).toLowerCase().includes(query) ||
           app.client.email.toLowerCase().includes(query) ||
           app.client.main_phone.includes(query)
       );
@@ -269,8 +282,8 @@ export default function Applications() {
         aValue = a.application_number;
         bValue = b.application_number;
       } else if (keyStr === 'client_name') {
-        aValue = `${a.client.first_name} ${a.client.last_name}`;
-        bValue = `${b.client.first_name} ${b.client.last_name}`;
+        aValue = getClientDisplayName(a);
+        bValue = getClientDisplayName(b);
       } else if (keyStr === 'product_name') {
         aValue = a.product.name;
         bValue = b.product.name;
@@ -363,7 +376,7 @@ export default function Applications() {
     const exportData = sortedApplications.map((app) => {
       return {
         'Application Number': app.application_number,
-        'Client Name': `${app.client.first_name} ${app.client.last_name}`,
+        'Client Name': getClientDisplayName(app),
         'Client Email': app.client.email,
         'Client Phone': app.client.main_phone,
         'Product': app.product.name,
@@ -730,13 +743,8 @@ export default function Applications() {
                           </button>
                         </TableCell>
                         <TableCell>
-                          <div>
-                            <div className="font-medium">
-                              {app.client.first_name} {app.client.last_name}
-                            </div>
-                            <div className="text-sm text-muted-foreground">
-                              {app.client.email}
-                            </div>
+                          <div className="font-medium">
+                            {getClientDisplayName(app)}
                           </div>
                         </TableCell>
                         <TableCell>

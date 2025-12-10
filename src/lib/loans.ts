@@ -222,7 +222,8 @@ export async function createLoanFromApplication(
         approved_at,
         approved_by_user_id,
         notes,
-        internal_notes
+        internal_notes,
+        group_name
       `)
       .eq('id', applicationId)
       .eq('status', 'approved')
@@ -232,6 +233,14 @@ export async function createLoanFromApplication(
     if (appError || !application) {
       return { data: null, error: { message: 'Application not found or not approved' } };
     }
+
+    // 1.5. Check if this is a group loan by checking for group members
+    const { data: groupMembers } = await supabase
+      .from('group_members')
+      .select('*')
+      .eq('application_id', applicationId);
+
+    const isGroupLoan = groupMembers && groupMembers.length > 0;
 
     // 2. Generate loan_number
     const loan_number = await generateLoanNumber();
@@ -254,7 +263,12 @@ export async function createLoanFromApplication(
     );
 
     // 5. Create loan record
-    const loanData = {
+    // For group loans, use group_name from application, otherwise use application number
+    const loanName = isGroupLoan && application.group_name 
+      ? application.group_name 
+      : undefined; // Only include name if it's a group loan with a name
+
+    const loanData: Record<string, any> = {
       loan_number,
       application_id: application.id,
       client_id: application.client_id,
@@ -282,6 +296,11 @@ export async function createLoanFromApplication(
       notes: application.notes,
       internal_notes: application.internal_notes,
     };
+
+    // Add name field if it exists in the loans table (for group loans)
+    if (loanName) {
+      loanData.name = loanName;
+    }
 
     const { data: loan, error: loanError } = await supabase
       .from('loans')
@@ -335,7 +354,7 @@ export async function createLoanFromApplication(
  */
 export async function disburseLoan(
   loanId: string,
-  disbursementMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque',
+  disbursementMethod: 'bank_transfer' | 'cash' | 'cheque',
   disbursementAccount?: string,
   disbursementReference?: string
 ): Promise<{ data: Loan | null; error: any }> {
@@ -345,7 +364,7 @@ export async function disburseLoan(
       return { data: null, error: { message: 'User not authenticated' } };
     }
 
-    // 0. Verify user is admin (only admins can disburse loans)
+    // 0. Verify user is admin or credit officer (both can disburse loans)
     const { data: userProfile, error: profileError } = await supabase
       .from('users')
       .select('role')
@@ -353,8 +372,8 @@ export async function disburseLoan(
       .is('deleted_at', null)
       .single();
 
-    if (profileError || !userProfile || userProfile.role !== 'admin') {
-      return { data: null, error: { message: 'Only administrators can disburse loans' } };
+    if (profileError || !userProfile || (userProfile.role !== 'admin' && userProfile.role !== 'credit_officer')) {
+      return { data: null, error: { message: 'Only administrators and credit officers can disburse loans' } };
     }
 
     // 1. Fetch loan to get principal amount

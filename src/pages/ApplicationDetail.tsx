@@ -23,13 +23,15 @@ import {
   Calendar,
   Clock,
   AlertCircle,
-  FileCheck
+  FileCheck,
+  Users
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { LoanApplicationWithRelations, LoanApplicationStatusHistory } from '@/lib/loanApplications';
+import type { LoanApplicationWithRelations, LoanApplicationStatusHistory, GroupMember } from '@/lib/loanApplications';
 import { 
   fetchLoanApplication, 
-  fetchApplicationStatusHistory, 
+  fetchApplicationStatusHistory,
+  fetchGroupMembers,
   submitApplication,
   reviewApplication, 
   approveApplication, 
@@ -50,6 +52,7 @@ export default function ApplicationDetail() {
   const { userProfile } = useAuth();
   const [application, setApplication] = useState<LoanApplicationWithRelations | null>(null);
   const [statusHistory, setStatusHistory] = useState<LoanApplicationStatusHistory[]>([]);
+  const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [isAssignReviewerModalOpen, setIsAssignReviewerModalOpen] = useState(false);
@@ -76,6 +79,11 @@ export default function ApplicationDetail() {
       if (data) {
         setApplication(data);
         loadStatusHistory(data.id);
+        // Load group members if this is a group loan
+        if (data.product?.requires_group) {
+          const { data: members } = await fetchGroupMembers(data.id);
+          setGroupMembers(members || []);
+        }
       }
     } catch (error) {
       toast.error('Failed to load application');
@@ -393,46 +401,97 @@ export default function ApplicationDetail() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column - Main Details */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Client Information Card */}
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <User className="h-5 w-5 text-muted-foreground" />
-                <CardTitle>Client Information</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-1">
-                  <div className="text-sm font-medium text-muted-foreground">Full Name</div>
-                  <div className="text-base font-semibold">
-                    {application.client.first_name} {application.client.last_name}
+          {/* Group Members Card - Show if group loan */}
+          {groupMembers.length > 0 && (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <Users className="h-5 w-5 text-muted-foreground" />
+                  <CardTitle>Group Members</CardTitle>
+                </div>
+                {application.group_name && (
+                  <CardDescription>
+                    Group Name: <span className="font-semibold">{application.group_name}</span>
+                  </CardDescription>
+                )}
+              </CardHeader>
+              <CardContent>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="border-b">
+                        <th className="text-left py-2 px-4 text-sm font-medium text-muted-foreground">Name</th>
+                        <th className="text-left py-2 px-4 text-sm font-medium text-muted-foreground">National ID</th>
+                        <th className="text-right py-2 px-4 text-sm font-medium text-muted-foreground">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {groupMembers.map((member) => (
+                        <tr key={member.id} className="border-b hover:bg-muted/50">
+                          <td className="py-3 px-4 text-sm font-medium">{member.name}</td>
+                          <td className="py-3 px-4 text-sm">{member.national_id}</td>
+                          <td className="py-3 px-4 text-sm text-right font-semibold">
+                            MWK {formatCurrency(member.amount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 font-semibold">
+                        <td colSpan={2} className="py-3 px-4 text-sm">Total</td>
+                        <td className="py-3 px-4 text-sm text-right">
+                          MWK {formatCurrency(groupMembers.reduce((sum, m) => sum + m.amount, 0))}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Client Information Card - Show if not group loan or show primary client */}
+          {(!application.product?.requires_group || groupMembers.length === 0) && (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <User className="h-5 w-5 text-muted-foreground" />
+                  <CardTitle>Client Information</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-1">
+                    <div className="text-sm font-medium text-muted-foreground">Full Name</div>
+                    <div className="text-base font-semibold">
+                      {application.client.first_name} {application.client.last_name}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-sm font-medium text-muted-foreground">Email Address</div>
+                    <div className="text-base">{application.client.email}</div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-sm font-medium text-muted-foreground">Phone Number</div>
+                    <div className="text-base">{application.client.main_phone}</div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-sm font-medium text-muted-foreground">Client Status</div>
+                    <div className="text-base">
+                      <span className={cn(
+                        'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                        application.client.status === 'active' 
+                          ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                          : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
+                      )}>
+                        {application.client.status}
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <div className="text-sm font-medium text-muted-foreground">Email Address</div>
-                  <div className="text-base">{application.client.email}</div>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-sm font-medium text-muted-foreground">Phone Number</div>
-                  <div className="text-base">{application.client.main_phone}</div>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-sm font-medium text-muted-foreground">Client Status</div>
-                  <div className="text-base">
-                    <span className={cn(
-                      'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                      application.client.status === 'active' 
-                        ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                        : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
-                    )}>
-                      {application.client.status}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Loan Details Card */}
           <Card>

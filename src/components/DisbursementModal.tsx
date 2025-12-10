@@ -25,7 +25,7 @@ interface DisbursementModalProps {
   isOpen: boolean;
   onClose: () => void;
   onDisburse: (data: {
-    disbursementMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque';
+    disbursementMethod: 'bank_transfer' | 'cash' | 'cheque';
     disbursementAccount?: string;
     disbursementReference?: string;
   }) => Promise<void>;
@@ -40,17 +40,28 @@ export function DisbursementModal({
   loan,
   isLoading = false,
 }: DisbursementModalProps) {
-  const [disbursementMethod, setDisbursementMethod] = useState<'bank_transfer' | 'mobile_money' | 'cash' | 'cheque'>('bank_transfer');
+  const [disbursementMethod, setDisbursementMethod] = useState<'bank_transfer' | 'cash' | 'cheque'>('bank_transfer');
   const [disbursementAccount, setDisbursementAccount] = useState<string>('');
   const [disbursementReference, setDisbursementReference] = useState<string>('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  // Generate reference number
+  const generateReferenceNumber = (loanNumber: string): string => {
+    const now = new Date();
+    const dateStr = now.toISOString().slice(0, 10).replace(/-/g, ''); // YYYYMMDD
+    const timeStr = now.toTimeString().slice(0, 8).replace(/:/g, ''); // HHMMSS
+    const randomStr = Math.floor(Math.random() * 1000).toString().padStart(3, '0'); // 3-digit random
+    return `DISB-${loanNumber}-${dateStr}${timeStr}${randomStr}`;
+  };
+
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && loan) {
       // Reset form when modal opens
       setDisbursementMethod('bank_transfer');
       setDisbursementAccount('');
-      setDisbursementReference('');
+      // Auto-generate reference number
+      const refNumber = generateReferenceNumber(loan.loan_number);
+      setDisbursementReference(refNumber);
       setErrors({});
       document.body.style.overflow = 'hidden';
     } else {
@@ -60,7 +71,7 @@ export function DisbursementModal({
     return () => {
       document.body.style.overflow = '';
     };
-  }, [isOpen]);
+  }, [isOpen, loan]);
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -183,11 +194,10 @@ export function DisbursementModal({
                   <SelectTrigger id="disbursement_method" className={cn(errors.disbursementMethod && 'border-destructive')}>
                     <SelectValue placeholder="Select disbursement method" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="z-[10000]">
                     <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
-                    <SelectItem value="mobile_money">Mobile Money</SelectItem>
-                    <SelectItem value="cash">Cash</SelectItem>
                     <SelectItem value="cheque">Cheque</SelectItem>
+                    <SelectItem value="cash">Cash</SelectItem>
                   </SelectContent>
                 </Select>
                 {errors.disbursementMethod && (
@@ -198,7 +208,7 @@ export function DisbursementModal({
               {disbursementMethod !== 'cash' && (
                 <Field>
                   <FieldLabel htmlFor="disbursement_account">
-                    Account *
+                    {disbursementMethod === 'cheque' ? 'Check Number' : 'Bank Account Number'} *
                   </FieldLabel>
                   <Input
                     id="disbursement_account"
@@ -207,7 +217,11 @@ export function DisbursementModal({
                       setDisbursementAccount(e.target.value);
                       setErrors({ ...errors, disbursementAccount: '' });
                     }}
-                    placeholder="Enter account number or details"
+                    placeholder={
+                      disbursementMethod === 'cheque'
+                        ? 'Enter check number'
+                        : 'Enter bank account number'
+                    }
                     disabled={isLoading}
                     className={cn(errors.disbursementAccount && 'border-destructive')}
                   />
@@ -223,11 +237,11 @@ export function DisbursementModal({
                   id="disbursement_reference"
                   value={disbursementReference}
                   onChange={(e) => setDisbursementReference(e.target.value)}
-                  placeholder="Enter reference number (optional)"
+                  placeholder="Auto-generated reference number"
                   disabled={isLoading}
                 />
                 <p className="text-xs text-muted-foreground mt-1">
-                  Transaction reference or receipt number
+                  Auto-generated reference number (can be edited if needed)
                 </p>
               </Field>
             </FieldGroup>

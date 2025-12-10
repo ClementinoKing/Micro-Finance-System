@@ -26,6 +26,7 @@ import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 import { mockReports, type Report } from '@/data/mockReportsData';
 import { ReportGenerateModal } from '@/components/ReportGenerateModal';
+import { generateReportDocument } from '@/lib/reportGenerator';
 
 type FilterCategory = 'all' | Report['category'];
 
@@ -113,7 +114,7 @@ export default function Reports() {
     setIsGenerateModalOpen(true);
   };
 
-  const handleGenerateConfirm = async (_params: {
+  const handleGenerateConfirm = async (params: {
     dateRange: { from: string; to: string };
     format: 'pdf' | 'csv' | 'excel';
     filters?: Record<string, any>;
@@ -122,14 +123,31 @@ export default function Reports() {
 
     setIsGenerating(true);
     try {
-      // Simulate report generation
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      toast.success(`${generatingReport.name} generated successfully`);
-      setIsGenerateModalOpen(false);
-      setGeneratingReport(null);
-      loadData();
-    } catch (error) {
-      toast.error('Failed to generate report');
+      const result = await generateReportDocument({
+        report: generatingReport,
+        dateRange: params.dateRange,
+        format: params.format,
+        filters: params.filters,
+      });
+
+      if (result.success) {
+        toast.success(`${generatingReport.name} generated successfully`);
+        setIsGenerateModalOpen(false);
+        setGeneratingReport(null);
+        // Update last_generated timestamp in local state
+        setReports((prevReports) =>
+          prevReports.map((r) =>
+            r.id === generatingReport.id
+              ? { ...r, last_generated: new Date().toISOString() }
+              : r
+          )
+        );
+      } else {
+        toast.error(result.error || 'Failed to generate report');
+      }
+    } catch (error: any) {
+      console.error('Report generation error:', error);
+      toast.error(error.message || 'Failed to generate report');
     } finally {
       setIsGenerating(false);
     }

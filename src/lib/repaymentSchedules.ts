@@ -21,6 +21,7 @@ export interface RepaymentSchedule {
  * Generate repayment schedules for a loan
  * Creates one row per payment_number with due dates & amounts
  * Step 3 of lifecycle: When loan is created, generates repayment_schedules
+ * Uses flat-rate interest calculation method
  */
 export async function generateRepaymentSchedules(
   loanId: string,
@@ -33,13 +34,21 @@ export async function generateRepaymentSchedules(
 ): Promise<{ error: any }> {
   try {
     const schedules: Omit<RepaymentSchedule, 'id' | 'created_at' | 'updated_at'>[] = [];
-    const monthlyRate = interestRate / 100 / 12;
     let remainingPrincipal = principalAmount;
     
-    // Calculate principal and interest per payment
+    // Flat-rate interest calculation:
+    // P = Principal, R = Monthly flat rate (decimal), M = Number of months
+    // monthly_interest = P * R
+    // total_interest = monthly_interest * M
+    const monthlyFlatRate = interestRate / 100; // Convert percentage to decimal (e.g., 9.5% = 0.095)
+    const monthlyInterest = principalAmount * monthlyFlatRate;
+    
+    // Calculate principal per payment (equal distribution)
     const principalPerPayment = principalAmount / termMonths;
-    const totalInterest = principalAmount * monthlyRate * termMonths;
-    const interestPerPayment = totalInterest / termMonths;
+    // Interest amount is the same for all payments (flat-rate)
+    const interestPerPayment = monthlyInterest;
+    // Use the provided monthlyPayment which includes processing fee portion
+    // This ensures consistency with the loan terms calculation
 
     const start = new Date(startDate);
     
@@ -57,7 +66,7 @@ export async function generateRepaymentSchedules(
         due_date: dueDate.toISOString().split('T')[0],
         principal_amount: Math.round(principalPerPayment * 100) / 100,
         interest_amount: Math.round(interestPerPayment * 100) / 100,
-        total_amount: Math.round(monthlyPayment * 100) / 100,
+        total_amount: Math.round(monthlyPayment * 100) / 100, // Use provided monthlyPayment to ensure consistency
         balance_after_payment: Math.round(balanceAfterPayment * 100) / 100,
         status: 'pending',
         paid_date: null,

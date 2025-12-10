@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
@@ -38,6 +39,7 @@ import {
   Mail,
   Info,
   BarChart3,
+  Users,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { LoanWithRelations } from '@/lib/loans';
@@ -46,6 +48,7 @@ import {
   disburseLoan,
 } from '@/lib/loans';
 import { fetchRepaymentSchedules, type RepaymentSchedule } from '@/lib/repaymentSchedules';
+import { fetchGroupMembers, type GroupMember } from '@/lib/loanApplications';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { Loader } from '@/components/ui/Loader';
@@ -58,6 +61,7 @@ export default function LoanDetail() {
   const { userProfile } = useAuth();
   const [loan, setLoan] = useState<LoanWithRelations | null>(null);
   const [schedules, setSchedules] = useState<RepaymentSchedule[]>([]);
+  const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingSchedules, setLoadingSchedules] = useState(false);
   const [isDisbursementModalOpen, setIsDisbursementModalOpen] = useState(false);
@@ -82,6 +86,11 @@ export default function LoanDetail() {
       if (data) {
         setLoan(data);
         loadRepaymentSchedules(data.id);
+        // Load group members if loan has an application
+        if (data.application?.id) {
+          const { data: members } = await fetchGroupMembers(data.application.id);
+          setGroupMembers(members || []);
+        }
       }
     } catch (error) {
       toast.error('Failed to load loan');
@@ -112,7 +121,7 @@ export default function LoanDetail() {
   };
 
   const handleDisbursementSubmit = async (data: {
-    disbursementMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque';
+    disbursementMethod: 'bank_transfer' | 'cash' | 'cheque';
     disbursementAccount?: string;
     disbursementReference?: string;
   }) => {
@@ -141,6 +150,24 @@ export default function LoanDetail() {
     }
   };
 
+  // Check if loan can be disbursed (calculate before conditional returns)
+  // Both admins and credit officers can disburse loans
+  const isPending = loan?.status === 'pending';
+  const canDisburse = isPending && userProfile?.role && (userProfile.role === 'admin' || userProfile.role === 'credit_officer');
+  
+  // Debug info (can be removed in production) - must be before conditional returns
+  useEffect(() => {
+    if (loan) {
+      console.log('Loan Disbursement Debug:', {
+        loanStatus: loan.status,
+        isPending,
+        userRole: userProfile?.role,
+        canDisburse,
+        userProfileLoaded: !!userProfile
+      });
+    }
+  }, [loan, isPending, canDisburse, userProfile]);
+
   if (loading) {
     return <PageLoader />;
   }
@@ -160,8 +187,6 @@ export default function LoanDetail() {
       </div>
     );
   }
-
-  const canDisburse = loan.status === 'pending' && userProfile?.role === 'admin';
 
   const getStatusBadgeClass = (status: string) => {
     const classes: Record<string, string> = {
@@ -304,24 +329,25 @@ export default function LoanDetail() {
             <Button
               onClick={handleDisburse}
               disabled={isDisbursing}
-                className="bg-green-600 hover:bg-green-700 text-white shadow-sm"
+              size="lg"
+              className="bg-green-600 hover:bg-green-700 text-white shadow-md hover:shadow-lg transition-all"
             >
-              <CreditCard className="h-4 w-4 mr-2" />
+              <CreditCard className="h-5 w-5 mr-2" />
               Disburse Loan
             </Button>
           )}
           <Button
             variant="outline"
             onClick={() => navigate('/repayments')}
-              className="shadow-sm"
+            className="shadow-sm"
           >
             <Receipt className="h-4 w-4 mr-2" />
             View Repayments
           </Button>
-          </div>
         </div>
+      </div>
 
-        {/* Key Metrics Summary Cards */}
+      {/* Key Metrics Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card className="border-l-4 border-l-primary shadow-sm">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -411,60 +437,113 @@ export default function LoanDetail() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column - Main Details */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Client Information Card */}
-          <Card className="shadow-sm">
-            <CardHeader className="border-b">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-lg bg-primary/10">
-                  <User className="h-5 w-5 text-primary" />
-                </div>
-                <CardTitle>Client Information</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent className="pt-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                    <User className="h-4 w-4" />
-                    Full Name
+          {/* Group Members Card - Show if group loan */}
+          {groupMembers.length > 0 && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-primary/10">
+                    <Users className="h-5 w-5 text-primary" />
                   </div>
-                  <div className="text-base font-semibold text-foreground">
-                    {loan.client.first_name} {loan.client.last_name}
+                  <CardTitle>Group Members</CardTitle>
+                </div>
+                {loan.application?.group_name && (
+                  <CardDescription className="mt-2">
+                    Group Name: <span className="font-semibold">{loan.application.group_name}</span>
+                  </CardDescription>
+                )}
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="border-b">
+                        <th className="text-left py-2 px-4 text-sm font-medium text-muted-foreground">Name</th>
+                        <th className="text-left py-2 px-4 text-sm font-medium text-muted-foreground">National ID</th>
+                        <th className="text-right py-2 px-4 text-sm font-medium text-muted-foreground">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {groupMembers.map((member) => (
+                        <tr key={member.id} className="border-b hover:bg-muted/50">
+                          <td className="py-3 px-4 text-sm font-medium">{member.name}</td>
+                          <td className="py-3 px-4 text-sm">{member.national_id}</td>
+                          <td className="py-3 px-4 text-sm text-right font-semibold">
+                            MWK {formatCurrency(member.amount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 font-semibold">
+                        <td colSpan={2} className="py-3 px-4 text-sm">Total</td>
+                        <td className="py-3 px-4 text-sm text-right">
+                          MWK {formatCurrency(groupMembers.reduce((sum, m) => sum + m.amount, 0))}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Client Information Card - Show if not group loan or show primary client */}
+          {groupMembers.length === 0 && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-primary/10">
+                    <User className="h-5 w-5 text-primary" />
+                  </div>
+                  <CardTitle>Client Information</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <User className="h-4 w-4" />
+                      Full Name
+                    </div>
+                    <div className="text-base font-semibold text-foreground">
+                      {loan.client.first_name} {loan.client.last_name}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <Mail className="h-4 w-4" />
+                      Email Address
+                  </div>
+                    <div className="text-base text-foreground">{loan.client.email}</div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <Phone className="h-4 w-4" />
+                      Phone Number
+                    </div>
+                    <div className="text-base text-foreground">{loan.client.main_phone}</div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <CheckCircle className="h-4 w-4" />
+                      Client Status
+                    </div>
+                    <div className="text-base">
+                      <span className={cn(
+                        'inline-flex items-center rounded-full px-3 py-1 text-xs font-medium',
+                        loan.client.status === 'active'
+                          ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                          : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
+                      )}>
+                        {loan.client.status.charAt(0).toUpperCase() + loan.client.status.slice(1)}
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                    <Mail className="h-4 w-4" />
-                    Email Address
-                </div>
-                  <div className="text-base text-foreground">{loan.client.email}</div>
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                    <Phone className="h-4 w-4" />
-                    Phone Number
-                  </div>
-                  <div className="text-base text-foreground">{loan.client.main_phone}</div>
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                    <CheckCircle className="h-4 w-4" />
-                    Client Status
-                  </div>
-                  <div className="text-base">
-                    <span className={cn(
-                      'inline-flex items-center rounded-full px-3 py-1 text-xs font-medium',
-                      loan.client.status === 'active'
-                        ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                        : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
-                    )}>
-                      {loan.client.status.charAt(0).toUpperCase() + loan.client.status.slice(1)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Loan Details Card */}
           <Card className="shadow-sm">
@@ -514,7 +593,7 @@ export default function LoanDetail() {
                     Interest Rate
                   </div>
                   <div className="text-base font-semibold text-foreground">
-                    {loan.interest_rate}% per annum
+                    {loan.interest_rate}% monthly flat rate
                 </div>
                 </div>
                 <div className="space-y-2">

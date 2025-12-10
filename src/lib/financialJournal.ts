@@ -280,3 +280,20 @@ export async function fetchJournalEntries(
   }
 }
 
+/**
+ * Fetch all financial journal entries
+ * Returns all journals ordered by creation date (newest first)
+ */
+export async function fetchAllJournals(): Promise<{ data: FinancialJournal[] | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('financial_journal')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+

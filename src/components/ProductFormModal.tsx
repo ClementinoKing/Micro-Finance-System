@@ -402,7 +402,7 @@ export function ProductFormModal({
             {activeTab === 'terms' && (
               <div className="space-y-4">
                 <FieldGroup>
-                  <FieldLabel htmlFor="interest_rate">Interest Rate (%) *</FieldLabel>
+                  <FieldLabel htmlFor="interest_rate">Monthly Flat Interest Rate (%) *</FieldLabel>
                   <Input
                     id="interest_rate"
                     type="number"

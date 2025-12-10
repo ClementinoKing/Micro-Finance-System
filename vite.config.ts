@@ -49,9 +49,27 @@ export default defineConfig({
             if (id.includes('@supabase')) {
               return 'supabase-vendor';
             }
-            // Other large vendor libraries
+            // PDF libraries (jspdf)
+            if (id.includes('jspdf')) {
+              return 'pdf-vendor';
+            }
+            // Excel libraries (xlsx)
+            if (id.includes('xlsx')) {
+              return 'excel-vendor';
+            }
+            // Utility libraries
             if (id.includes('clsx') || id.includes('tailwind-merge') || id.includes('class-variance-authority')) {
               return 'utils-vendor';
+            }
+            // Split remaining vendor into smaller chunks by package name
+            const match = id.match(/node_modules\/(@[^/]+\/[^/]+|[^/]+)/);
+            if (match) {
+              const packageName = match[1];
+              // Group smaller packages together
+              if (packageName.startsWith('@')) {
+                return 'vendor-scoped';
+              }
+              return 'vendor-misc';
             }
             // Everything else from node_modules
             return 'vendor';
@@ -59,6 +77,6 @@ export default defineConfig({
         },
       },
     },
-    chunkSizeWarningLimit: 1000, // Increase limit to 1MB since we're now splitting chunks
+    chunkSizeWarningLimit: 1500, // Increased limit since we're splitting chunks better
   },
 })

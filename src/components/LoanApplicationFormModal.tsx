@@ -25,9 +25,9 @@ import type {
   CreateLoanApplicationData,
   UpdateLoanApplicationData,
 } from '@/lib/loanApplications';
+import { createLoanApplication, calculateLoanTerms } from '@/lib/loanApplications';
 import { fetchClients, type Client } from '@/lib/clients';
 import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
-import { calculateLoanTerms } from '@/lib/loanApplications';
 
 interface LoanApplicationFormModalProps {
   isOpen: boolean;
@@ -92,6 +92,7 @@ export function LoanApplicationFormModal({
     collateral_type: null,
     collateral_value: null,
     group_deposit: null,
+    group_name: null,
     status: 'draft',
     notes: null,
     internal_notes: null,
@@ -129,6 +130,7 @@ export function LoanApplicationFormModal({
         collateral_type: application.collateral_type,
         collateral_value: application.collateral_value,
         group_deposit: application.group_deposit,
+        group_name: application.group_name || null,
         status: application.status,
         notes: application.notes,
         internal_notes: application.internal_notes,
@@ -168,6 +170,7 @@ export function LoanApplicationFormModal({
         collateral_type: null,
         collateral_value: null,
         group_deposit: null,
+        group_name: null,
         status: 'draft',
         notes: null,
         internal_notes: null,
@@ -377,6 +380,12 @@ export function LoanApplicationFormModal({
     } else if (stepId === 'details') {
       // Validate based on product requirements
       if (selectedProduct) {
+        if (selectedProduct.requires_group) {
+          // Group loan: validate group_name is required
+          if (!formData.group_name || !formData.group_name.trim()) {
+            newErrors.group_name = 'Group name is required for group loans';
+          }
+        }
         if (selectedProduct.requires_employee_number && !formData.employee_number) {
           newErrors.employee_number = 'Employee number is required for this product';
         }
@@ -452,45 +461,59 @@ export function LoanApplicationFormModal({
       } else {
         // Creating: handle group loans vs single loans
         if (selectedProduct?.requires_group && groupMembers.length > 0) {
-          // Create multiple applications for group loan
-          // Calculate total group deposit if required (10% for group loans)
+          // Create ONE application for group loan
+          // Calculate total group amount and deposit
+          const totalGroupAmount = groupMembers.reduce((sum, member) => sum + member.amount, 0);
           let groupDeposit: number | null = null;
           if (selectedProduct.requires_deposit) {
-            const totalGroupAmount = groupMembers.reduce((sum, member) => sum + member.amount, 0);
             groupDeposit = (totalGroupAmount * 10) / 100; // Fixed 10% for group loans
           }
           
-          for (const member of groupMembers) {
-            const terms = calculateLoanTerms(
-              member.amount,
-              formData.term,
-              selectedProduct.interest_rate,
-              selectedProduct.processing_fee
-            );
-            const createData: CreateLoanApplicationData = {
-              client_id: member.client.id,
-              product_id: formData.product_id,
-              amount: member.amount,
-              term: formData.term,
-              interest_rate: selectedProduct.interest_rate,
-              processing_fee: selectedProduct.processing_fee,
-              monthly_payment: terms.monthly_payment,
-              total_interest: terms.total_interest,
-              total_amount: terms.total_amount,
-              employee_number: formData.employee_number,
-              national_id: member.client.id_number || null, // Use each member's national ID
-              psm_verified: formData.psm_verified,
-              payroll_deduction: null, // Group loans don't have payroll deduction
-              employer_id: null, // Group loans don't have employer ID
-              disbursement_destination: formData.disbursement_destination,
-              collateral_type: formData.collateral_type,
-              collateral_value: formData.collateral_value,
-              group_deposit: groupDeposit,
-              status: formData.status,
-              notes: formData.notes,
-              internal_notes: formData.internal_notes,
-            };
-            await onSubmit(createData);
+          // Calculate terms based on total group amount
+          const terms = calculateLoanTerms(
+            totalGroupAmount,
+            formData.term,
+            selectedProduct.interest_rate,
+            selectedProduct.processing_fee
+          );
+          
+          // Prepare group members data for insertion
+          const membersToInsert = groupMembers.map((member) => ({
+            name: `${member.client.first_name} ${member.client.last_name}`,
+            national_id: member.client.id_number || '',
+            amount: member.amount,
+          }));
+          
+          // Create single application with group_name and group members
+          const createData: CreateLoanApplicationData = {
+            client_id: groupMembers[0].client.id, // Use first member's client_id
+            product_id: formData.product_id,
+            amount: totalGroupAmount,
+            term: formData.term,
+            interest_rate: selectedProduct.interest_rate,
+            processing_fee: selectedProduct.processing_fee,
+            monthly_payment: terms.monthly_payment,
+            total_interest: terms.total_interest,
+            total_amount: terms.total_amount,
+            employee_number: formData.employee_number,
+            national_id: groupMembers[0].client.id_number || null,
+            psm_verified: formData.psm_verified,
+            payroll_deduction: null, // Group loans don't have payroll deduction
+            employer_id: null, // Group loans don't have employer ID
+            disbursement_destination: formData.disbursement_destination,
+            collateral_type: formData.collateral_type,
+            collateral_value: formData.collateral_value,
+            group_deposit: groupDeposit,
+            group_name: formData.group_name,
+            status: formData.status,
+            notes: formData.notes,
+            internal_notes: formData.internal_notes,
+          };
+          
+          // Call createLoanApplication directly with group members
+          const { error } = await createLoanApplication(createData, membersToInsert);
+          if (error) {
+            throw new Error(error.message || 'Failed to create group loan application');
           }
         } else {
           // Single application
@@ -501,8 +524,9 @@ export function LoanApplicationFormModal({
         }
       }
       onClose();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Form submission error:', error);
+      setErrors({ submit: error.message || 'Failed to submit application' });
     }
   };
 
@@ -1265,6 +1289,32 @@ export function LoanApplicationFormModal({
                       )}
                     </Field>
                   </div>
+                )}
+
+                {/* Group Name - Required for group loans */}
+                {selectedProduct?.requires_group && (
+                  <Field>
+                    <FieldLabel htmlFor="group_name">
+                      Group Name *
+                    </FieldLabel>
+                    <Input
+                      id="group_name"
+                      type="text"
+                      value={formData.group_name || ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          group_name: e.target.value,
+                        })
+                      }
+                      placeholder="Enter group loan name"
+                      disabled={isLoading}
+                      className={cn(errors.group_name && 'border-destructive')}
+                    />
+                    {errors.group_name && (
+                      <p className="text-sm text-destructive">{errors.group_name}</p>
+                    )}
+                  </Field>
                 )}
 
                 {/* Group Deposit - Required if product requires deposit */}

@@ -92,14 +92,15 @@ export async function fetchRepayments(): Promise<{
         loan:loans(
           *,
           client:clients(*),
-          product:loan_products(*)
+          product:loan_products(*),
+          application:loan_applications(*)
         ),
         schedule:repayment_schedules(*),
         recorded_by_user:users!repayments_recorded_by_user_id_fkey(*),
         confirmed_by_user:users!repayments_confirmed_by_user_id_fkey(*)
       `)
       .is('deleted_at', null)
-      .order('payment_date', { ascending: false });
+      .order('created_at', { ascending: false });
 
     if (error) {
       return { data: null, error };
@@ -134,7 +135,8 @@ export async function fetchRepayment(
         loan:loans(
           *,
           client:clients(*),
-          product:loan_products(*)
+          product:loan_products(*),
+          application:loan_applications(*)
         ),
         schedule:repayment_schedules(*),
         recorded_by_user:users!repayments_recorded_by_user_id_fkey(*),
@@ -436,4 +438,3 @@ export async function confirmRepayment(
     return { data: null, error };
   }
 }
-

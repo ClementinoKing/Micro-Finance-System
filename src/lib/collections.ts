@@ -58,7 +58,8 @@ export async function fetchCollections(): Promise<{
         *,
         loan:loans(
           *,
-          client:clients(*)
+          client:clients(*),
+          application:loan_applications(*)
         )
       `)
       .in('status', ['overdue', 'partial', 'pending'])
@@ -136,7 +137,10 @@ export async function fetchCollections(): Promise<{
         .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())[0];
 
       const client = loan.client;
-      const clientName = `${client.first_name} ${client.last_name}`.trim();
+      // Use group name for group loans, otherwise use client name
+      const clientName = (loan as any).application?.group_name 
+        ? (loan as any).application.group_name 
+        : `${client.first_name} ${client.last_name}`.trim();
 
       const collectionItem: CollectionItem = {
         id: `collection-${loanId}`,

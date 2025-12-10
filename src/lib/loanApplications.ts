@@ -23,6 +23,7 @@ export interface LoanApplication {
   collateral_type: string | null;
   collateral_value: number | null;
   group_deposit: number | null;
+  group_name: string | null;
   status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
   submitted_at: string | null;
   reviewed_at: string | null;
@@ -67,6 +68,7 @@ export interface CreateLoanApplicationData {
   collateral_type?: string | null;
   collateral_value?: number | null;
   group_deposit?: number | null;
+  group_name?: string | null;
   status?: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
   notes?: string | null;
   internal_notes?: string | null;
@@ -91,10 +93,20 @@ export interface UpdateLoanApplicationData {
   collateral_type?: string | null;
   collateral_value?: number | null;
   group_deposit?: number | null;
+  group_name?: string | null;
   status?: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
   notes?: string | null;
   internal_notes?: string | null;
   rejection_reason?: string | null;
+}
+
+export interface GroupMember {
+  id: string;
+  application_id: string;
+  name: string;
+  national_id: string;
+  amount: number;
+  created_at: string;
 }
 
 export interface LoanApplicationStatusHistory {
@@ -204,9 +216,11 @@ export async function fetchLoanApplication(
 /**
  * Create a new loan application
  * Auto-generates application_number and sets status to draft
+ * Optionally creates group members if provided
  */
 export async function createLoanApplication(
-  applicationData: CreateLoanApplicationData
+  applicationData: CreateLoanApplicationData,
+  groupMembers?: Array<{ name: string; national_id: string; amount: number }>
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
     // Get the current authenticated user
@@ -234,6 +248,16 @@ export async function createLoanApplication(
 
     if (error) {
       return { data: null, error };
+    }
+
+    // Create group members if provided
+    if (data && groupMembers && groupMembers.length > 0) {
+      const { error: membersError } = await createGroupMembers(data.id, groupMembers);
+      if (membersError) {
+        // Rollback application creation if group members fail
+        await supabase.from('loan_applications').delete().eq('id', data.id);
+        return { data: null, error: membersError };
+      }
     }
 
     // Create initial status history entry
@@ -497,6 +521,7 @@ export async function approveApplication(
         collateral_type,
         collateral_value,
         group_deposit,
+        group_name,
         status,
         submitted_at,
         reviewed_at,
@@ -641,8 +666,62 @@ export async function fetchApplicationStatusHistory(
 }
 
 /**
+ * Fetch group members for an application
+ */
+export async function fetchGroupMembers(
+  applicationId: string
+): Promise<{ data: GroupMember[] | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('group_members')
+      .select('*')
+      .eq('application_id', applicationId)
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    return { data: data || [], error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Create group members for an application
+ */
+export async function createGroupMembers(
+  applicationId: string,
+  members: Array<{ name: string; national_id: string; amount: number }>
+): Promise<{ data: GroupMember[] | null; error: any }> {
+  try {
+    const membersToInsert = members.map((member) => ({
+      application_id: applicationId,
+      name: member.name,
+      national_id: member.national_id,
+      amount: member.amount,
+    }));
+
+    const { data, error } = await supabase
+      .from('group_members')
+      .insert(membersToInsert)
+      .select();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    return { data: data || [], error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
  * Calculate loan terms (monthly payment, total interest, total amount)
- * Using simple interest calculation for now
+ * Using flat-rate interest calculation method
+ * Flat-rate charges interest on the original principal only for the entire duration
  */
 export function calculateLoanTerms(
   amount: number,
@@ -654,11 +733,17 @@ export function calculateLoanTerms(
   total_interest: number;
   total_amount: number;
 } {
-  // Simple interest calculation: I = P * R * T
-  // Where P = Principal, R = Rate (monthly), T = Time (months)
-  const monthly_rate = interest_rate / 100 / 12;
-  const total_interest = amount * monthly_rate * term;
-  const total_amount = amount + total_interest + processing_fee;
+  // Flat-rate interest calculation:
+  // P = Principal, R = Monthly flat rate (decimal), M = Number of months
+  // monthly_interest = P * R
+  // total_interest = monthly_interest * M
+  // total_repayment = P + total_interest
+  // monthly_payment = total_repayment / M
+  const monthlyFlatRate = interest_rate / 100; // Convert percentage to decimal (e.g., 9.5% = 0.095)
+  const monthly_interest = amount * monthlyFlatRate;
+  const total_interest = monthly_interest * term;
+  const total_repayment = amount + total_interest;
+  const total_amount = total_repayment + processing_fee;
   const monthly_payment = total_amount / term;
 
   return {

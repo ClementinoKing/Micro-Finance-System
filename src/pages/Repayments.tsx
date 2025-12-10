@@ -129,6 +129,19 @@ function getPaymentMethodLabel(method: string): string {
   }
 }
 
+// Get display name: group name for group loans, client name for individual loans
+function getClientDisplayName(repayment: RepaymentWithRelations): string {
+  // Check if it's a group loan (has application with group_name)
+  if (repayment.loan.application?.group_name) {
+    return repayment.loan.application.group_name;
+  }
+  // Otherwise, use client name
+  if (repayment.loan.client) {
+    return `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}`;
+  }
+  return 'N/A';
+}
+
 export default function Repayments() {
   const { userProfile } = useAuth();
   const navigate = useNavigate();
@@ -203,7 +216,7 @@ export default function Repayments() {
         (repayment) =>
           repayment.repayment_number.toLowerCase().includes(query) ||
           repayment.loan.loan_number.toLowerCase().includes(query) ||
-          (repayment.loan.client && `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}`.toLowerCase().includes(query)) ||
+          getClientDisplayName(repayment).toLowerCase().includes(query) ||
           (repayment.loan.client && repayment.loan.client.email.toLowerCase().includes(query)) ||
           (repayment.reference_number && repayment.reference_number.toLowerCase().includes(query))
       );
@@ -260,8 +273,8 @@ export default function Repayments() {
         aValue = a.loan.loan_number;
         bValue = b.loan.loan_number;
       } else if (keyStr === 'client_name') {
-        aValue = a.loan.client ? `${a.loan.client.first_name} ${a.loan.client.last_name}` : '';
-        bValue = b.loan.client ? `${b.loan.client.first_name} ${b.loan.client.last_name}` : '';
+        aValue = getClientDisplayName(a);
+        bValue = getClientDisplayName(b);
       } else if (keyStr === 'payment_date') {
         aValue = a.payment_date;
         bValue = b.payment_date;
@@ -311,7 +324,7 @@ export default function Repayments() {
     const exportData = sortedRepayments.map((repayment) => ({
       'Repayment Number': repayment.repayment_number,
       'Loan Number': repayment.loan.loan_number,
-      'Client Name': repayment.loan.client ? `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}` : '',
+      'Client Name': getClientDisplayName(repayment),
       'Client Email': repayment.loan.client?.email || '',
       'Payment Date': formatDate(repayment.payment_date),
       'Amount': formatNumber(repayment.amount),
@@ -580,7 +593,7 @@ export default function Repayments() {
                         </TableCell>
                         <TableCell>
                           <div className="font-medium">
-                            {repayment.loan.client ? `${repayment.loan.client.first_name} ${repayment.loan.client.last_name}` : 'N/A'}
+                            {getClientDisplayName(repayment)}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -716,7 +729,7 @@ export default function Repayments() {
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">Client</p>
                   <p className="text-base">
-                    {viewingRepayment.loan.client ? `${viewingRepayment.loan.client.first_name} ${viewingRepayment.loan.client.last_name}` : 'N/A'}
+                    {getClientDisplayName(viewingRepayment)}
                   </p>
                   <p className="text-sm text-muted-foreground">{viewingRepayment.loan.client?.email || 'N/A'}</p>
                 </div>
