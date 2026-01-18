@@ -20,6 +20,7 @@ import { X, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fetchUsers, type User } from '@/lib/users';
 import { toast } from '@/lib/toast';
+import { supabase } from '@/lib/supabase';
 
 interface AssignReviewerModalProps {
   isOpen: boolean;
@@ -58,15 +59,26 @@ export function AssignReviewerModal({
   const loadCreditOfficers = async () => {
     setLoading(true);
     try {
+      // Get the current authenticated user
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      
+      if (userError || !user) {
+        toast.error('Failed to get current user');
+        return;
+      }
+
       const { data, error } = await fetchUsers();
       if (error) {
         toast.error(`Failed to load credit officers: ${error.message || 'Unknown error'}`);
         return;
       }
 
-      // Filter to only credit officers with active status
+      // Filter to only credit officers with active status, excluding the current user
       const officers = (data || []).filter(
-        (user) => user.role === 'credit_officer' && user.status === 'active'
+        (userItem) => 
+          userItem.role === 'credit_officer' && 
+          userItem.status === 'active' &&
+          userItem.id !== user.id // Exclude current user
       );
       setCreditOfficers(officers);
     } catch (error) {
@@ -189,11 +201,28 @@ export function AssignReviewerModal({
                       <SelectValue placeholder="Select a credit officer" />
                     </SelectTrigger>
                     <SelectContent>
-                      {creditOfficers.map((officer) => (
-                        <SelectItem key={officer.id} value={officer.id}>
-                          {officer.name} {officer.email && `(${officer.email})`}
-                        </SelectItem>
-                      ))}
+                      {creditOfficers.map((officer) => {
+                        const getLoanTypeLabel = (type: string | null): string => {
+                          const labels: Record<string, string> = {
+                            civil: 'Civil Servant',
+                            business: 'Business',
+                            contract: 'Contract Worker',
+                            private_employee: 'Private Employee',
+                            group: 'Group',
+                          };
+                          return labels[type || ''] || 'All Types';
+                        };
+                        
+                        const portfolio = officer.credit_officer_loan_type
+                          ? getLoanTypeLabel(officer.credit_officer_loan_type)
+                          : 'All Types';
+                        
+                        return (
+                          <SelectItem key={officer.id} value={officer.id}>
+                            {officer.name} - {portfolio}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                 )}

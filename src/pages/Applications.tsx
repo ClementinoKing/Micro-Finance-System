@@ -397,8 +397,22 @@ export default function Applications() {
     setIsFormModalOpen(true);
   };
 
+  // Helper function to check if user can perform actions on an application
+  const canPerformActionsOnApp = (app: LoanApplicationWithRelations): boolean => {
+    if (!userProfile) return false;
+    const isAdmin = userProfile.role === 'admin';
+    // Check created_by_user_id to determine if user is the creator
+    // submitted_by_user_id tracks who submitted (may differ from creator)
+    const isCreator = userProfile.id === app.created_by_user_id;
+    return isAdmin || isCreator;
+  };
+
   // Handle edit
   const handleEdit = (application: LoanApplicationWithRelations) => {
+    if (!canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to edit this application');
+      return;
+    }
     setEditingApplication(application);
     setIsFormModalOpen(true);
   };
@@ -410,12 +424,25 @@ export default function Applications() {
 
   // Handle delete
   const handleDelete = (id: string) => {
+    const application = applications.find(app => app.id === id);
+    if (!application) return;
+    if (!canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to delete this application');
+      return;
+    }
     setDeletingApplicationId(id);
     setIsDeleteModalOpen(true);
   };
 
   const handleDeleteConfirm = async () => {
     if (!deletingApplicationId) return;
+    const application = applications.find(app => app.id === deletingApplicationId);
+    if (application && !canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to delete this application');
+      setIsDeleteModalOpen(false);
+      setDeletingApplicationId(null);
+      return;
+    }
     const { error } = await deleteLoanApplication(deletingApplicationId);
     if (error) {
       toast.error(`Failed to delete application: ${error.message || 'Unknown error'}`);
@@ -429,6 +456,12 @@ export default function Applications() {
 
   // Handle submit
   const handleSubmit = async (id: string) => {
+    const application = applications.find(app => app.id === id);
+    if (!application) return;
+    if (!canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to submit this application');
+      return;
+    }
     const { error } = await submitApplication(id);
     if (error) {
       toast.error(`Failed to submit application: ${error.message || 'Unknown error'}`);
@@ -467,6 +500,12 @@ export default function Applications() {
 
   // Open assign reviewer modal
   const openAssignReviewerModal = (applicationId: string) => {
+    const application = applications.find(app => app.id === applicationId);
+    if (!application) return;
+    if (!canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to assign a reviewer to this application');
+      return;
+    }
     setAssigningApplicationId(applicationId);
     setIsAssignReviewerModalOpen(true);
   };
@@ -703,8 +742,13 @@ export default function Applications() {
                 ) : (
                   paginatedApplications.map((app) => {
                     const isSelected = selectedIds.has(app.id);
-                    const canEdit = app.status === 'draft';
-                    const canDelete = (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer') && app.status === 'draft';
+                    // Check if current user can perform actions (admin or creator)
+                    const canPerformActions = canPerformActionsOnApp(app);
+                    
+                    const canEdit = canPerformActions && app.status === 'draft';
+                    const canDelete = canPerformActions && app.status === 'draft';
+                    const canSubmit = canPerformActions && app.status === 'draft';
+                    const canAssignReviewer = canPerformActions && app.status === 'submitted';
                     
                     return (
                       <TableRow
@@ -789,7 +833,7 @@ export default function Applications() {
                                 <Edit className="h-4 w-4" />
                               </Button>
                             )}
-                            {app.status === 'draft' && (
+                            {canSubmit && (
                               <Button
                                 variant="ghost"
                                 size="icon"
@@ -800,7 +844,7 @@ export default function Applications() {
                                 <Send className="h-4 w-4" />
                               </Button>
                             )}
-                            {app.status === 'submitted' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer') && (
+                            {canAssignReviewer && (
                               <Button
                                 variant="ghost"
                                 size="icon"

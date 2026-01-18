@@ -41,30 +41,150 @@ function calculateStatus(daysOverdue: number): 'overdue' | 'delinquent' | 'in_co
 
 /**
  * Fetch collections data from repayment schedules
- * Queries overdue repayment schedules, groups by loan, and calculates collection metrics
+ * Queries overdue repayment schedules AND upcoming payments due in the specified month
+ * Groups by loan and calculates collection metrics
+ * @param monthYear - Optional string in format "YYYY-MM" to filter by specific month. Defaults to current month.
  */
-export async function fetchCollections(): Promise<{
+export async function fetchCollections(monthYear?: string): Promise<{
   data: CollectionItem[] | null;
   error: any;
 }> {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = new Date();
+    let targetDate = today;
+    
+    // Parse monthYear if provided (format: "YYYY-MM")
+    if (monthYear) {
+      const [year, month] = monthYear.split('-').map(Number);
+      targetDate = new Date(year, month - 1, 1);
+    }
+    
+    const todayStr = today.toISOString().split('T')[0];
+    
+    // Calculate start and end of target month
+    const startOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth(), 1);
+    const endOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth() + 1, 0);
+    const startOfMonthStr = startOfMonth.toISOString().split('T')[0];
+    const endOfMonthStr = endOfMonth.toISOString().split('T')[0];
+    
+    // Show payments 7 days before due date (as per description)
+    // For past months, show all payments in that month
+    // For current/future months, show payments 7 days before
+    const sevenDaysBefore = new Date(targetDate);
+    sevenDaysBefore.setDate(sevenDaysBefore.getDate() - 7);
+    const sevenDaysBeforeStr = sevenDaysBefore.toISOString().split('T')[0];
+    
+    // Determine if we're looking at current month, past month, or future month
+    const isCurrentMonth = targetDate.getMonth() === today.getMonth() && 
+                          targetDate.getFullYear() === today.getFullYear();
+    const isPastMonth = targetDate < new Date(today.getFullYear(), today.getMonth(), 1);
 
-    // Query overdue repayment schedules with loan and client info
-    // Get schedules that are overdue, partial, or pending with due_date < today
-    const { data: schedules, error: scheduleError } = await supabase
-      .from('repayment_schedules')
-      .select(`
-        *,
-        loan:loans(
+    // Query repayment schedules based on month type:
+    // Include all statuses: overdue, partial, pending, AND paid (collected)
+    // For past months: Show all payments due in that month (including paid)
+    // For current month: Show overdue + upcoming (7 days before) + paid
+    // For future months: Show upcoming payments (7 days before)
+    let schedulesOverdue: any[] = [];
+    let schedulesUpcoming: any[] = [];
+    let schedulesPaid: any[] = [];
+    let errorOverdue: any = null;
+    let errorUpcoming: any = null;
+    let errorPaid: any = null;
+    
+    if (isPastMonth || isCurrentMonth) {
+      // Get overdue/partial/pending payments for the target month
+      // For past months: Show all payments due in that month
+      // For current month: Show overdue payments (due_date < today)
+      if (isPastMonth) {
+        // Past month: show all overdue/partial/pending payments due in that month
+        const { data, error } = await supabase
+          .from('repayment_schedules')
+          .select(`
+            *,
+            loan:loans(
+              *,
+              client:clients(*),
+              application:loan_applications(*)
+            )
+          `)
+          .in('status', ['overdue', 'partial', 'pending'])
+          .gte('due_date', startOfMonthStr)
+          .lte('due_date', endOfMonthStr)
+          .order('due_date', { ascending: true });
+        
+        schedulesOverdue = data || [];
+        errorOverdue = error;
+      } else {
+        // Current month: show overdue payments (due_date < today)
+        const { data, error } = await supabase
+          .from('repayment_schedules')
+          .select(`
+            *,
+            loan:loans(
+              *,
+              client:clients(*),
+              application:loan_applications(*)
+            )
+          `)
+          .in('status', ['overdue', 'partial', 'pending'])
+          .lt('due_date', todayStr)
+          .order('due_date', { ascending: true });
+        
+        schedulesOverdue = data || [];
+        errorOverdue = error;
+      }
+    }
+    
+    if (isCurrentMonth || !isPastMonth) {
+      // Get upcoming payments for current/future months
+      const startDate = isCurrentMonth ? sevenDaysBeforeStr : startOfMonthStr;
+      const { data, error } = await supabase
+        .from('repayment_schedules')
+        .select(`
           *,
-          client:clients(*),
-          application:loan_applications(*)
-        )
-      `)
-      .in('status', ['overdue', 'partial', 'pending'])
-      .lt('due_date', today)
-      .order('due_date', { ascending: true });
+          loan:loans(
+            *,
+            client:clients(*),
+            application:loan_applications(*)
+          )
+        `)
+        .eq('status', 'pending')
+        .gte('due_date', startDate)
+        .lte('due_date', endOfMonthStr)
+        .order('due_date', { ascending: true });
+      
+      schedulesUpcoming = data || [];
+      errorUpcoming = error;
+    }
+    
+    // Get paid (collected) schedules for the target month
+    if (isPastMonth || isCurrentMonth) {
+      // Show paid schedules that were due in the target month
+      const { data, error } = await supabase
+        .from('repayment_schedules')
+        .select(`
+          *,
+          loan:loans(
+            *,
+            client:clients(*),
+            application:loan_applications(*)
+          )
+        `)
+        .eq('status', 'paid')
+        .gte('due_date', startOfMonthStr)
+        .lte('due_date', endOfMonthStr)
+        .order('due_date', { ascending: true });
+      
+      schedulesPaid = data || [];
+      errorPaid = error;
+    }
+    
+    const scheduleError = errorOverdue || errorUpcoming || errorPaid;
+    const schedules = [
+      ...(schedulesOverdue || []), 
+      ...(schedulesUpcoming || []), 
+      ...(schedulesPaid || [])
+    ];
 
     if (scheduleError) {
       return { data: null, error: scheduleError };
@@ -102,27 +222,48 @@ export async function fetchCollections(): Promise<{
     const collections: CollectionItem[] = [];
 
     for (const [loanId, { loan, schedules: loanSchedules }] of loanMap.entries()) {
-      // Find oldest overdue schedule
-      const oldestSchedule = loanSchedules
-        .filter(s => {
-          const dueDate = new Date(s.due_date);
-          const todayDate = new Date(today);
-          return dueDate < todayDate && (s.status === 'overdue' || s.status === 'pending' || s.status === 'partial');
-        })
+      // Find oldest overdue schedule, next upcoming schedule, or paid schedule
+      const todayDate = new Date(todayStr);
+      
+      const overdueSchedules = loanSchedules.filter(s => {
+        const dueDate = new Date(s.due_date);
+        return dueDate < todayDate && (s.status === 'overdue' || s.status === 'pending' || s.status === 'partial');
+      });
+      
+      const upcomingSchedules = loanSchedules.filter(s => {
+        const dueDate = new Date(s.due_date);
+        return dueDate >= todayDate && s.status === 'pending';
+      });
+      
+      const paidSchedules = loanSchedules.filter(s => s.status === 'paid');
+      
+      // Use oldest overdue schedule if exists, otherwise use next upcoming schedule, otherwise use paid schedule
+      const oldestSchedule = overdueSchedules
         .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())[0];
-
-      if (!oldestSchedule) {
-        continue; // Skip if no overdue schedules
+      
+      const nextUpcomingSchedule = upcomingSchedules
+        .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())[0];
+      
+      // Get most recent paid schedule for the month
+      const mostRecentPaidSchedule = paidSchedules
+        .sort((a, b) => new Date(b.due_date).getTime() - new Date(a.due_date).getTime())[0];
+      
+      const primarySchedule = oldestSchedule || nextUpcomingSchedule || mostRecentPaidSchedule;
+      
+      if (!primarySchedule) {
+        continue; // Skip if no relevant schedules
       }
 
-      // Calculate days overdue from oldest overdue payment
-      const daysOverdue = Math.floor(
-        (new Date(today).getTime() - new Date(oldestSchedule.due_date).getTime()) /
+      // Calculate days overdue (0 if paid or upcoming)
+      const isPaid = primarySchedule.status === 'paid';
+      const daysOverdue = isPaid ? 0 : Math.floor(
+        (todayDate.getTime() - new Date(primarySchedule.due_date).getTime()) /
         (1000 * 60 * 60 * 24)
       );
 
       // Calculate outstanding amount from unpaid schedules
-      const outstandingAmount = loanSchedules
+      // For paid loans, outstanding amount is 0
+      const outstandingAmount = isPaid ? 0 : loanSchedules
         .filter(s => s.status !== 'paid')
         .reduce((sum, s) => {
           if (s.status === 'partial') {
@@ -131,10 +272,19 @@ export async function fetchCollections(): Promise<{
           return sum + s.total_amount;
         }, 0);
 
-      // Get next payment date (first pending schedule)
-      const nextSchedule = loanSchedules
-        .filter(s => s.status === 'pending')
-        .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())[0];
+      // Calculate monthly payment amount
+      // Try to get the first repayment schedule (payment_number = 1) total_amount
+      const firstSchedule = loanSchedules
+        .sort((a, b) => a.payment_number - b.payment_number)[0];
+      
+      let monthlyPayment = 0;
+      if (firstSchedule) {
+        monthlyPayment = firstSchedule.total_amount;
+      } else if (loanSchedules.length > 0) {
+        // Fallback: calculate average from all schedules
+        const total = loanSchedules.reduce((sum, s) => sum + s.total_amount, 0);
+        monthlyPayment = total / loanSchedules.length;
+      }
 
       const client = loan.client;
       // Use group name for group loans, otherwise use client name
@@ -142,6 +292,19 @@ export async function fetchCollections(): Promise<{
         ? (loan as any).application.group_name 
         : `${client.first_name} ${client.last_name}`.trim();
 
+      // Use the primary schedule's due date for next_payment_date
+      const nextPaymentDate = primarySchedule.due_date;
+      
+      // Determine status: if paid, use 'collected', otherwise use calculated status
+      let collectionStatus: 'overdue' | 'delinquent' | 'in_collections' | 'resolved' | 'collected';
+      if (isPaid) {
+        collectionStatus = 'collected';
+      } else if (daysOverdue > 0) {
+        collectionStatus = calculateStatus(daysOverdue);
+      } else {
+        collectionStatus = 'resolved';
+      }
+      
       const collectionItem: CollectionItem = {
         id: `collection-${loanId}`,
         loan_id: loanId,
@@ -151,19 +314,37 @@ export async function fetchCollections(): Promise<{
         client_email: client.email,
         principal_amount: loan.principal_amount,
         outstanding_amount: outstandingAmount,
-        days_overdue: daysOverdue,
-        last_payment_date: loan.last_payment_date,
-        next_payment_date: nextSchedule?.due_date || null,
-        status: calculateStatus(daysOverdue),
-        collection_priority: calculatePriority(daysOverdue, outstandingAmount),
+        monthly_payment: monthlyPayment,
+        days_overdue: Math.max(0, daysOverdue), // Only show positive days overdue
+        last_payment_date: primarySchedule.paid_date || loan.last_payment_date,
+        next_payment_date: nextPaymentDate,
+        status: collectionStatus,
+        collection_priority: daysOverdue > 0 ? calculatePriority(daysOverdue, outstandingAmount) : 'low',
         assigned_to: null, // Can be added later if assignment tracking is needed
         notes: null, // Can be added later if notes tracking is needed
-        created_at: oldestSchedule.created_at,
+        created_at: primarySchedule.created_at,
         updated_at: new Date().toISOString(),
       };
 
       collections.push(collectionItem);
     }
+
+    // Sort collections by next_payment_date (ascending), then by days_overdue (descending)
+    collections.sort((a, b) => {
+      // Handle null dates
+      if (!a.next_payment_date && !b.next_payment_date) {
+        return b.days_overdue - a.days_overdue; // Most overdue first
+      }
+      if (!a.next_payment_date) return 1; // Nulls at end
+      if (!b.next_payment_date) return -1;
+      
+      // Sort by date first
+      const dateCompare = new Date(a.next_payment_date).getTime() - new Date(b.next_payment_date).getTime();
+      if (dateCompare !== 0) return dateCompare;
+      
+      // Then by days overdue (descending)
+      return b.days_overdue - a.days_overdue;
+    });
 
     return { data: collections, error: null };
   } catch (error) {

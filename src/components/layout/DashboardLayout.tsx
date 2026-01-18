@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Sidebar } from './Sidebar';
-import { Menu, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Header } from './Header';
 import { cn } from '@/lib/utils';
 import { FloatingActionButton } from '@/components/FloatingActionButton';
 
@@ -34,21 +33,6 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      {/* Mobile Menu Button */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="fixed top-4 left-4 z-50 md:hidden"
-        onClick={toggleMobileMenu}
-        aria-label="Toggle menu"
-      >
-        {isMobileMenuOpen ? (
-          <X className="h-6 w-6" />
-        ) : (
-          <Menu className="h-6 w-6" />
-        )}
-      </Button>
-
       {/* Mobile Overlay */}
       {isMobileMenuOpen && (
         <div
@@ -73,11 +57,17 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto bg-background w-full">
-        <div className="container mx-auto p-4 md:p-6 pt-16 md:pt-6">
-          {children}
-        </div>
-      </main>
+      <div className="flex-1 flex flex-col overflow-hidden">
+        <Header 
+          onMobileMenuToggle={toggleMobileMenu}
+          isMobileMenuOpen={isMobileMenuOpen}
+        />
+        <main className="flex-1 overflow-y-auto bg-background w-full">
+          <div className="container mx-auto p-4 md:p-6">
+            {children}
+          </div>
+        </main>
+      </div>
 
       {/* Floating Action Button - Available on all pages */}
       <FloatingActionButton />

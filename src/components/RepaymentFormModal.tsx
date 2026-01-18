@@ -186,10 +186,18 @@ export function RepaymentFormModal({
               <Field>
                 <FieldLabel htmlFor="loan_id">Loan *</FieldLabel>
                 <SearchableSelect
-                  options={loans.map((loan) => ({
-                    value: loan.id,
-                    label: `${loan.loan_number} - ${loan.client.first_name} ${loan.client.last_name}`,
-                  }))}
+                  options={loans.map((loan) => {
+                    // For group loans, show group name instead of client name
+                    const isGroupLoan = loan.product?.type === 'group' || loan.application?.group_name;
+                    const displayName = isGroupLoan && loan.application?.group_name
+                      ? loan.application.group_name
+                      : `${loan.client.first_name} ${loan.client.last_name}`;
+                    
+                    return {
+                      value: loan.id,
+                      label: `${loan.loan_number} - ${displayName}`,
+                    };
+                  })}
                   value={formData.loan_id}
                   onValueChange={(value) => setFormData({ ...formData, loan_id: value, schedule_id: null })}
                   placeholder="Select a loan"

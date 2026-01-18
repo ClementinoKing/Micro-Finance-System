@@ -1,4 +1,5 @@
 import { supabase, supabaseAdmin } from './supabase';
+import { sendWelcomeEmail } from './emailService';
 
 export interface User {
   id: string;
@@ -110,6 +111,12 @@ export async function createUser(userData: CreateUserData): Promise<{ data: User
       // This is a limitation - in production, handle this on the backend
       return { data: null, error };
     }
+
+    // Send welcome email (don't block on this - fail silently)
+    sendWelcomeEmail(userData.email, userData.name).catch((emailError) => {
+      console.error('Failed to send welcome email:', emailError);
+      // Don't fail user creation if email fails
+    });
 
     // No session management needed - user was never signed in!
     return { data, error: null };

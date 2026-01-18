@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAccessibleNavItems } from '@/lib/rbac';
+import { fetchUnreviewedApplicationsCount } from '@/lib/loanApplications';
 import {
   LayoutDashboard,
   FileText,
@@ -27,6 +28,7 @@ import {
   User,
   X,
   History,
+  ClipboardCheck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -38,8 +40,9 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
-  { label: 'Applications', path: '/applications', icon: FileText },
   { label: 'Clients', path: '/clients', icon: Users },
+  { label: 'Applications', path: '/applications', icon: FileText },
+  { label: 'My Reviews', path: '/my-reviews', icon: ClipboardCheck },
   { label: 'Loans', path: '/loans', icon: CreditCard },
   { label: 'Repayments', path: '/repayments', icon: Receipt },
   { label: 'Products', path: '/products', icon: Package },
@@ -67,6 +70,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   const navigate = useNavigate();
   const { user, userProfile, signOut } = useAuth();
   const [isDark, setIsDark] = useState(false);
+  const [unreviewedCount, setUnreviewedCount] = useState<number>(0);
 
   // Filter navigation items based on user role
   const accessibleNavItems = useMemo(() => {
@@ -88,6 +92,29 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
       document.documentElement.classList.remove('dark');
     }
   }, []);
+
+  // Fetch unreviewed applications count
+  useEffect(() => {
+    const loadUnreviewedCount = async () => {
+      if (!userProfile) return;
+      
+      // Only fetch count for users who have access to My Reviews
+      const accessibleRoutes = getAccessibleNavItems(userProfile.role);
+      if (!accessibleRoutes.includes('/my-reviews')) return;
+
+      const { data, error } = await fetchUnreviewedApplicationsCount();
+      if (!error && data !== null) {
+        setUnreviewedCount(data);
+      }
+    };
+
+    loadUnreviewedCount();
+    
+    // Refresh count every 30 seconds
+    const interval = setInterval(loadUnreviewedCount, 30000);
+    
+    return () => clearInterval(interval);
+  }, [userProfile]);
 
   const toggleTheme = () => {
     const newIsDark = !isDark;
@@ -154,6 +181,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
           {accessibleNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = location.pathname === item.path;
+            const showBadge = item.path === '/my-reviews' && unreviewedCount > 0;
 
             return (
               <li key={item.path}>
@@ -170,8 +198,24 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
                   )}
                   title={isCollapsed && !isMobile ? item.label : undefined}
                 >
-                  <Icon className="h-5 w-5 shrink-0" />
-                  {(!isCollapsed || isMobile) && <span>{item.label}</span>}
+                  <div className="relative">
+                    <Icon className="h-5 w-5 shrink-0" />
+                    {showBadge && (isCollapsed && !isMobile) && (
+                      <span className="absolute -top-1 -right-1 flex items-center justify-center h-4 w-4 rounded-full text-[10px] font-bold bg-red-500 text-white">
+                        {unreviewedCount > 99 ? '99+' : unreviewedCount}
+                      </span>
+                    )}
+                  </div>
+                  {(!isCollapsed || isMobile) && (
+                    <span className="flex items-center gap-2 flex-1">
+                      {item.label}
+                      {showBadge && (
+                        <span className="flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold">
+                          {unreviewedCount > 99 ? '99+' : unreviewedCount}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </Link>
               </li>
             );

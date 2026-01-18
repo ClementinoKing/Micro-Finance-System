@@ -26,6 +26,8 @@ export interface Client {
   dependents: number;
   home_phone: string | null;
   nationality: string;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface CreateClientData {
@@ -49,6 +51,8 @@ export interface CreateClientData {
   dependents?: number;
   home_phone?: string | null;
   nationality?: string;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface UpdateClientData {
@@ -72,6 +76,8 @@ export interface UpdateClientData {
   dependents?: number;
   home_phone?: string | null;
   nationality?: string;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 /**

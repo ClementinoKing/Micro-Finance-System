@@ -11,6 +11,8 @@ const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Applications = lazy(() => import('./pages/Applications'))
 const ApplicationDetail = lazy(() => import('./pages/ApplicationDetail'))
+const MyReviews = lazy(() => import('./pages/MyReviews'))
+const LoanReviewDetail = lazy(() => import('./pages/LoanReviewDetail'))
 const Users = lazy(() => import('./pages/Users'))
 const Clients = lazy(() => import('./pages/Clients'))
 const Loans = lazy(() => import('./pages/Loans'))
@@ -26,6 +28,7 @@ const Reconciliation = lazy(() => import('./pages/Reconciliation'))
 const Reports = lazy(() => import('./pages/Reports'))
 const Documents = lazy(() => import('./pages/Documents'))
 const Communications = lazy(() => import('./pages/Communications'))
+const Notifications = lazy(() => import('./pages/Notifications'))
 
 function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
@@ -115,6 +118,30 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <ApplicationDetail />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/my-reviews"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <MyReviews />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/my-reviews/:id"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <LoanReviewDetail />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>
@@ -295,6 +322,18 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Communications />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/notifications"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <Notifications />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>

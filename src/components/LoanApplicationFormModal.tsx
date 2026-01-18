@@ -88,7 +88,7 @@ export function LoanApplicationFormModal({
     psm_verified: null,
     payroll_deduction: null,
     employer_id: null,
-    disbursement_destination: null,
+    disbursement_destination: 'cheque',
     collateral_type: null,
     collateral_value: null,
     group_deposit: null,
@@ -166,7 +166,7 @@ export function LoanApplicationFormModal({
         psm_verified: null,
         payroll_deduction: null,
         employer_id: null,
-        disbursement_destination: null,
+        disbursement_destination: 'cheque',
         collateral_type: null,
         collateral_value: null,
         group_deposit: null,
@@ -1229,14 +1229,25 @@ export function LoanApplicationFormModal({
                 {/* Disbursement Destination - Always available */}
                 <Field>
                   <FieldLabel htmlFor="disbursement_destination">Disbursement Destination</FieldLabel>
-                  <Input
-                    id="disbursement_destination"
-                    value={formData.disbursement_destination || ''}
-                    onChange={(e) =>
-                      setFormData({ ...formData, disbursement_destination: e.target.value || null })
+                  <Select
+                    value={formData.disbursement_destination || 'cheque'}
+                    onValueChange={(value) =>
+                      setFormData({ ...formData, disbursement_destination: value || 'cheque' })
                     }
                     disabled={isLoading}
-                  />
+                  >
+                    <SelectTrigger id="disbursement_destination">
+                      <SelectValue placeholder="Select disbursement destination" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="bank_account">Bank Account</SelectItem>
+                      <SelectItem value="mobile_money_airtel">Mobile Money - Airtel Money</SelectItem>
+                      <SelectItem value="mobile_money_tnm">Mobile Money - TNM Mpamba</SelectItem>
+                      <SelectItem value="cash">Cash</SelectItem>
+                      <SelectItem value="cheque">Cheque</SelectItem>
+                      <SelectItem value="other">Other</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </Field>
 
                 {/* Collateral - Required if product requires it */}

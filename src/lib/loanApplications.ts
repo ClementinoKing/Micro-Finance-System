@@ -31,11 +31,13 @@ export interface LoanApplication {
   rejected_at: string | null;
   rejection_reason: string | null;
   submitted_by_user_id: string | null;
+  created_by_user_id: string | null;
   reviewed_by_user_id: string | null;
   approved_by_user_id: string | null;
   rejected_by_user_id: string | null;
   notes: string | null;
   internal_notes: string | null;
+  reviewed: boolean | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -98,6 +100,7 @@ export interface UpdateLoanApplicationData {
   notes?: string | null;
   internal_notes?: string | null;
   rejection_reason?: string | null;
+  reviewed?: boolean | null;
 }
 
 export interface GroupMember {
@@ -214,6 +217,88 @@ export async function fetchLoanApplication(
 }
 
 /**
+ * Fetch loan applications assigned to the current user for review
+ */
+export async function fetchMyReviewApplications(): Promise<{
+  data: LoanApplicationWithRelations[] | null;
+  error: any;
+}> {
+  try {
+    // Get the current authenticated user
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .select(`
+        *,
+        client:clients(*),
+        product:loan_products(*)
+      `)
+      .eq('reviewed_by_user_id', user.id)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    // Type the data properly
+    const typedData = (data || []).map((item: any) => ({
+      ...item,
+      client: item.client as Client,
+      product: item.product as LoanProduct,
+    })) as LoanApplicationWithRelations[];
+
+    return { data: typedData, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Fetch count of unreviewed applications assigned to the current user
+ */
+export async function fetchUnreviewedApplicationsCount(): Promise<{
+  data: number | null;
+  error: any;
+}> {
+  try {
+    // Get the current authenticated user
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    const { count, error } = await supabase
+      .from('loan_applications')
+      .select('*', { count: 'exact', head: true })
+      .eq('reviewed_by_user_id', user.id)
+      .eq('status', 'under_review')
+      .or('reviewed.is.null,reviewed.eq.false')
+      .is('deleted_at', null);
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    return { data: count || 0, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
  * Create a new loan application
  * Auto-generates application_number and sets status to draft
  * Optionally creates group members if provided
@@ -242,6 +327,9 @@ export async function createLoanApplication(
         ...applicationData,
         application_number,
         status: applicationData.status || 'draft',
+        // Set created_by_user_id to track who created the application
+        // submitted_by_user_id will remain null until the application is submitted
+        created_by_user_id: user.id,
       })
       .select()
       .single();
@@ -529,9 +617,11 @@ export async function approveApplication(
         rejected_at,
         rejection_reason,
         submitted_by_user_id,
+        created_by_user_id,
         reviewed_by_user_id,
         approved_by_user_id,
         rejected_by_user_id,
+        reviewed,
         notes,
         internal_notes,
         created_at,
@@ -638,6 +728,44 @@ export async function cancelApplication(
     // Create status history
     if (data) {
       await createStatusHistory(data.id, 'cancelled', user.id, reason || 'Application cancelled');
+    }
+
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Mark an application as reviewed (sets reviewed=true without changing status)
+ */
+export async function markAsReviewed(
+  id: string
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return {
+        data: null,
+        error: { message: 'User not authenticated' },
+      };
+    }
+
+    // Update application reviewed flag (status remains 'under_review')
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update({
+        reviewed: true,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
     }
 
     return { data, error: null };

@@ -7,10 +7,11 @@ export interface CollectionItem {
   client_email: string;
   principal_amount: number;
   outstanding_amount: number;
+  monthly_payment: number;
   days_overdue: number;
   last_payment_date: string | null;
   next_payment_date: string | null;
-  status: 'overdue' | 'delinquent' | 'in_collections' | 'resolved';
+  status: 'overdue' | 'delinquent' | 'in_collections' | 'resolved' | 'collected';
   collection_priority: 'low' | 'medium' | 'high' | 'critical';
   assigned_to: string | null;
   notes: string | null;
@@ -28,6 +29,7 @@ export const mockCollections: CollectionItem[] = [
     client_email: 'john.doe@example.com',
     principal_amount: 500000,
     outstanding_amount: 450000,
+    monthly_payment: 50000,
     days_overdue: 15,
     last_payment_date: '2024-01-15',
     next_payment_date: '2024-02-15',
@@ -47,6 +49,7 @@ export const mockCollections: CollectionItem[] = [
     client_email: 'jane.smith@example.com',
     principal_amount: 1000000,
     outstanding_amount: 850000,
+    monthly_payment: 75000,
     days_overdue: 45,
     last_payment_date: '2023-12-10',
     next_payment_date: '2024-01-10',
@@ -66,6 +69,7 @@ export const mockCollections: CollectionItem[] = [
     client_email: 'michael.j@example.com',
     principal_amount: 750000,
     outstanding_amount: 600000,
+    monthly_payment: 60000,
     days_overdue: 90,
     last_payment_date: '2023-11-01',
     next_payment_date: '2023-12-01',
@@ -85,6 +89,7 @@ export const mockCollections: CollectionItem[] = [
     client_email: 'sarah.w@example.com',
     principal_amount: 300000,
     outstanding_amount: 250000,
+    monthly_payment: 27500,
     days_overdue: 30,
     last_payment_date: '2024-01-01',
     next_payment_date: '2024-02-01',
@@ -104,6 +109,7 @@ export const mockCollections: CollectionItem[] = [
     client_email: 'david.brown@example.com',
     principal_amount: 2000000,
     outstanding_amount: 1800000,
+    monthly_payment: 150000,
     days_overdue: 10,
     last_payment_date: '2024-01-20',
     next_payment_date: '2024-02-20',

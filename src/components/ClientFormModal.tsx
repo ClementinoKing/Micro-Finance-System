@@ -20,6 +20,7 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Client, CreateClientData, UpdateClientData } from '@/lib/clients';
+import { GoogleMapLocationPicker } from '@/components/GoogleMapLocationPicker';
 
 interface ClientFormModalProps {
   isOpen: boolean;
@@ -69,6 +70,8 @@ export function ClientFormModal({
     emergency_contact_phone: null,
     preferred_contact_method: 'email',
     status: 'active',
+    latitude: null,
+    longitude: null,
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -100,6 +103,8 @@ export function ClientFormModal({
           emergency_contact_phone: client.emergency_contact_phone,
           preferred_contact_method: client.preferred_contact_method,
           status: client.status,
+          latitude: client.latitude ?? null,
+          longitude: client.longitude ?? null,
         });
       } else {
         setFormData({
@@ -123,6 +128,8 @@ export function ClientFormModal({
           emergency_contact_phone: null,
           preferred_contact_method: 'email',
           status: 'active',
+          latitude: null,
+          longitude: null,
         });
       }
       setErrors({});
@@ -421,6 +428,22 @@ export function ClientFormModal({
                     value={formData.address || ''}
                     onChange={(e) =>
                       setFormData({ ...formData, address: e.target.value || null })
+                    }
+                    disabled={isLoading}
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel>Location on Map</FieldLabel>
+                  <GoogleMapLocationPicker
+                    latitude={formData.latitude ?? null}
+                    longitude={formData.longitude ?? null}
+                    address={formData.address ?? null}
+                    onLocationChange={(lat, lng) =>
+                      setFormData({ ...formData, latitude: lat, longitude: lng })
+                    }
+                    onAddressChange={(address) =>
+                      setFormData({ ...formData, address })
                     }
                     disabled={isLoading}
                   />

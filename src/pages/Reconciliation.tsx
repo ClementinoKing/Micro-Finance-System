@@ -39,14 +39,17 @@ import {
   CheckCircle,
   AlertTriangle,
   Clock,
+  Link as LinkIcon,
+  Unlink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
-import { toast } from '@/lib/toast';
-import { mockReconciliations, type ReconciliationRecord } from '@/data/mockReconciliationData';
-import { ConfirmModal } from '@/components/ConfirmModal';
+import {
+  fetchPaymentReconciliations,
+  type PaymentReconciliation,
+} from '@/lib/paymentReconciliation';
 
-type FilterStatus = 'all' | ReconciliationRecord['status'];
+type FilterStatus = 'all' | PaymentReconciliation['status'];
 
 // Utility functions
 function formatCurrency(value: number): string {
@@ -66,53 +69,58 @@ function formatDate(dateString: string | null | undefined): string {
   }).format(date);
 }
 
-function getStatusBadgeColor(status: string): string {
+function getStatusBadgeColor(status: PaymentReconciliation['status']): string {
   switch (status) {
-    case 'completed':
+    case 'reconciled':
       return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
-    case 'pending':
+    case 'matched':
+      return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
+    case 'auto_matched':
+      return 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200';
+    case 'manual_review':
       return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
-    case 'discrepancies':
+    case 'unmatched':
       return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
     default:
       return 'bg-gray-100 text-gray-800';
   }
 }
 
-function getStatusLabel(status: string): string {
+function getStatusLabel(status: PaymentReconciliation['status']): string {
   switch (status) {
-    case 'completed':
-      return 'Completed';
-    case 'pending':
-      return 'Pending';
-    case 'discrepancies':
-      return 'Discrepancies';
+    case 'reconciled':
+      return 'Reconciled';
+    case 'matched':
+      return 'Matched';
+    case 'auto_matched':
+      return 'Auto Matched';
+    case 'manual_review':
+      return 'Manual Review';
+    case 'unmatched':
+      return 'Unmatched';
     default:
       return status;
   }
 }
 
 export default function Reconciliation() {
-  const [reconciliations, setReconciliations] = useState<ReconciliationRecord[]>([]);
+  const [reconciliations, setReconciliations] = useState<PaymentReconciliation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Filter state
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
-  const [accountFilter, setAccountFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Sorting state
-  const [sortConfig, setSortConfig] = useState<SortConfig<ReconciliationRecord> | null>(null);
+  const [sortConfig, setSortConfig] = useState<SortConfig<PaymentReconciliation> | null>(null);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(10);
 
   // Modal state
-  const [isRunReconciliationModalOpen, setIsRunReconciliationModalOpen] = useState(false);
-  const [isRunning, setIsRunning] = useState(false);
-  const [viewingReconciliation, setViewingReconciliation] = useState<ReconciliationRecord | null>(null);
+  const [viewingReconciliation, setViewingReconciliation] = useState<PaymentReconciliation | null>(null);
 
   // Load data
   useEffect(() => {
@@ -123,9 +131,13 @@ export default function Reconciliation() {
     setLoading(true);
     setError(null);
     try {
-      // Simulate API call with mock data
-      await new Promise(resolve => setTimeout(resolve, 500));
-      setReconciliations(mockReconciliations);
+      const { data, error } = await fetchPaymentReconciliations();
+      if (error) {
+        setError(error.message || 'Failed to load payment reconciliation data');
+        setReconciliations([]);
+      } else {
+        setReconciliations(data || []);
+      }
     } catch (err: any) {
       setError(err.message || 'An error occurred');
       setReconciliations([]);
@@ -133,12 +145,6 @@ export default function Reconciliation() {
       setLoading(false);
     }
   };
-
-  // Get unique accounts
-  const uniqueAccounts = useMemo(() => {
-    const accounts = new Set(reconciliations.map(r => r.account));
-    return Array.from(accounts).sort();
-  }, [reconciliations]);
 
   // Filter reconciliations
   const filteredReconciliations = useMemo(() => {
@@ -149,31 +155,32 @@ export default function Reconciliation() {
       filtered = filtered.filter((item) => item.status === statusFilter);
     }
 
-    // Account filter
-    if (accountFilter !== 'all') {
-      filtered = filtered.filter((item) => item.account === accountFilter);
-    }
-
     // Search query
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
       filtered = filtered.filter(
         (item) =>
-          item.reconciliation_number.toLowerCase().includes(query) ||
-          item.account.toLowerCase().includes(query)
+          item.provider_event_id.toLowerCase().includes(query) ||
+          (item.financial_journal?.description?.toLowerCase().includes(query) ?? false) ||
+          (item.repayment?.repayment_number?.toLowerCase().includes(query) ?? false)
       );
     }
 
     return filtered;
-  }, [reconciliations, statusFilter, accountFilter, searchQuery]);
+  }, [reconciliations, statusFilter, searchQuery]);
 
   // Sort reconciliations
   const sortedReconciliations = useMemo(() => {
-    if (!sortConfig) return filteredReconciliations;
+    if (!sortConfig) {
+      // Default sort: created_at descending
+      return [...filteredReconciliations].sort((a, b) => {
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+    }
 
     return [...filteredReconciliations].sort((a, b) => {
-      let aValue: any = a[sortConfig.key as keyof ReconciliationRecord];
-      let bValue: any = b[sortConfig.key as keyof ReconciliationRecord];
+      let aValue: any = a[sortConfig.key as keyof PaymentReconciliation];
+      let bValue: any = b[sortConfig.key as keyof PaymentReconciliation];
 
       if (aValue === null || aValue === undefined) return 1;
       if (bValue === null || bValue === undefined) return -1;
@@ -188,6 +195,14 @@ export default function Reconciliation() {
         return sortConfig.direction === 'asc' ? comparison : -comparison;
       }
 
+      // Handle dates
+      if (aValue instanceof Date || typeof aValue === 'string') {
+        const aDate = new Date(aValue).getTime();
+        const bDate = new Date(bValue).getTime();
+        const comparison = aDate - bDate;
+        return sortConfig.direction === 'asc' ? comparison : -comparison;
+      }
+
       return 0;
     });
   }, [filteredReconciliations, sortConfig]);
@@ -199,53 +214,34 @@ export default function Reconciliation() {
     return sortedReconciliations.slice(startIndex, startIndex + itemsPerPage);
   }, [sortedReconciliations, currentPage, itemsPerPage]);
 
-  const handleSort = (key: keyof ReconciliationRecord) => {
+  const handleSort = (key: keyof PaymentReconciliation) => {
     const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
     setSortConfig(newDirection ? { key, direction: newDirection } : null);
   };
 
   const handleExport = () => {
     const exportData = paginatedReconciliations.map((item) => ({
-      'Reconciliation Number': item.reconciliation_number,
-      'Account': item.account,
-      'Date': formatDate(item.reconciliation_date),
-      'Opening Balance': item.opening_balance,
-      'Transactions': item.transactions_count,
-      'Total Debits': item.total_debits,
-      'Total Credits': item.total_credits,
-      'Closing Balance': item.closing_balance,
+      'Provider Event ID': item.provider_event_id,
       'Status': getStatusLabel(item.status),
-      'Discrepancies': item.discrepancies,
+      'Match Score': item.match_score ? `${(item.match_score * 100).toFixed(2)}%` : 'N/A',
+      'Financial Journal': item.financial_journal?.description || 'N/A',
+      'Repayment': item.repayment?.repayment_number || 'N/A',
+      'Matched At': formatDate(item.matched_at),
+      'Created At': formatDate(item.created_at),
     }));
 
-    exportToCSV(exportData, `reconciliations-${new Date().toISOString().split('T')[0]}.csv`);
-  };
-
-  const handleRunReconciliation = async () => {
-    setIsRunning(true);
-    try {
-      // Simulate reconciliation process
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      toast.success('Reconciliation completed successfully');
-      setIsRunReconciliationModalOpen(false);
-      loadData();
-    } catch (error) {
-      toast.error('Failed to run reconciliation');
-    } finally {
-      setIsRunning(false);
-    }
+    exportToCSV(exportData, `payment-reconciliations-${new Date().toISOString().split('T')[0]}.csv`);
   };
 
   const clearFilters = () => {
     setStatusFilter('all');
-    setAccountFilter('all');
     setSearchQuery('');
   };
 
   // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, accountFilter, searchQuery]);
+  }, [statusFilter, searchQuery]);
 
   if (loading) {
     return (
@@ -261,15 +257,15 @@ export default function Reconciliation() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-            Reconciliation
+            Payment Reconciliation
           </h1>
           <p className="text-sm md:text-base text-muted-foreground">
-            Manage account reconciliations and verify balances
+            Match payment provider events with financial journal entries and repayments
           </p>
         </div>
-        <Button onClick={() => setIsRunReconciliationModalOpen(true)}>
+        <Button onClick={loadData} variant="outline">
           <RefreshCw className="h-4 w-4 mr-2" />
-          Run Reconciliation
+          Refresh
         </Button>
       </div>
 
@@ -285,37 +281,26 @@ export default function Reconciliation() {
       <div className="flex flex-col md:flex-row gap-3">
         <div className="flex-1">
           <Input
-            placeholder="Search by reconciliation number or account..."
+            placeholder="Search by provider event ID, description, or repayment number..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="h-9"
           />
         </div>
-        <Select value={accountFilter} onValueChange={setAccountFilter}>
-          <SelectTrigger className="w-[180px] h-9">
-            <SelectValue placeholder="Account" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Accounts</SelectItem>
-            {uniqueAccounts.map((account) => (
-              <SelectItem key={account} value={account}>
-                {account}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
         <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as FilterStatus)}>
           <SelectTrigger className="w-[180px] h-9">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Statuses</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
-            <SelectItem value="completed">Completed</SelectItem>
-            <SelectItem value="discrepancies">Discrepancies</SelectItem>
+            <SelectItem value="unmatched">Unmatched</SelectItem>
+            <SelectItem value="auto_matched">Auto Matched</SelectItem>
+            <SelectItem value="manual_review">Manual Review</SelectItem>
+            <SelectItem value="matched">Matched</SelectItem>
+            <SelectItem value="reconciled">Reconciled</SelectItem>
           </SelectContent>
         </Select>
-        {(statusFilter !== 'all' || accountFilter !== 'all' || searchQuery) && (
+        {(statusFilter !== 'all' || searchQuery) && (
           <Button variant="ghost" size="sm" onClick={clearFilters} className="h-9">
             <X className="h-4 w-4" />
           </Button>
@@ -329,7 +314,7 @@ export default function Reconciliation() {
       {/* Reconciliations Table */}
       <Card>
         <CardHeader>
-          <CardTitle>Reconciliation Records</CardTitle>
+          <CardTitle>Payment Reconciliation Records</CardTitle>
           <CardDescription>
             {sortedReconciliations.length} record{sortedReconciliations.length !== 1 ? 's' : ''} found
           </CardDescription>
@@ -338,7 +323,7 @@ export default function Reconciliation() {
           {paginatedReconciliations.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
               <AlertTriangle className="h-12 w-12 mx-auto mb-4 opacity-50" />
-              <p>No reconciliation records found</p>
+              <p>No payment reconciliation records found</p>
             </div>
           ) : (
             <>
@@ -349,55 +334,10 @@ export default function Reconciliation() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => handleSort('reconciliation_number')}
+                        onClick={() => handleSort('provider_event_id')}
                         className="h-8 -ml-3"
                       >
-                        Reconciliation Number
-                        <ArrowUpDown className="ml-2 h-3 w-3" />
-                      </Button>
-                    </TableHead>
-                    <TableHead>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleSort('account')}
-                        className="h-8 -ml-3"
-                      >
-                        Account
-                        <ArrowUpDown className="ml-2 h-3 w-3" />
-                      </Button>
-                    </TableHead>
-                    <TableHead>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleSort('reconciliation_date')}
-                        className="h-8 -ml-3"
-                      >
-                        Date
-                        <ArrowUpDown className="ml-2 h-3 w-3" />
-                      </Button>
-                    </TableHead>
-                    <TableHead className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleSort('opening_balance')}
-                        className="h-8 -ml-3"
-                      >
-                        Opening Balance
-                        <ArrowUpDown className="ml-2 h-3 w-3" />
-                      </Button>
-                    </TableHead>
-                    <TableHead className="text-right">Transactions</TableHead>
-                    <TableHead className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleSort('closing_balance')}
-                        className="h-8 -ml-3"
-                      >
-                        Closing Balance
+                        Provider Event ID
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
@@ -412,25 +352,39 @@ export default function Reconciliation() {
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
+                    <TableHead className="text-right">Match Score</TableHead>
+                    <TableHead>Financial Journal</TableHead>
+                    <TableHead>Repayment</TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('matched_at')}
+                        className="h-8 -ml-3"
+                      >
+                        Matched At
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
+                    <TableHead>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('created_at')}
+                        className="h-8 -ml-3"
+                      >
+                        Created At
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {paginatedReconciliations.map((item) => (
                     <TableRow key={item.id}>
-                      <TableCell className="font-medium">
-                        {item.reconciliation_number}
-                      </TableCell>
-                      <TableCell>{item.account}</TableCell>
-                      <TableCell>{formatDate(item.reconciliation_date)}</TableCell>
-                      <TableCell className="text-right">
-                        MWK {formatCurrency(item.opening_balance)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {item.transactions_count}
-                      </TableCell>
-                      <TableCell className="text-right font-medium">
-                        MWK {formatCurrency(item.closing_balance)}
+                      <TableCell className="font-medium font-mono text-sm">
+                        {item.provider_event_id}
                       </TableCell>
                       <TableCell>
                         <span
@@ -439,16 +393,57 @@ export default function Reconciliation() {
                             getStatusBadgeColor(item.status)
                           )}
                         >
-                          {item.status === 'completed' && <CheckCircle className="h-3 w-3 mr-1" />}
-                          {item.status === 'pending' && <Clock className="h-3 w-3 mr-1" />}
-                          {item.status === 'discrepancies' && <AlertTriangle className="h-3 w-3 mr-1" />}
+                          {item.status === 'reconciled' && <CheckCircle className="h-3 w-3 mr-1" />}
+                          {item.status === 'matched' && <LinkIcon className="h-3 w-3 mr-1" />}
+                          {item.status === 'auto_matched' && <CheckCircle className="h-3 w-3 mr-1" />}
+                          {item.status === 'manual_review' && <Clock className="h-3 w-3 mr-1" />}
+                          {item.status === 'unmatched' && <Unlink className="h-3 w-3 mr-1" />}
                           {getStatusLabel(item.status)}
                         </span>
-                        {item.discrepancies > 0 && (
-                          <div className="text-xs text-red-600 mt-1">
-                            {item.discrepancies} discrepancy{item.discrepancies !== 1 ? 'ies' : 'y'}
-                          </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {item.match_score !== null ? (
+                          <span className={cn(
+                            'text-sm font-medium',
+                            item.match_score >= 0.9 ? 'text-green-600' :
+                            item.match_score >= 0.7 ? 'text-yellow-600' :
+                            'text-red-600'
+                          )}>
+                            {(item.match_score * 100).toFixed(1)}%
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground text-sm">-</span>
                         )}
+                      </TableCell>
+                      <TableCell>
+                        {item.financial_journal ? (
+                          <div className="text-sm">
+                            <div className="font-medium">{item.financial_journal.description}</div>
+                            <div className="text-muted-foreground">
+                              {formatCurrency(item.financial_journal.amount)}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground text-sm">Not matched</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {item.repayment ? (
+                          <div className="text-sm">
+                            <div className="font-medium">{item.repayment.repayment_number}</div>
+                            <div className="text-muted-foreground">
+                              {formatCurrency(item.repayment.amount)}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground text-sm">Not matched</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {formatDate(item.matched_at)}
+                      </TableCell>
+                      <TableCell>
+                        {formatDate(item.created_at)}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end">
@@ -505,26 +500,13 @@ export default function Reconciliation() {
         </CardContent>
       </Card>
 
-      {/* Run Reconciliation Modal */}
-      <ConfirmModal
-        isOpen={isRunReconciliationModalOpen}
-        onClose={() => setIsRunReconciliationModalOpen(false)}
-        onConfirm={handleRunReconciliation}
-        title="Run Reconciliation"
-        message="This will run reconciliation for all accounts. This process may take a few minutes. Continue?"
-        confirmText="Run Reconciliation"
-        cancelText="Cancel"
-        variant="default"
-        isLoading={isRunning}
-      />
-
       {/* View Reconciliation Detail Modal */}
       {viewingReconciliation && (
         <Card className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <Card className="relative z-50 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
             <CardHeader>
               <div className="flex items-center justify-between">
-                <CardTitle>Reconciliation Details</CardTitle>
+                <CardTitle>Payment Reconciliation Details</CardTitle>
                 <Button
                   variant="ghost"
                   size="icon"
@@ -537,16 +519,8 @@ export default function Reconciliation() {
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <p className="text-sm font-medium text-muted-foreground">Reconciliation Number</p>
-                  <p className="text-base font-medium">{viewingReconciliation.reconciliation_number}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Account</p>
-                  <p className="text-base">{viewingReconciliation.account}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Date</p>
-                  <p className="text-base">{formatDate(viewingReconciliation.reconciliation_date)}</p>
+                  <p className="text-sm font-medium text-muted-foreground">Provider Event ID</p>
+                  <p className="text-base font-medium font-mono">{viewingReconciliation.provider_event_id}</p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">Status</p>
@@ -559,51 +533,86 @@ export default function Reconciliation() {
                     {getStatusLabel(viewingReconciliation.status)}
                   </span>
                 </div>
+                {viewingReconciliation.match_score !== null && (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Match Score</p>
+                    <p className={cn(
+                      'text-base font-medium',
+                      viewingReconciliation.match_score >= 0.9 ? 'text-green-600' :
+                      viewingReconciliation.match_score >= 0.7 ? 'text-yellow-600' :
+                      'text-red-600'
+                    )}>
+                      {(viewingReconciliation.match_score * 100).toFixed(2)}%
+                    </p>
+                  </div>
+                )}
                 <div>
-                  <p className="text-sm font-medium text-muted-foreground">Opening Balance</p>
-                  <p className="text-base font-medium">
-                    MWK {formatCurrency(viewingReconciliation.opening_balance)}
-                  </p>
+                  <p className="text-sm font-medium text-muted-foreground">Created At</p>
+                  <p className="text-base">{formatDate(viewingReconciliation.created_at)}</p>
                 </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Closing Balance</p>
-                  <p className="text-base font-medium">
-                    MWK {formatCurrency(viewingReconciliation.closing_balance)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Transactions</p>
-                  <p className="text-base">{viewingReconciliation.transactions_count}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Total Debits</p>
-                  <p className="text-base">MWK {formatCurrency(viewingReconciliation.total_debits)}</p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Total Credits</p>
-                  <p className="text-base">MWK {formatCurrency(viewingReconciliation.total_credits)}</p>
-                </div>
-                {viewingReconciliation.discrepancies > 0 && (
-                  <>
-                    <div>
-                      <p className="text-sm font-medium text-muted-foreground">Discrepancies</p>
-                      <p className="text-base text-red-600">{viewingReconciliation.discrepancies}</p>
-                    </div>
-                    {viewingReconciliation.discrepancy_amount && (
-                      <div>
-                        <p className="text-sm font-medium text-muted-foreground">Discrepancy Amount</p>
-                        <p className="text-base text-red-600 font-medium">
-                          MWK {formatCurrency(viewingReconciliation.discrepancy_amount)}
-                        </p>
-                      </div>
-                    )}
-                  </>
+                {viewingReconciliation.matched_at && (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Matched At</p>
+                    <p className="text-base">{formatDate(viewingReconciliation.matched_at)}</p>
+                  </div>
                 )}
               </div>
-              {viewingReconciliation.notes && (
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground mb-2">Notes</p>
-                  <p className="text-base">{viewingReconciliation.notes}</p>
+              
+              {viewingReconciliation.financial_journal && (
+                <div className="border-t pt-4">
+                  <h3 className="text-sm font-semibold mb-2">Matched Financial Journal Entry</h3>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Description</p>
+                      <p className="text-base">{viewingReconciliation.financial_journal.description}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Amount</p>
+                      <p className="text-base font-medium">
+                        MWK {formatCurrency(viewingReconciliation.financial_journal.amount)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Transaction Type</p>
+                      <p className="text-base">{viewingReconciliation.financial_journal.transaction_type}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Transaction Date</p>
+                      <p className="text-base">{formatDate(viewingReconciliation.financial_journal.transaction_date)}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {viewingReconciliation.repayment && (
+                <div className="border-t pt-4">
+                  <h3 className="text-sm font-semibold mb-2">Matched Repayment</h3>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Repayment Number</p>
+                      <p className="text-base font-medium">{viewingReconciliation.repayment.repayment_number}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Amount</p>
+                      <p className="text-base font-medium">
+                        MWK {formatCurrency(viewingReconciliation.repayment.amount)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Payment Date</p>
+                      <p className="text-base">{formatDate(viewingReconciliation.repayment.payment_date)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-muted-foreground">Loan ID</p>
+                      <p className="text-base font-mono text-sm">{viewingReconciliation.repayment.loan_id}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!viewingReconciliation.financial_journal && !viewingReconciliation.repayment && (
+                <div className="border-t pt-4">
+                  <p className="text-sm text-muted-foreground">No matches found for this payment event.</p>
                 </div>
               )}
             </CardContent>

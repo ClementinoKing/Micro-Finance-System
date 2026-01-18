@@ -48,6 +48,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
     return [
       '/dashboard',
       '/applications',
+      '/my-reviews',
       '/clients',
       '/loans',
       '/repayments',
@@ -70,6 +71,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
     return [
       '/dashboard',
       '/applications',
+      '/my-reviews',
       '/clients',
       '/loans',
       '/repayments',
@@ -92,6 +94,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
     return [
       '/dashboard',
       '/applications',
+      '/my-reviews',
       '/clients',
       '/loans',
       '/repayments',

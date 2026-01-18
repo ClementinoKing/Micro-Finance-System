@@ -438,55 +438,101 @@ export default function LoanDetail() {
         {/* Left Column - Main Details */}
         <div className="lg:col-span-2 space-y-6">
           {/* Group Members Card - Show if group loan */}
-          {groupMembers.length > 0 && (
-            <Card className="shadow-sm">
-              <CardHeader className="border-b">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-lg bg-primary/10">
-                    <Users className="h-5 w-5 text-primary" />
+          {groupMembers.length > 0 && (() => {
+            // Calculate total group loan amount
+            const totalGroupAmount = groupMembers.reduce((sum, m) => sum + m.amount, 0);
+            
+            // Calculate each member's share percentage and repayment amounts
+            const membersWithRepayments = groupMembers.map((member) => {
+              const sharePercentage = totalGroupAmount > 0 ? (member.amount / totalGroupAmount) : 0;
+              const memberTotalRepayment = loan.total_paid * sharePercentage;
+              const memberMonthlyRepayment = loan.monthly_payment * sharePercentage;
+              const memberOutstanding = (member.amount + (member.amount * loan.interest_rate / 100 * loan.term_months)) - memberTotalRepayment;
+              
+              return {
+                ...member,
+                sharePercentage: sharePercentage * 100,
+                totalRepayment: memberTotalRepayment,
+                monthlyRepayment: memberMonthlyRepayment,
+                outstanding: memberOutstanding,
+              };
+            });
+
+            return (
+              <Card className="shadow-sm">
+                <CardHeader className="border-b">
+                  <div className="flex items-center gap-2">
+                    <div className="p-2 rounded-lg bg-primary/10">
+                      <Users className="h-5 w-5 text-primary" />
+                    </div>
+                    <CardTitle>Group Members</CardTitle>
                   </div>
-                  <CardTitle>Group Members</CardTitle>
-                </div>
-                {loan.application?.group_name && (
-                  <CardDescription className="mt-2">
-                    Group Name: <span className="font-semibold">{loan.application.group_name}</span>
-                  </CardDescription>
-                )}
-              </CardHeader>
-              <CardContent className="pt-6">
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="text-left py-2 px-4 text-sm font-medium text-muted-foreground">Name</th>
-                        <th className="text-left py-2 px-4 text-sm font-medium text-muted-foreground">National ID</th>
-                        <th className="text-right py-2 px-4 text-sm font-medium text-muted-foreground">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {groupMembers.map((member) => (
-                        <tr key={member.id} className="border-b hover:bg-muted/50">
-                          <td className="py-3 px-4 text-sm font-medium">{member.name}</td>
-                          <td className="py-3 px-4 text-sm">{member.national_id}</td>
-                          <td className="py-3 px-4 text-sm text-right font-semibold">
-                            MWK {formatCurrency(member.amount)}
+                  {loan.application?.group_name && (
+                    <CardDescription className="mt-2">
+                      Group Name: <span className="font-semibold">{loan.application.group_name}</span>
+                    </CardDescription>
+                  )}
+                </CardHeader>
+                <CardContent className="pt-6">
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="text-left py-2 px-4 text-sm font-medium text-muted-foreground">Name</th>
+                          <th className="text-right py-2 px-4 text-sm font-medium text-muted-foreground">Loan Amount</th>
+                          <th className="text-right py-2 px-4 text-sm font-medium text-muted-foreground">Monthly Repayment</th>
+                          <th className="text-right py-2 px-4 text-sm font-medium text-muted-foreground">Total Repaid</th>
+                          <th className="text-right py-2 px-4 text-sm font-medium text-muted-foreground">Outstanding</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {membersWithRepayments.map((member) => (
+                          <tr key={member.id} className="border-b hover:bg-muted/50">
+                            <td className="py-3 px-4 text-sm font-medium">{member.name}</td>
+                            <td className="py-3 px-4 text-sm text-right font-semibold text-primary">
+                              MWK {formatCurrency(member.amount)}
+                            </td>
+                            <td className="py-3 px-4 text-sm text-right font-medium">
+                              MWK {formatCurrency(member.monthlyRepayment)}
+                            </td>
+                            <td className="py-3 px-4 text-sm text-right font-semibold text-green-600">
+                              MWK {formatCurrency(member.totalRepayment)}
+                            </td>
+                            <td className={cn(
+                              "py-3 px-4 text-sm text-right font-semibold",
+                              member.outstanding > 0 ? "text-orange-600" : "text-green-600"
+                            )}>
+                              MWK {formatCurrency(Math.max(0, member.outstanding))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t-2 font-semibold bg-muted/30">
+                          <td className="py-3 px-4 text-sm">Total</td>
+                          <td className="py-3 px-4 text-sm text-right">
+                            MWK {formatCurrency(totalGroupAmount)}
+                          </td>
+                          <td className="py-3 px-4 text-sm text-right">
+                            MWK {formatCurrency(loan.monthly_payment)}
+                          </td>
+                          <td className="py-3 px-4 text-sm text-right text-green-600">
+                            MWK {formatCurrency(loan.total_paid)}
+                          </td>
+                          <td className={cn(
+                            "py-3 px-4 text-sm text-right",
+                            loan.total_outstanding > 0 ? "text-orange-600" : "text-green-600"
+                          )}>
+                            MWK {formatCurrency(loan.total_outstanding)}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t-2 font-semibold">
-                        <td colSpan={2} className="py-3 px-4 text-sm">Total</td>
-                        <td className="py-3 px-4 text-sm text-right">
-                          MWK {formatCurrency(groupMembers.reduce((sum, m) => sum + m.amount, 0))}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
-          )}
+                      </tfoot>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })()}
 
           {/* Client Information Card - Show if not group loan or show primary client */}
           {groupMembers.length === 0 && (

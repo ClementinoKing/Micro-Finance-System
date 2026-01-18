@@ -11,13 +11,14 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/contexts/AuthContext"
-import { AlertTriangle } from "lucide-react"
+import { AlertTriangle, Eye, EyeOff } from "lucide-react"
 
 export default function Login() {
   const navigate = useNavigate()
   const { signIn, user, loading } = useAuth()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -110,14 +111,31 @@ export default function Login() {
                       Forgot your password?
                     </Link>
                   </div>
-                  <Input 
-                    id="password" 
-                    type="password" 
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required 
-                    disabled={isSubmitting}
-                  />
+                  <div className="relative">
+                    <Input 
+                      id="password" 
+                      type={showPassword ? "text" : "password"}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required 
+                      disabled={isSubmitting}
+                      className="pr-10"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="absolute right-0 top-0 h-full w-10 hover:bg-transparent"
+                      onClick={() => setShowPassword(!showPassword)}
+                      disabled={isSubmitting}
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4 text-muted-foreground" />
+                      ) : (
+                        <Eye className="h-4 w-4 text-muted-foreground" />
+                      )}
+                    </Button>
+                  </div>
                 </Field>
                 <Field>
                   <Button type="submit" className="w-full" disabled={isSubmitting}>
@@ -129,11 +147,17 @@ export default function Login() {
                 </FieldDescription>
               </FieldGroup>
             </form>
-            <div className="bg-muted relative hidden md:block min-h-[600px]">
-              <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-primary/20 to-secondary/20">
-                <div className="text-center p-8">
-                  <h2 className="text-2xl font-bold mb-2">Welcome</h2>
-                  <p className="text-muted-foreground">Your financial future starts here</p>
+            <div className="relative hidden md:block min-h-[600px] overflow-hidden">
+              <img
+                src="https://images.pexels.com/photos/6801648/pexels-photo-6801648.jpeg?auto=compress&cs=tinysrgb&w=1200&h=800&fit=crop"
+                alt="Finance and banking"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-br from-primary/80 via-primary/60 to-secondary/80" />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="text-center p-8 text-white">
+                  <h2 className="text-3xl font-bold mb-3">Welcome</h2>
+                  <p className="text-lg text-white/90">Your financial future starts here</p>
                 </div>
               </div>
             </div>

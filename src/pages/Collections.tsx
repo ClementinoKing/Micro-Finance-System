@@ -41,6 +41,8 @@ import {
   AlertTriangle,
   Calendar,
   AlertCircle,
+  DollarSign,
+  Receipt,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
@@ -49,7 +51,7 @@ import { type CollectionItem } from '@/data/mockCollectionsData';
 import { fetchCollections } from '@/lib/collections';
 import { RepaymentScheduleModal } from '@/components/RepaymentScheduleModal';
 
-type FilterStatus = 'all' | 'overdue' | 'delinquent' | 'in_collections' | 'resolved';
+type FilterStatus = 'all' | 'overdue' | 'delinquent' | 'in_collections' | 'resolved' | 'upcoming' | 'collected';
 
 // Utility functions
 function formatCurrency(value: number): string {
@@ -69,7 +71,7 @@ function formatDate(dateString: string | null | undefined): string {
   }).format(date);
 }
 
-function getStatusBadgeColor(status: string): string {
+function getStatusBadgeColor(status: string, daysOverdue: number = 0): string {
   switch (status) {
     case 'overdue':
       return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
@@ -77,8 +79,13 @@ function getStatusBadgeColor(status: string): string {
       return 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200';
     case 'in_collections':
       return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
-    case 'resolved':
+    case 'collected':
       return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+    case 'resolved':
+      // If resolved but days_overdue is 0, it's actually upcoming
+      return daysOverdue === 0 
+        ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
+        : 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
     default:
       return 'bg-gray-100 text-gray-800';
   }
@@ -92,11 +99,24 @@ function getStatusLabel(status: string): string {
       return 'Delinquent';
     case 'in_collections':
       return 'In Collections';
+    case 'collected':
+      return 'Collected';
     case 'resolved':
-      return 'Resolved';
+      return 'Upcoming';
     default:
       return status;
   }
+}
+
+function calculateDaysUntilDue(dueDate: string | null): number | null {
+  if (!dueDate) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const due = new Date(dueDate);
+  due.setHours(0, 0, 0, 0);
+  const diffTime = due.getTime() - today.getTime();
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  return diffDays >= 0 ? diffDays : null;
 }
 
 function getPriorityBadgeColor(priority: string): string {
@@ -138,6 +158,11 @@ export default function Collections() {
   // Filter state
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    // Default to current month in YYYY-MM format
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
 
   // Sorting state
   const [sortConfig, setSortConfig] = useState<SortConfig<CollectionItem> | null>(null);
@@ -151,16 +176,45 @@ export default function Collections() {
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
   const [selectedLoanNumber, setSelectedLoanNumber] = useState<string>('');
 
+  // Generate month options (last 12 months + current + next 3 months)
+  const monthOptions = useMemo(() => {
+    const options: { value: string; label: string }[] = [];
+    const today = new Date();
+    
+    // Add past 12 months
+    for (let i = 12; i >= 1; i--) {
+      const date = new Date(today.getFullYear(), today.getMonth() - i, 1);
+      const value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const label = date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      options.push({ value, label });
+    }
+    
+    // Add current month
+    const currentValue = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    const currentLabel = today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    options.push({ value: currentValue, label: `${currentLabel} (Current)` });
+    
+    // Add next 3 months
+    for (let i = 1; i <= 3; i++) {
+      const date = new Date(today.getFullYear(), today.getMonth() + i, 1);
+      const value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const label = date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      options.push({ value, label });
+    }
+    
+    return options;
+  }, []);
+
   // Load data
   useEffect(() => {
     loadData();
-  }, []);
+  }, [selectedMonth]);
 
   const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const { data, error } = await fetchCollections();
+      const { data, error } = await fetchCollections(selectedMonth);
       if (error) {
         setError(error.message || 'Failed to load collections data');
         setCollections([]);
@@ -175,13 +229,37 @@ export default function Collections() {
     }
   };
 
+  // Calculate summary statistics
+  const summaryStats = useMemo(() => {
+    const overdue = collections.filter(item => item.days_overdue > 0).length;
+    const upcoming = collections.filter(item => {
+      const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+      return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
+    }).length;
+    const collected = collections.filter(item => item.status === 'collected').length;
+    const totalAmount = collections.reduce((sum, item) => sum + item.outstanding_amount, 0);
+    const totalMonthly = collections.reduce((sum, item) => sum + item.monthly_payment, 0);
+    const collectedAmount = collections
+      .filter(item => item.status === 'collected')
+      .reduce((sum, item) => sum + item.monthly_payment, 0);
+    return { overdue, upcoming, collected, totalAmount, totalMonthly, collectedAmount };
+  }, [collections]);
+
   // Filter collections
   const filteredCollections = useMemo(() => {
     let filtered = collections;
 
     // Status filter
     if (statusFilter !== 'all') {
-      filtered = filtered.filter((item) => item.status === statusFilter);
+      if (statusFilter === 'upcoming') {
+        // Filter for upcoming payments (not overdue)
+        filtered = filtered.filter((item) => {
+          const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+          return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
+        });
+      } else {
+        filtered = filtered.filter((item) => item.status === statusFilter);
+      }
     }
 
     // Search query
@@ -200,9 +278,30 @@ export default function Collections() {
 
   // Sort collections
   const sortedCollections = useMemo(() => {
-    if (!sortConfig) return filteredCollections;
+    let sorted = [...filteredCollections];
 
-    return [...filteredCollections].sort((a, b) => {
+    if (!sortConfig) {
+      // Default sort: next_payment_date ascending, then days_overdue descending
+      sorted.sort((a, b) => {
+        // Handle null dates
+        if (!a.next_payment_date && !b.next_payment_date) {
+          return b.days_overdue - a.days_overdue; // Most overdue first
+        }
+        if (!a.next_payment_date) return 1; // Nulls at end
+        if (!b.next_payment_date) return -1;
+        
+        // Sort by date first
+        const dateCompare = new Date(a.next_payment_date).getTime() - new Date(b.next_payment_date).getTime();
+        if (dateCompare !== 0) return dateCompare;
+        
+        // Then by days overdue (descending)
+        return b.days_overdue - a.days_overdue;
+      });
+      return sorted;
+    }
+
+    // User-specified sort
+    return sorted.sort((a, b) => {
       let aValue: any = a[sortConfig.key as keyof CollectionItem];
       let bValue: any = b[sortConfig.key as keyof CollectionItem];
 
@@ -241,6 +340,7 @@ export default function Collections() {
       'Client Name': item.client_name,
       'Client Email': item.client_email,
       'Outstanding Amount': item.outstanding_amount,
+      'Monthly Payment': item.monthly_payment,
       'Days Overdue': item.days_overdue,
       'Status': getStatusLabel(item.status),
       'Priority': getPriorityLabel(item.collection_priority),
@@ -268,12 +368,15 @@ export default function Collections() {
   const clearFilters = () => {
     setStatusFilter('all');
     setSearchQuery('');
+    // Reset to current month
+    const now = new Date();
+    setSelectedMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
   };
 
   // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, searchQuery]);
+  }, [statusFilter, searchQuery, selectedMonth]);
 
   if (loading) {
     return (
@@ -292,7 +395,11 @@ export default function Collections() {
             Collections
           </h1>
           <p className="text-sm md:text-base text-muted-foreground">
-            Collections due this month (shown 7 days before due date)
+            {(() => {
+              const [year, month] = selectedMonth.split('-').map(Number);
+              const monthName = new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+              return `Overdue collections and upcoming repayments for ${monthName} (shown 7 days before due date)`;
+            })()}
           </p>
         </div>
       </div>
@@ -305,37 +412,112 @@ export default function Collections() {
         </Card>
       )}
 
+      {/* Summary Statistics */}
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Overdue Cases</CardTitle>
+            <AlertTriangle className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-red-600">{summaryStats.overdue}</div>
+            <p className="text-xs text-muted-foreground">Requires immediate attention</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Upcoming Payments</CardTitle>
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-blue-600">{summaryStats.upcoming}</div>
+            <p className="text-xs text-muted-foreground">Due this month</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Collected</CardTitle>
+            <CheckCircle className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-green-600">{summaryStats.collected}</div>
+            <p className="text-xs text-muted-foreground">Successfully collected</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Total Outstanding</CardTitle>
+            <DollarSign className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">MWK {formatCurrency(summaryStats.totalAmount)}</div>
+            <p className="text-xs text-muted-foreground">Unpaid amounts</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Collected Amount</CardTitle>
+            <Receipt className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-green-600">MWK {formatCurrency(summaryStats.collectedAmount)}</div>
+            <p className="text-xs text-muted-foreground">Paid this month</p>
+          </CardContent>
+        </Card>
+      </div>
+
       {/* Filters and Actions Bar */}
-      <div className="flex flex-col md:flex-row gap-3">
-        <div className="flex-1">
-          <Input
-            placeholder="Search by loan number, client name, or email..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-9"
-          />
-        </div>
-        <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as FilterStatus)}>
-          <SelectTrigger className="w-[180px] h-9">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            <SelectItem value="overdue">Overdue</SelectItem>
-            <SelectItem value="delinquent">Delinquent</SelectItem>
-            <SelectItem value="in_collections">In Collections</SelectItem>
-            <SelectItem value="resolved">Resolved</SelectItem>
-          </SelectContent>
-        </Select>
-        {(statusFilter !== 'all' || searchQuery) && (
-          <Button variant="ghost" size="sm" onClick={clearFilters} className="h-9">
-            <X className="h-4 w-4" />
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col md:flex-row gap-3">
+          <div className="flex-1">
+            <Input
+              placeholder="Search by loan number, client name, or email..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-9"
+            />
+          </div>
+          <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+            <SelectTrigger className="w-[200px] h-9">
+              <SelectValue placeholder="Select Month" />
+            </SelectTrigger>
+            <SelectContent>
+              {monthOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as FilterStatus)}>
+            <SelectTrigger className="w-[180px] h-9">
+              <SelectValue placeholder="Status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Statuses</SelectItem>
+              <SelectItem value="overdue">Overdue</SelectItem>
+              <SelectItem value="delinquent">Delinquent</SelectItem>
+              <SelectItem value="in_collections">In Collections</SelectItem>
+              <SelectItem value="upcoming">Upcoming</SelectItem>
+              <SelectItem value="collected">Collected</SelectItem>
+              <SelectItem value="resolved">Resolved</SelectItem>
+            </SelectContent>
+          </Select>
+          {(() => {
+            const now = new Date();
+            const currentMonthValue = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const hasFilters = statusFilter !== 'all' || searchQuery || selectedMonth !== currentMonthValue;
+            return hasFilters && (
+              <Button variant="ghost" size="sm" onClick={clearFilters} className="h-9">
+                <X className="h-4 w-4" />
+              </Button>
+            );
+          })()}
+          <Button variant="outline" size="sm" onClick={handleExport} className="h-9">
+            <Download className="h-4 w-4 mr-2" />
+            Export
           </Button>
-        )}
-        <Button variant="outline" size="sm" onClick={handleExport} className="h-9">
-          <Download className="h-4 w-4 mr-2" />
-          Export
-        </Button>
+        </div>
       </div>
 
       {/* Collections Table */}
@@ -390,6 +572,17 @@ export default function Collections() {
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
+                    <TableHead className="text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleSort('monthly_payment')}
+                        className="h-8 -ml-3"
+                      >
+                        Monthly Payment
+                        <ArrowUpDown className="ml-2 h-3 w-3" />
+                      </Button>
+                    </TableHead>
                     <TableHead>
                       <Button
                         variant="ghost"
@@ -408,7 +601,7 @@ export default function Collections() {
                         onClick={() => handleSort('days_overdue')}
                         className="h-8 -ml-3"
                       >
-                        Days Overdue
+                        Days Overdue / Until Due
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
@@ -458,41 +651,74 @@ export default function Collections() {
                       <TableCell className="text-right font-medium">
                         MWK {formatCurrency(item.outstanding_amount)}
                       </TableCell>
+                      <TableCell className="text-right font-medium">
+                        MWK {formatCurrency(item.monthly_payment)}
+                      </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-col gap-1">
                           <span className="font-medium">
                             {formatDate(item.next_payment_date)}
                           </span>
-                          {item.notes?.includes('Due today') && (
-                            <span
-                              className={cn(
-                                'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
-                                'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
-                              )}
-                              title="Due today - Important"
-                            >
-                              <AlertCircle className="h-3 w-3" />
-                              Important
-                            </span>
-                          )}
+                          {(() => {
+                            const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+                            if (daysUntilDue !== null && daysUntilDue <= 7 && item.days_overdue === 0) {
+                              return (
+                                <span
+                                  className={cn(
+                                    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium w-fit',
+                                    daysUntilDue === 0 ? 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200' :
+                                    daysUntilDue <= 3 ? 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200' :
+                                    'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200'
+                                  )}
+                                  title={daysUntilDue === 0 ? 'Due today' : `${daysUntilDue} days until due`}
+                                >
+                                  <AlertCircle className="h-3 w-3" />
+                                  {daysUntilDue === 0 ? 'Due Today' : `${daysUntilDue} day${daysUntilDue !== 1 ? 's' : ''} left`}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                       </TableCell>
                       <TableCell className="text-right">
-                        <span className={cn(
-                          'font-medium',
-                          item.days_overdue > 60 ? 'text-red-600' :
-                          item.days_overdue > 30 ? 'text-orange-600' :
-                          item.days_overdue > 0 ? 'text-yellow-600' :
-                          'text-green-600'
-                        )}>
-                          {item.days_overdue > 0 ? item.days_overdue : '0'}
-                        </span>
+                        {item.status === 'collected' ? (
+                          <span className="font-medium text-green-600">
+                            Collected
+                          </span>
+                        ) : item.days_overdue > 0 ? (
+                          <span className={cn(
+                            'font-medium',
+                            item.days_overdue > 60 ? 'text-red-600' :
+                            item.days_overdue > 30 ? 'text-orange-600' :
+                            'text-yellow-600'
+                          )}>
+                            {item.days_overdue} overdue
+                          </span>
+                        ) : (
+                          (() => {
+                            const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+                            if (daysUntilDue !== null) {
+                              return (
+                                <span className={cn(
+                                  'font-medium',
+                                  daysUntilDue <= 3 ? 'text-orange-600' :
+                                  daysUntilDue <= 7 ? 'text-yellow-600' :
+                                  'text-green-600'
+                                )}>
+                                  {daysUntilDue} days
+                                </span>
+                              );
+                            }
+                            return <span className="text-muted-foreground">-</span>;
+                          })()
+                        )}
                       </TableCell>
                       <TableCell>
                         <span
                           className={cn(
                             'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                            getStatusBadgeColor(item.status)
+                            getStatusBadgeColor(item.status, item.days_overdue)
                           )}
                         >
                           {getStatusLabel(item.status)}
@@ -522,18 +748,20 @@ export default function Collections() {
                           >
                             <Calendar className="h-4 w-4" />
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSendReminder(item);
-                            }}
-                            title="Send Reminder"
-                            className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
-                          >
-                            <Mail className="h-4 w-4" />
-                          </Button>
+                          {item.status !== 'collected' && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSendReminder(item);
+                              }}
+                              title="Send Reminder"
+                              className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                            >
+                              <Mail className="h-4 w-4" />
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="icon"
@@ -545,7 +773,7 @@ export default function Collections() {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          {item.status !== 'resolved' && (
+                          {item.status !== 'resolved' && item.status !== 'collected' && (
                             <Button
                               variant="ghost"
                               size="icon"

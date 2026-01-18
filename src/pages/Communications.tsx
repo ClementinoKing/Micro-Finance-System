@@ -44,10 +44,14 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
-import { mockCommunications, type Communication } from '@/data/mockCommunicationsData';
+import {
+  fetchClientCommunications,
+  type ClientCommunicationWithRelations,
+} from '@/lib/clientCommunications';
+import { SendCommunicationModal } from '@/components/SendCommunicationModal';
 
-type FilterCommunicationType = 'all' | Communication['communication_type'];
-type FilterDirection = 'all' | Communication['direction'];
+type FilterCommunicationType = 'all' | ClientCommunicationWithRelations['communication_type'];
+type FilterDirection = 'all' | ClientCommunicationWithRelations['direction'];
 
 // Utility functions
 function formatDate(dateString: string | null | undefined): string {
@@ -101,38 +105,30 @@ function getDirectionBadgeColor(direction: string): string {
   }
 }
 
-function getStatusBadgeColor(status: string): string {
-  switch (status) {
-    case 'sent':
-      return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
-    case 'delivered':
-      return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
-    case 'failed':
-      return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
-    case 'pending':
-      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
-    default:
-      return 'bg-gray-100 text-gray-800';
-  }
-}
-
-function getStatusLabel(status: string): string {
-  switch (status) {
-    case 'sent':
-      return 'Sent';
-    case 'delivered':
-      return 'Delivered';
-    case 'failed':
-      return 'Failed';
-    case 'pending':
-      return 'Pending';
-    default:
-      return status;
+// Helper function to determine if communication was sent (for outbound communications)
+function getSentStatus(communication: ClientCommunicationWithRelations): { label: string; color: string } {
+  if (communication.direction === 'outbound') {
+    if (communication.sent_at) {
+      return {
+        label: 'Sent',
+        color: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+      };
+    } else {
+      return {
+        label: 'Pending',
+        color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
+      };
+    }
+  } else {
+    return {
+      label: 'Received',
+      color: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
+    };
   }
 }
 
 export default function Communications() {
-  const [communications, setCommunications] = useState<Communication[]>([]);
+  const [communications, setCommunications] = useState<ClientCommunicationWithRelations[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -142,14 +138,17 @@ export default function Communications() {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Sorting state
-  const [sortConfig, setSortConfig] = useState<SortConfig<Communication> | null>(null);
+  const [sortConfig, setSortConfig] = useState<SortConfig<ClientCommunicationWithRelations> | null>(null);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(10);
 
   // View detail state
-  const [viewingCommunication, setViewingCommunication] = useState<Communication | null>(null);
+  const [viewingCommunication, setViewingCommunication] = useState<ClientCommunicationWithRelations | null>(null);
+  
+  // Modal state
+  const [isSendModalOpen, setIsSendModalOpen] = useState(false);
 
   // Load data
   useEffect(() => {
@@ -160,9 +159,13 @@ export default function Communications() {
     setLoading(true);
     setError(null);
     try {
-      // Simulate API call with mock data
-      await new Promise(resolve => setTimeout(resolve, 500));
-      setCommunications(mockCommunications);
+      const { data, error } = await fetchClientCommunications();
+      if (error) {
+        setError(error.message || 'Failed to load communications');
+        setCommunications([]);
+      } else {
+        setCommunications(data || []);
+      }
     } catch (err: any) {
       setError(err.message || 'An error occurred');
       setCommunications([]);
@@ -202,17 +205,30 @@ export default function Communications() {
 
   // Sort communications
   const sortedCommunications = useMemo(() => {
-    if (!sortConfig) return filteredCommunications;
+    if (!sortConfig) {
+      // Default sort: created_at descending
+      return [...filteredCommunications].sort((a, b) => {
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+    }
 
     return [...filteredCommunications].sort((a, b) => {
-      let aValue: any = a[sortConfig.key as keyof Communication];
-      let bValue: any = b[sortConfig.key as keyof Communication];
+      let aValue: any = a[sortConfig.key as keyof ClientCommunicationWithRelations];
+      let bValue: any = b[sortConfig.key as keyof ClientCommunicationWithRelations];
 
       if (aValue === null || aValue === undefined) return 1;
       if (bValue === null || bValue === undefined) return -1;
 
       if (typeof aValue === 'string' && typeof bValue === 'string') {
         const comparison = aValue.localeCompare(bValue);
+        return sortConfig.direction === 'asc' ? comparison : -comparison;
+      }
+
+      // Handle dates
+      if (aValue instanceof Date || typeof aValue === 'string') {
+        const aDate = new Date(aValue).getTime();
+        const bDate = new Date(bValue).getTime();
+        const comparison = aDate - bDate;
         return sortConfig.direction === 'asc' ? comparison : -comparison;
       }
 
@@ -227,21 +243,26 @@ export default function Communications() {
     return sortedCommunications.slice(startIndex, startIndex + itemsPerPage);
   }, [sortedCommunications, currentPage, itemsPerPage]);
 
-  const handleSort = (key: keyof Communication) => {
+  const handleSort = (key: keyof ClientCommunicationWithRelations) => {
     const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
     setSortConfig(newDirection ? { key, direction: newDirection } : null);
   };
 
   const handleExport = () => {
-    const exportData = paginatedCommunications.map((comm) => ({
-      'Client': comm.client_name,
-      'Type': getCommunicationTypeLabel(comm.communication_type),
-      'Direction': comm.direction,
-      'Subject': comm.subject || 'N/A',
-      'Date': formatDate(comm.created_at),
-      'Status': getStatusLabel(comm.status),
-      'Loan Number': comm.loan_number || 'N/A',
-    }));
+    const exportData = paginatedCommunications.map((comm) => {
+      const sentStatus = getSentStatus(comm);
+      return {
+        'Client': comm.client_name,
+        'Type': getCommunicationTypeLabel(comm.communication_type),
+        'Direction': comm.direction === 'inbound' ? 'Inbound' : 'Outbound',
+        'Subject': comm.subject || 'N/A',
+        'Date': formatDate(comm.created_at),
+        'Sent At': formatDate(comm.sent_at),
+        'Status': sentStatus.label,
+        'Loan Number': comm.loan_number || 'N/A',
+        'Created By': comm.created_by_user_name || 'N/A',
+      };
+    });
 
     exportToCSV(exportData, `communications-${new Date().toISOString().split('T')[0]}.csv`);
   };
@@ -277,7 +298,7 @@ export default function Communications() {
             View and manage client communications
           </p>
         </div>
-        <Button>
+        <Button onClick={() => setIsSendModalOpen(true)}>
           <Send className="h-4 w-4 mr-2" />
           Send Communication
         </Button>
@@ -403,10 +424,10 @@ export default function Communications() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => handleSort('status')}
+                        onClick={() => handleSort('sent_at')}
                         className="h-8 -ml-3"
                       >
-                        Status
+                        Sent At
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
@@ -451,14 +472,13 @@ export default function Communications() {
                         </TableCell>
                         <TableCell>{formatDate(comm.created_at)}</TableCell>
                         <TableCell>
-                          <span
-                            className={cn(
-                              'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                              getStatusBadgeColor(comm.status)
-                            )}
-                          >
-                            {getStatusLabel(comm.status)}
-                          </span>
+                          {comm.sent_at ? (
+                            <span className="text-sm text-muted-foreground">
+                              {formatDate(comm.sent_at)}
+                            </span>
+                          ) : (
+                            <span className="text-sm text-muted-foreground italic">Not sent</span>
+                          )}
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center justify-end">
@@ -566,20 +586,23 @@ export default function Communications() {
                   </div>
                 )}
                 <div>
-                  <p className="text-sm font-medium text-muted-foreground">Date</p>
+                  <p className="text-sm font-medium text-muted-foreground">Created At</p>
                   <p className="text-base">{formatDate(viewingCommunication.created_at)}</p>
                 </div>
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Status</p>
-                  <span
-                    className={cn(
-                      'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                      getStatusBadgeColor(viewingCommunication.status)
-                    )}
-                  >
-                    {getStatusLabel(viewingCommunication.status)}
-                  </span>
-                </div>
+                {viewingCommunication.sent_at && (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Sent At</p>
+                    <p className="text-base">{formatDate(viewingCommunication.sent_at)}</p>
+                  </div>
+                )}
+                {viewingCommunication.direction === 'outbound' && !viewingCommunication.sent_at && (
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Status</p>
+                    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                      Pending
+                    </span>
+                  </div>
+                )}
                 {viewingCommunication.created_by_user_name && (
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Created By</p>
@@ -597,6 +620,15 @@ export default function Communications() {
           </Card>
         </Card>
       )}
+
+      {/* Send Communication Modal */}
+      <SendCommunicationModal
+        isOpen={isSendModalOpen}
+        onClose={() => setIsSendModalOpen(false)}
+        onSuccess={() => {
+          loadData();
+        }}
+      />
     </div>
   );
 }

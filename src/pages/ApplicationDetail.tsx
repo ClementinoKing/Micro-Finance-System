@@ -137,11 +137,21 @@ export default function ApplicationDetail() {
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
 
   const handleApprove = () => {
+    if (!application || !canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to approve this application');
+      return;
+    }
     setIsApproveModalOpen(true);
   };
 
   const handleReject = async () => {
     if (!application) return;
+    if (!canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to reject this application');
+      setIsRejectModalOpen(false);
+      setRejectReason('');
+      return;
+    }
     if (!rejectReason.trim()) {
       toast.warning('Please provide a rejection reason');
       return;
@@ -166,6 +176,11 @@ export default function ApplicationDetail() {
 
   const handleApproveConfirm = async () => {
     if (!application) return;
+    if (!canPerformActionsOnApp(application)) {
+      toast.error('You do not have permission to approve this application');
+      setIsApproveModalOpen(false);
+      return;
+    }
     setIsSubmitting(true);
     try {
       const { error } = await approveApplication(application.id);
@@ -226,12 +241,22 @@ export default function ApplicationDetail() {
     );
   }
 
-  const canEdit = application.status === 'draft';
-  const canSubmit = application.status === 'draft';
-  const canApprove = application.status === 'under_review' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
-  const canReject = application.status === 'under_review' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
-  const canCancel = application.status !== 'approved' && application.status !== 'cancelled' && application.status !== 'rejected';
-  const canAssignReviewer = application.status === 'submitted' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
+  // Helper function to check if user can perform actions on an application
+  const canPerformActionsOnApp = (app: LoanApplicationWithRelations): boolean => {
+    if (!userProfile) return false;
+    const isAdmin = userProfile.role === 'admin';
+    // Check created_by_user_id to determine if user is the creator
+    // submitted_by_user_id tracks who submitted (may differ from creator)
+    const isCreator = userProfile.id === app.created_by_user_id;
+    return isAdmin || isCreator;
+  };
+
+  const canEdit = canPerformActionsOnApp(application) && application.status === 'draft';
+  const canSubmit = canPerformActionsOnApp(application) && application.status === 'draft';
+  const canApprove = canPerformActionsOnApp(application) && application.status === 'under_review';
+  const canReject = canPerformActionsOnApp(application) && application.status === 'under_review';
+  const canCancel = canPerformActionsOnApp(application) && application.status !== 'approved' && application.status !== 'cancelled' && application.status !== 'rejected';
+  const canAssignReviewer = canPerformActionsOnApp(application) && application.status === 'submitted';
 
   const getStatusBadgeClass = (status: string) => {
     const classes: Record<string, string> = {
