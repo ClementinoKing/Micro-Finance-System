@@ -28,6 +28,8 @@ import type {
 import { createLoanApplication, calculateLoanTerms } from '@/lib/loanApplications';
 import { fetchClients, type Client } from '@/lib/clients';
 import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
+import { CollateralStep, type CollateralFormData } from './CollateralStep';
+import { createCollaterals } from '@/lib/collaterals';
 
 interface LoanApplicationFormModalProps {
   isOpen: boolean;
@@ -37,12 +39,13 @@ interface LoanApplicationFormModalProps {
   isLoading?: boolean;
 }
 
-type StepType = 'product' | 'client' | 'amount' | 'details' | 'review';
+type StepType = 'product' | 'client' | 'amount' | 'collateral' | 'details' | 'review';
 
 const STEPS: { id: StepType; label: string }[] = [
   { id: 'product', label: 'Product Selection' },
   { id: 'client', label: 'Client Selection' },
   { id: 'amount', label: 'Amount & Terms' },
+  { id: 'collateral', label: 'Collateral' },
   { id: 'details', label: 'Additional Details' },
   { id: 'review', label: 'Review & Submit' },
 ];
@@ -72,6 +75,7 @@ export function LoanApplicationFormModal({
   }
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [groupClientSearchQuery, setGroupClientSearchQuery] = useState<string>('');
+  const [collaterals, setCollaterals] = useState<CollateralFormData[]>([]);
 
   const [formData, setFormData] = useState<CreateLoanApplicationData>({
     client_id: '',
@@ -96,6 +100,20 @@ export function LoanApplicationFormModal({
     status: 'draft',
     notes: null,
     internal_notes: null,
+    cheque_number: null,
+    administration_fee: null,
+    crb_fee: null,
+    psm_fee: null,
+    disbursement_date: null,
+    disbursement_method: null,
+    financial_statements_frequency: null,
+    received_by_user_id: null,
+    issued_by_user_id: null,
+    collateral_location: null,
+    collateral_registration_number: null,
+    agreeable_surety_value: null,
+    repayment_start_date: null,
+    repayment_end_date: null,
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -134,6 +152,20 @@ export function LoanApplicationFormModal({
         status: application.status,
         notes: application.notes,
         internal_notes: application.internal_notes,
+        cheque_number: application.cheque_number ?? null,
+        administration_fee: application.administration_fee ?? null,
+        crb_fee: application.crb_fee ?? null,
+        psm_fee: application.psm_fee ?? null,
+        disbursement_date: application.disbursement_date ?? null,
+        disbursement_method: application.disbursement_method ?? null,
+        financial_statements_frequency: application.financial_statements_frequency ?? null,
+        received_by_user_id: application.received_by_user_id ?? null,
+        issued_by_user_id: application.issued_by_user_id ?? null,
+        collateral_location: application.collateral_location ?? null,
+        collateral_registration_number: application.collateral_registration_number ?? null,
+        agreeable_surety_value: application.agreeable_surety_value ?? null,
+        repayment_start_date: application.repayment_start_date ?? null,
+        repayment_end_date: application.repayment_end_date ?? null,
       });
       setAmountDisplay(application.amount > 0 ? application.amount.toLocaleString('en-US') : '');
 
@@ -174,6 +206,20 @@ export function LoanApplicationFormModal({
         status: 'draft',
         notes: null,
         internal_notes: null,
+        cheque_number: null,
+        administration_fee: null,
+        crb_fee: null,
+        psm_fee: null,
+        disbursement_date: null,
+        disbursement_method: null,
+        financial_statements_frequency: null,
+        received_by_user_id: null,
+        issued_by_user_id: null,
+        collateral_location: null,
+        collateral_registration_number: null,
+        agreeable_surety_value: null,
+        repayment_start_date: null,
+        repayment_end_date: null,
       });
       setAmountDisplay('');
       setSelectedClient(null);
@@ -181,6 +227,7 @@ export function LoanApplicationFormModal({
       setClientSearchQuery('');
       setGroupMembers([]);
       setGroupClientSearchQuery('');
+      setCollaterals([]);
     }
     setErrors({});
     setCurrentStep(0);
@@ -377,6 +424,31 @@ export function LoanApplicationFormModal({
           newErrors.term = `Term must not exceed ${selectedProduct.max_term} months`;
         }
       }
+    } else if (stepId === 'collateral') {
+      // Validate collateral step
+      if (selectedProduct?.requires_collateral) {
+        if (collaterals.length === 0) {
+          newErrors.collaterals = 'At least one collateral is required for this product';
+        } else {
+          // Validate each collateral
+          collaterals.forEach((collateral, index) => {
+            if (!collateral.collateral_type) {
+              newErrors[`collateral_${index}_type`] = 'Collateral type is required';
+            }
+            if (!collateral.assessed_value || collateral.assessed_value <= 0) {
+              newErrors[`collateral_${index}_value`] = 'Assessed value is required and must be greater than 0';
+            } else if (selectedProduct.collateral_threshold && collateral.assessed_value < selectedProduct.collateral_threshold) {
+              newErrors[`collateral_${index}_value`] = `Assessed value must be at least ${selectedProduct.collateral_threshold.toLocaleString()}`;
+            }
+          });
+          
+          // Check total assessed value meets threshold if specified
+          const totalAssessedValue = collaterals.reduce((sum, c) => sum + (c.assessed_value || 0), 0);
+          if (selectedProduct.collateral_threshold && totalAssessedValue < selectedProduct.collateral_threshold) {
+            newErrors.collaterals_total = `Total assessed value must be at least ${selectedProduct.collateral_threshold.toLocaleString()}`;
+          }
+        }
+      }
     } else if (stepId === 'details') {
       // Validate based on product requirements
       if (selectedProduct) {
@@ -391,16 +463,6 @@ export function LoanApplicationFormModal({
         }
         if (selectedProduct.requires_psm_verification && formData.psm_verified !== true) {
           newErrors.psm_verified = 'PSM verification is required for this product';
-        }
-        if (selectedProduct.requires_collateral) {
-          if (!formData.collateral_type) {
-            newErrors.collateral_type = 'Collateral type is required for this product';
-          }
-          if (!formData.collateral_value || formData.collateral_value <= 0) {
-            newErrors.collateral_value = 'Collateral value is required for this product';
-          } else if (selectedProduct.collateral_threshold && formData.collateral_value < selectedProduct.collateral_threshold) {
-            newErrors.collateral_value = `Collateral value must be at least ${selectedProduct.collateral_threshold.toLocaleString()}`;
-          }
         }
         if (selectedProduct.requires_deposit) {
           if (selectedProduct.requires_group) {
@@ -501,25 +563,89 @@ export function LoanApplicationFormModal({
             payroll_deduction: null, // Group loans don't have payroll deduction
             employer_id: null, // Group loans don't have employer ID
             disbursement_destination: formData.disbursement_destination,
-            collateral_type: formData.collateral_type,
-            collateral_value: formData.collateral_value,
+            collateral_type: null, // Removed - using collaterals table
+            collateral_value: null, // Removed - using collaterals table
             group_deposit: groupDeposit,
             group_name: formData.group_name,
             status: formData.status,
             notes: formData.notes,
             internal_notes: formData.internal_notes,
+            cheque_number: formData.cheque_number,
+            administration_fee: formData.administration_fee,
+            crb_fee: formData.crb_fee,
+            psm_fee: formData.psm_fee,
+            disbursement_date: formData.disbursement_date,
+            disbursement_method: formData.disbursement_method,
+            financial_statements_frequency: formData.financial_statements_frequency,
+            received_by_user_id: formData.received_by_user_id,
+            issued_by_user_id: formData.issued_by_user_id,
+            collateral_location: null, // Removed - using collaterals table
+            collateral_registration_number: null, // Removed - using collaterals table
+            agreeable_surety_value: formData.agreeable_surety_value,
+            repayment_start_date: formData.repayment_start_date,
+            repayment_end_date: formData.repayment_end_date,
           };
           
           // Call createLoanApplication directly with group members
-          const { error } = await createLoanApplication(createData, membersToInsert);
+          const { data: createdApplication, error } = await createLoanApplication(createData, membersToInsert);
           if (error) {
             throw new Error(error.message || 'Failed to create group loan application');
+          }
+          
+          // Create collaterals if any were added
+          if (createdApplication && collaterals.length > 0) {
+            const collateralData = collaterals.map((c) => ({
+              collateral_type: c.collateral_type,
+              description: c.description || null,
+              assessed_value: c.assessed_value,
+              location: c.location || null,
+              registration_number: c.registration_number || null,
+              endorsed: c.endorsed || false,
+              endorsement_date: c.endorsement_date || null,
+            }));
+            
+            const { error: collateralError } = await createCollaterals(createdApplication.id, collateralData);
+            if (collateralError) {
+              console.error('Failed to create collaterals:', collateralError);
+              // Don't fail the application creation, but log the error
+            }
           }
         } else {
           // Single application
           const createData: CreateLoanApplicationData = {
             ...formData,
+            collateral_type: null, // Removed - using collaterals table
+            collateral_value: null, // Removed - using collaterals table
+            collateral_location: null, // Removed - using collaterals table
+            collateral_registration_number: null, // Removed - using collaterals table
           };
+          
+          // Create application first
+          const { data: createdApplication, error: createError } = await createLoanApplication(createData);
+          if (createError) {
+            throw new Error(createError.message || 'Failed to create application');
+          }
+          
+          // Create collaterals if any were added
+          if (createdApplication && collaterals.length > 0) {
+            const collateralData = collaterals.map((c) => ({
+              collateral_type: c.collateral_type,
+              description: c.description || null,
+              assessed_value: c.assessed_value,
+              location: c.location || null,
+              registration_number: c.registration_number || null,
+              endorsed: c.endorsed || false,
+              endorsement_date: c.endorsement_date || null,
+            }));
+            
+            const { error: collateralError } = await createCollaterals(createdApplication.id, collateralData);
+            if (collateralError) {
+              console.error('Failed to create collaterals:', collateralError);
+              // Don't fail the application creation, but log the error
+            }
+          }
+          
+          // Call onSubmit for compatibility (it will handle reloading data)
           await onSubmit(createData);
         }
       }
@@ -1065,7 +1191,17 @@ export function LoanApplicationFormModal({
               </FieldGroup>
             )}
 
-            {/* Step 4: Additional Details - Conditional based on product */}
+            {/* Step 4: Collateral */}
+            {activeStepId === 'collateral' && (
+              <CollateralStep
+                collaterals={collaterals}
+                onCollateralsChange={setCollaterals}
+                errors={errors}
+                product={selectedProduct}
+              />
+            )}
+
+            {/* Step 5: Additional Details - Conditional based on product */}
             {activeStepId === 'details' && (
               <FieldGroup>
                 {selectedProduct && (
@@ -1250,57 +1386,7 @@ export function LoanApplicationFormModal({
                   </Select>
                 </Field>
 
-                {/* Collateral - Required if product requires it */}
-                {(selectedProduct?.requires_collateral || formData.collateral_type || formData.collateral_value) && (
-                  <div className="grid grid-cols-2 gap-4">
-                    <Field>
-                      <FieldLabel htmlFor="collateral_type">
-                        Collateral Type {selectedProduct?.requires_collateral && '*'}
-                      </FieldLabel>
-                      <Input
-                        id="collateral_type"
-                        value={formData.collateral_type || ''}
-                        onChange={(e) =>
-                          setFormData({ ...formData, collateral_type: e.target.value || null })
-                        }
-                        disabled={isLoading}
-                        className={cn(errors.collateral_type && 'border-destructive')}
-                      />
-                      {errors.collateral_type && (
-                        <p className="text-sm text-destructive">{errors.collateral_type}</p>
-                      )}
-                    </Field>
-
-                    <Field>
-                      <FieldLabel htmlFor="collateral_value">
-                        Collateral Value {selectedProduct?.requires_collateral && '*'}
-                      </FieldLabel>
-                      <Input
-                        id="collateral_value"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={formData.collateral_value || ''}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            collateral_value: parseFloat(e.target.value) || null,
-                          })
-                        }
-                        disabled={isLoading}
-                        className={cn(errors.collateral_value && 'border-destructive')}
-                      />
-                      {errors.collateral_value && (
-                        <p className="text-sm text-destructive">{errors.collateral_value}</p>
-                      )}
-                      {selectedProduct?.collateral_threshold && (
-                        <p className="text-xs text-muted-foreground mt-1">
-                          Minimum: {selectedProduct.collateral_threshold.toLocaleString()}
-                        </p>
-                      )}
-                    </Field>
-                  </div>
-                )}
+                {/* Collateral fields removed - now handled in dedicated collateral step */}
 
                 {/* Group Name - Required for group loans */}
                 {selectedProduct?.requires_group && (
@@ -1434,6 +1520,213 @@ export function LoanApplicationFormModal({
                     disabled={isLoading}
                   />
                 </Field>
+
+                {/* Disbursement & Fees Section */}
+                <div className="mt-6 pt-6 border-t">
+                  <h3 className="text-lg font-semibold mb-4 text-primary">Disbursement & Fees</h3>
+                  
+                  {/* Arrangement Fee - Auto-calculated as 5% of loan amount */}
+                  {formData.amount > 0 && (
+                    <Field>
+                      <FieldLabel htmlFor="arrangement_fee">Arrangement Fee (MK)</FieldLabel>
+                      <Input
+                        id="arrangement_fee"
+                        type="text"
+                        value={(formData.amount * 0.05).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        disabled
+                        className="bg-muted"
+                        readOnly
+                      />
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Automatically calculated as 5% of loan amount ({formData.amount.toLocaleString()} × 5% = {(formData.amount * 0.05).toLocaleString()})
+                      </p>
+                    </Field>
+                  )}
+                  
+                  <Field>
+                    <FieldLabel htmlFor="disbursement_method">Disbursement Method</FieldLabel>
+                    <Select
+                      key={`disbursement_method-${application?.id || 'new'}-${formData.disbursement_method || 'none'}`}
+                      value={formData.disbursement_method || 'none'}
+                      onValueChange={(value: string) =>
+                        setFormData({
+                          ...formData,
+                          disbursement_method: value === 'none' ? null : (value as any),
+                        })
+                      }
+                      disabled={isLoading}
+                    >
+                      <SelectTrigger id="disbursement_method">
+                        <SelectValue placeholder="Select disbursement method" />
+                      </SelectTrigger>
+                      <SelectContent className="z-[10000]">
+                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="cheque">Cheque</SelectItem>
+                        <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                        <SelectItem value="mobile_money">Mobile Money</SelectItem>
+                        <SelectItem value="cash">Cash</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
+                  {formData.disbursement_method === 'cheque' && (
+                    <Field>
+                      <FieldLabel htmlFor="cheque_number">Cheque Number</FieldLabel>
+                      <Input
+                        id="cheque_number"
+                        value={formData.cheque_number || ''}
+                        onChange={(e) =>
+                          setFormData({ ...formData, cheque_number: e.target.value || null })
+                        }
+                        disabled={isLoading}
+                        placeholder="Enter cheque number"
+                      />
+                    </Field>
+                  )}
+
+                  <Field>
+                    <FieldLabel htmlFor="disbursement_date">Disbursement Date</FieldLabel>
+                    <Input
+                      id="disbursement_date"
+                      type="date"
+                      value={formData.disbursement_date ? formData.disbursement_date.split('T')[0] : ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          disbursement_date: e.target.value ? new Date(e.target.value).toISOString() : null,
+                        })
+                      }
+                      disabled={isLoading}
+                    />
+                  </Field>
+
+                  <div className="grid grid-cols-2 gap-4 mt-4">
+                    <Field>
+                      <FieldLabel htmlFor="administration_fee">Administration Fee (MK)</FieldLabel>
+                      <Input
+                        id="administration_fee"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={formData.administration_fee || ''}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            administration_fee: parseFloat(e.target.value) || null,
+                          })
+                        }
+                        disabled={isLoading}
+                        placeholder="0.00"
+                      />
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="crb_fee">CRB Fee (MK)</FieldLabel>
+                      <Input
+                        id="crb_fee"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={formData.crb_fee || ''}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            crb_fee: parseFloat(e.target.value) || null,
+                          })
+                        }
+                        disabled={isLoading}
+                        placeholder="0.00"
+                      />
+                    </Field>
+                  </div>
+
+                  <Field>
+                    <FieldLabel htmlFor="psm_fee">PSM Fee (MK)</FieldLabel>
+                    <Input
+                      id="psm_fee"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formData.psm_fee || ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          psm_fee: parseFloat(e.target.value) || null,
+                        })
+                      }
+                      disabled={isLoading}
+                      placeholder="0.00"
+                    />
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="financial_statements_frequency">Financial Statements Frequency (months)</FieldLabel>
+                    <Input
+                      id="financial_statements_frequency"
+                      type="number"
+                      min="1"
+                      value={formData.financial_statements_frequency || ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          financial_statements_frequency: parseInt(e.target.value) || null,
+                        })
+                      }
+                      disabled={isLoading}
+                      placeholder="e.g., 3, 6, 12"
+                    />
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Frequency in months for required financial statements
+                    </p>
+                  </Field>
+                </div>
+
+                {/* Collateral details section removed - now handled in dedicated collateral step */}
+
+                {/* Repayment Dates Section */}
+                <div className="mt-6 pt-6 border-t">
+                  <h3 className="text-lg font-semibold mb-4 text-primary">Repayment Schedule</h3>
+                  
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field>
+                      <FieldLabel htmlFor="repayment_start_date">Repayment Start Date</FieldLabel>
+                      <Input
+                        id="repayment_start_date"
+                        type="date"
+                        value={formData.repayment_start_date ? formData.repayment_start_date.split('T')[0] : ''}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            repayment_start_date: e.target.value || null,
+                          })
+                        }
+                        disabled={isLoading}
+                      />
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Usually one month after disbursement
+                      </p>
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="repayment_end_date">Repayment End Date</FieldLabel>
+                      <Input
+                        id="repayment_end_date"
+                        type="date"
+                        value={formData.repayment_end_date ? formData.repayment_end_date.split('T')[0] : ''}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            repayment_end_date: e.target.value || null,
+                          })
+                        }
+                        disabled={isLoading}
+                      />
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Start date + loan term
+                      </p>
+                    </Field>
+                  </div>
+                </div>
               </FieldGroup>
             )}
 
@@ -1525,6 +1818,11 @@ export function LoanApplicationFormModal({
                         <div>
                           <strong>Total Amount:</strong> {formData.total_amount.toLocaleString()}
                         </div>
+                        {formData.amount > 0 && (
+                          <div>
+                            <strong>Arrangement Fee:</strong> {(formData.amount * 0.05).toLocaleString()} (5% of loan amount)
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1546,11 +1844,30 @@ export function LoanApplicationFormModal({
                         {selectedProduct.requires_collateral && (
                           <>
                             <div>
-                              <strong>Collateral Type:</strong> {formData.collateral_type || <span className="text-destructive">Missing</span>}
+                              <strong>Collaterals:</strong> {collaterals.length > 0 ? (
+                                <span>{collaterals.length} item(s) added</span>
+                              ) : (
+                                <span className="text-destructive">Missing</span>
+                              )}
                             </div>
-                            <div>
-                              <strong>Collateral Value:</strong> {formData.collateral_value ? formData.collateral_value.toLocaleString() : <span className="text-destructive">Missing</span>}
-                            </div>
+                            {collaterals.length > 0 && (
+                              <div className="ml-4 mt-1 space-y-1">
+                                {collaterals.map((c, idx) => {
+                                  const collateralTypes = [
+                                    { value: 'vehicle', label: 'Vehicle' },
+                                    { value: 'property', label: 'Property' },
+                                    { value: 'equipment', label: 'Equipment' },
+                                    { value: 'other', label: 'Other' },
+                                  ];
+                                  return (
+                                    <div key={idx} className="text-xs">
+                                      • {collateralTypes.find(t => t.value === c.collateral_type)?.label || c.collateral_type}: {c.assessed_value.toLocaleString()}
+                                      {c.endorsed && <span className="text-green-600 ml-2">(Endorsed)</span>}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </>
                         )}
                         {selectedProduct.requires_deposit && (
@@ -1597,9 +1914,73 @@ export function LoanApplicationFormModal({
                             <strong>Disbursement:</strong> {formData.disbursement_destination}
                           </div>
                         )}
-                        {formData.collateral_type && !selectedProduct?.requires_collateral && (
+                        {formData.disbursement_method && (
                           <div>
-                            <strong>Collateral:</strong> {formData.collateral_type} ({formData.collateral_value?.toLocaleString()})
+                            <strong>Disbursement Method:</strong> {formData.disbursement_method}
+                          </div>
+                        )}
+                        {formData.cheque_number && (
+                          <div>
+                            <strong>Cheque Number:</strong> {formData.cheque_number}
+                          </div>
+                        )}
+                        {formData.disbursement_date && (
+                          <div>
+                            <strong>Disbursement Date:</strong> {new Date(formData.disbursement_date).toLocaleDateString()}
+                          </div>
+                        )}
+                        {(formData.administration_fee || formData.crb_fee || formData.psm_fee) && (
+                          <div className="mt-2 pt-2 border-t">
+                            <strong>Fees:</strong>
+                            {formData.administration_fee && (
+                              <div className="ml-4">Administration: MK {formData.administration_fee.toLocaleString()}</div>
+                            )}
+                            {formData.crb_fee && (
+                              <div className="ml-4">CRB: MK {formData.crb_fee.toLocaleString()}</div>
+                            )}
+                            {formData.psm_fee && (
+                              <div className="ml-4">PSM: MK {formData.psm_fee.toLocaleString()}</div>
+                            )}
+                          </div>
+                        )}
+                        {formData.financial_statements_frequency && (
+                          <div>
+                            <strong>Financial Statements:</strong> Every {formData.financial_statements_frequency} months
+                          </div>
+                        )}
+                        {collaterals.length > 0 && !selectedProduct?.requires_collateral && (
+                          <div>
+                            <strong>Collaterals:</strong> {collaterals.length} item(s)
+                            <div className="ml-4 mt-1 space-y-1">
+                              {collaterals.map((c, idx) => {
+                                const collateralTypes = [
+                                  { value: 'vehicle', label: 'Vehicle' },
+                                  { value: 'property', label: 'Property' },
+                                  { value: 'equipment', label: 'Equipment' },
+                                  { value: 'other', label: 'Other' },
+                                ];
+                                return (
+                                  <div key={idx} className="text-xs">
+                                    • {collateralTypes.find(t => t.value === c.collateral_type)?.label || c.collateral_type}: {c.assessed_value.toLocaleString()}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                        {formData.agreeable_surety_value && (
+                          <div>
+                            <strong>Agreeable Surety Value:</strong> MK {formData.agreeable_surety_value.toLocaleString()}
+                          </div>
+                        )}
+                        {formData.repayment_start_date && (
+                          <div>
+                            <strong>Repayment Start:</strong> {new Date(formData.repayment_start_date).toLocaleDateString()}
+                          </div>
+                        )}
+                        {formData.repayment_end_date && (
+                          <div>
+                            <strong>Repayment End:</strong> {new Date(formData.repayment_end_date).toLocaleDateString()}
                           </div>
                         )}
                         {formData.group_deposit && !selectedProduct?.requires_deposit && (

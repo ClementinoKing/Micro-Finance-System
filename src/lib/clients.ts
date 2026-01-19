@@ -28,6 +28,11 @@ export interface Client {
   nationality: string;
   latitude: number | null;
   longitude: number | null;
+  title: 'Prof' | 'Dr' | 'Mr' | 'Mrs' | 'Ms' | null;
+  gender: 'male' | 'female' | 'other' | null;
+  bank_account_number: string | null;
+  bank_name: string | null;
+  bank_branch: string | null;
 }
 
 export interface CreateClientData {
@@ -53,6 +58,11 @@ export interface CreateClientData {
   nationality?: string;
   latitude?: number | null;
   longitude?: number | null;
+  title?: 'Prof' | 'Dr' | 'Mr' | 'Mrs' | 'Ms' | null;
+  gender?: 'male' | 'female' | 'other' | null;
+  bank_account_number?: string | null;
+  bank_name?: string | null;
+  bank_branch?: string | null;
 }
 
 export interface UpdateClientData {
@@ -78,6 +88,11 @@ export interface UpdateClientData {
   nationality?: string;
   latitude?: number | null;
   longitude?: number | null;
+  title?: 'Prof' | 'Dr' | 'Mr' | 'Mrs' | 'Ms' | null;
+  gender?: 'male' | 'female' | 'other' | null;
+  bank_account_number?: string | null;
+  bank_name?: string | null;
+  bank_branch?: string | null;
 }
 
 /**
@@ -91,6 +106,25 @@ export async function fetchClients(): Promise<{ data: Client[] | null; error: an
       .select('*')
       .is('deleted_at', null)
       .order('created_at', { ascending: false });
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Fetch a single client by ID (excluding soft-deleted)
+ * Uses regular supabase client - RLS policies handle permissions
+ */
+export async function fetchClient(id: string): Promise<{ data: Client | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('clients')
+      .select('*')
+      .eq('id', id)
+      .is('deleted_at', null)
+      .single();
 
     return { data, error };
   } catch (error) {

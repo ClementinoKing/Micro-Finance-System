@@ -49,11 +49,16 @@ import {
 } from '@/lib/loans';
 import { fetchRepaymentSchedules, type RepaymentSchedule } from '@/lib/repaymentSchedules';
 import { fetchGroupMembers, type GroupMember } from '@/lib/loanApplications';
+import { fetchPenaltyAccruals, type PenaltyAccrual } from '@/lib/penalties';
+import { fetchLoanNotices, type LoanNotice } from '@/lib/notices';
+import { fetchLoanAuditLogs, type LoanAuditLog } from '@/lib/auditLogs';
+import { fetchCollaterals, type Collateral } from '@/lib/collaterals';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { Loader } from '@/components/ui/Loader';
 import { toast } from '@/lib/toast';
 import { DisbursementModal } from '@/components/DisbursementModal';
+import { AlertTriangle, FileWarning, History, Bell, Shield, CheckCircle2 } from 'lucide-react';
 
 export default function LoanDetail() {
   const { id } = useParams<{ id: string }>();
@@ -62,6 +67,10 @@ export default function LoanDetail() {
   const [loan, setLoan] = useState<LoanWithRelations | null>(null);
   const [schedules, setSchedules] = useState<RepaymentSchedule[]>([]);
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
+  const [penaltyAccruals, setPenaltyAccruals] = useState<PenaltyAccrual[]>([]);
+  const [notices, setNotices] = useState<LoanNotice[]>([]);
+  const [auditLogs, setAuditLogs] = useState<LoanAuditLog[]>([]);
+  const [collaterals, setCollaterals] = useState<Collateral[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingSchedules, setLoadingSchedules] = useState(false);
   const [isDisbursementModalOpen, setIsDisbursementModalOpen] = useState(false);
@@ -90,7 +99,14 @@ export default function LoanDetail() {
         if (data.application?.id) {
           const { data: members } = await fetchGroupMembers(data.application.id);
           setGroupMembers(members || []);
+          // Load collaterals
+          const { data: collateralsData } = await fetchCollaterals(data.application.id);
+          setCollaterals(collateralsData || []);
         }
+        // Load penalty accruals, notices, and audit logs
+        loadPenaltyData(data.id);
+        loadNotices(data.id);
+        loadAuditLogs(data.id);
       }
     } catch (error) {
       toast.error('Failed to load loan');
@@ -113,6 +129,45 @@ export default function LoanDetail() {
       toast.error('Failed to load repayment schedules');
     } finally {
       setLoadingSchedules(false);
+    }
+  };
+
+  const loadPenaltyData = async (loanId: string) => {
+    try {
+      const { data, error } = await fetchPenaltyAccruals(loanId);
+      if (error) {
+        console.error('Failed to load penalty accruals:', error);
+      } else {
+        setPenaltyAccruals(data || []);
+      }
+    } catch (error) {
+      console.error('Failed to load penalty accruals:', error);
+    }
+  };
+
+  const loadNotices = async (loanId: string) => {
+    try {
+      const { data, error } = await fetchLoanNotices(loanId);
+      if (error) {
+        console.error('Failed to load notices:', error);
+      } else {
+        setNotices(data || []);
+      }
+    } catch (error) {
+      console.error('Failed to load notices:', error);
+    }
+  };
+
+  const loadAuditLogs = async (loanId: string) => {
+    try {
+      const { data, error } = await fetchLoanAuditLogs(loanId);
+      if (error) {
+        console.error('Failed to load audit logs:', error);
+      } else {
+        setAuditLogs(data || []);
+      }
+    } catch (error) {
+      console.error('Failed to load audit logs:', error);
     }
   };
 
@@ -192,6 +247,8 @@ export default function LoanDetail() {
     const classes: Record<string, string> = {
       pending: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
       active: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+      grace_period: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
+      penalized: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
       completed: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
       defaulted: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
       written_off: 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200',
@@ -204,6 +261,8 @@ export default function LoanDetail() {
     const labels: Record<string, string> = {
       pending: 'Pending',
       active: 'Active',
+      grace_period: 'Grace Period',
+      penalized: 'Penalized',
       completed: 'Completed',
       defaulted: 'Defaulted',
       written_off: 'Written Off',
@@ -216,6 +275,10 @@ export default function LoanDetail() {
     switch (status) {
       case 'active':
         return <CheckCircle className="h-5 w-5" />;
+      case 'grace_period':
+        return <Clock className="h-5 w-5" />;
+      case 'penalized':
+        return <AlertCircle className="h-5 w-5" />;
       case 'completed':
         return <CheckCircle className="h-5 w-5" />;
       case 'defaulted':
@@ -696,6 +759,15 @@ export default function LoanDetail() {
                     {loan.repayment_start_delay} day(s)
                   </div>
                 </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                    <DollarSign className="h-4 w-4" />
+                    Arrangement Fee
+                  </div>
+                  <div className="text-base font-semibold">
+                    MWK {formatCurrency(loan.arrangement_fee || 0)} (5% of loan amount)
+                  </div>
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -1041,6 +1113,252 @@ export default function LoanDetail() {
                       </div>
                     </div>
                   )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Collateral Information Card */}
+          {collaterals.length > 0 && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-blue-500/10">
+                    <Shield className="h-5 w-5 text-blue-600" />
+                  </div>
+                  <CardTitle>Collateral Information</CardTitle>
+                </div>
+                <CardDescription>
+                  {collaterals.length} collateral item(s) • Total Assessed Value: MWK {formatCurrency(collaterals.reduce((sum, c) => sum + c.assessed_value, 0))}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="space-y-4">
+                  {collaterals.map((collateral) => (
+                    <div key={collateral.id} className="p-4 border rounded-lg">
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2 mb-2">
+                            <span className="font-semibold capitalize">
+                              {collateral.collateral_type}
+                            </span>
+                            {collateral.endorsed && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900 dark:text-green-200">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Endorsed
+                              </span>
+                            )}
+                            {!collateral.endorsed && (
+                              <span className="inline-flex items-center rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                                Pending Endorsement
+                              </span>
+                            )}
+                          </div>
+                          {collateral.description && (
+                            <p className="text-sm text-muted-foreground mb-2">{collateral.description}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                        <div>
+                          <span className="text-muted-foreground">Assessed Value: </span>
+                          <span className="font-semibold">MWK {formatCurrency(collateral.assessed_value)}</span>
+                        </div>
+                        {collateral.location && (
+                          <div>
+                            <span className="text-muted-foreground">Location: </span>
+                            <span>{collateral.location}</span>
+                          </div>
+                        )}
+                        {collateral.registration_number && (
+                          <div>
+                            <span className="text-muted-foreground">Registration Number: </span>
+                            <span>{collateral.registration_number}</span>
+                          </div>
+                        )}
+                        {collateral.endorsement_date && (
+                          <div>
+                            <span className="text-muted-foreground">Endorsement Date: </span>
+                            <span>{new Date(collateral.endorsement_date).toLocaleDateString()}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {collaterals.some(c => !c.endorsed) && loan.status === 'pending' && (
+                    <div className="p-3 bg-yellow-50 dark:bg-yellow-950/20 border border-yellow-200 dark:border-yellow-900 rounded-md">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="h-4 w-4 text-yellow-600 mt-0.5" />
+                        <div className="text-sm text-yellow-800 dark:text-yellow-200">
+                          <strong>Note:</strong> All collaterals must be endorsed before the loan can be disbursed.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Penalty Information Card */}
+          {(loan.accrued_penalties > 0 || penaltyAccruals.length > 0 || loan.status === 'penalized' || loan.status === 'grace_period') && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-orange-500/10">
+                    <AlertTriangle className="h-5 w-5 text-orange-600" />
+                  </div>
+                  <CardTitle>Penalty Information</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <div className="text-sm text-muted-foreground">Accrued Penalties</div>
+                      <div className="text-xl font-bold text-orange-600">
+                        MWK {formatCurrency(loan.accrued_penalties || 0)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-sm text-muted-foreground">Penalty Rate</div>
+                      <div className="text-lg font-semibold">{loan.penalty_rate || 5}%</div>
+                    </div>
+                    {loan.contractual_due_date && (
+                      <div>
+                        <div className="text-sm text-muted-foreground">Contractual Due Date</div>
+                        <div className="text-base font-medium">{formatDate(loan.contractual_due_date)}</div>
+                      </div>
+                    )}
+                    {loan.grace_period_end_date && (
+                      <div>
+                        <div className="text-sm text-muted-foreground">Grace Period End</div>
+                        <div className="text-base font-medium">{formatDate(loan.grace_period_end_date)}</div>
+                      </div>
+                    )}
+                  </div>
+                  {penaltyAccruals.length > 0 && (
+                    <div className="mt-4">
+                      <div className="text-sm font-semibold mb-2">Penalty Accrual History</div>
+                      <div className="rounded-lg border overflow-hidden">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Date</TableHead>
+                              <TableHead className="text-right">Outstanding Balance</TableHead>
+                              <TableHead className="text-right">Penalty Amount</TableHead>
+                              <TableHead className="text-right">Days Past Due</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {penaltyAccruals.slice(0, 10).map((accrual) => (
+                              <TableRow key={accrual.id}>
+                                <TableCell>{formatDate(accrual.accrual_date)}</TableCell>
+                                <TableCell className="text-right">MWK {formatCurrency(accrual.outstanding_balance)}</TableCell>
+                                <TableCell className="text-right font-semibold text-orange-600">MWK {formatCurrency(accrual.penalty_amount)}</TableCell>
+                                <TableCell className="text-right">{accrual.days_past_due}</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Exposure Warning Card */}
+          {loan.exposure_threshold_flag && collaterals.length > 0 && (
+            <Card className="shadow-sm border-orange-500">
+              <CardHeader className="border-b bg-orange-50 dark:bg-orange-950/20">
+                <div className="flex items-center gap-2">
+                  <FileWarning className="h-5 w-5 text-orange-600" />
+                  <CardTitle className="text-orange-900 dark:text-orange-100">Exposure Threshold Warning</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="p-4 bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900 rounded-lg">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="h-5 w-5 text-orange-600 mt-0.5" />
+                    <div className="flex-1">
+                      <div className="text-sm font-semibold text-orange-900 dark:text-orange-100 mb-2">
+                        Loan exposure has reached 80% of collateral value
+                      </div>
+                      <div className="text-xs text-orange-800 dark:text-orange-200 space-y-1">
+                        <div>Total Exposure: MWK {formatCurrency(loan.total_outstanding + (loan.accrued_penalties || 0))}</div>
+                        <div>Total Collateral Value: MWK {formatCurrency(collaterals.reduce((sum, c) => sum + c.assessed_value, 0))}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Notices Card */}
+          {notices.length > 0 && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-red-500/10">
+                    <Bell className="h-5 w-5 text-red-600" />
+                  </div>
+                  <CardTitle>Notices of Sale</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="space-y-3">
+                  {notices.map((notice) => (
+                    <div key={notice.id} className="p-4 border rounded-lg">
+                      <div className="flex items-start justify-between">
+                        <div className="flex-1">
+                          <div className="font-semibold capitalize">{notice.notice_type.replace('_', ' ')}</div>
+                          <div className="text-sm text-muted-foreground mt-1">
+                            Issued: {formatDate(notice.notice_date)}
+                          </div>
+                          <div className="text-sm mt-2">
+                            <span className={cn(
+                              'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium',
+                              notice.delivery_status === 'delivered' ? 'bg-green-100 text-green-800' :
+                              notice.delivery_status === 'failed' ? 'bg-red-100 text-red-800' :
+                              'bg-yellow-100 text-yellow-800'
+                            )}>
+                              {notice.delivery_status}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Audit Logs Card */}
+          {auditLogs.length > 0 && (
+            <Card className="shadow-sm">
+              <CardHeader className="border-b">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-gray-500/10">
+                    <History className="h-5 w-5 text-gray-600" />
+                  </div>
+                  <CardTitle>Audit Log</CardTitle>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="space-y-3 max-h-96 overflow-y-auto">
+                  {auditLogs.slice(0, 20).map((log) => (
+                    <div key={log.id} className="p-3 border rounded-lg text-sm">
+                      <div className="flex items-start justify-between mb-1">
+                        <span className="font-semibold capitalize">{log.event_type.replace('_', ' ')}</span>
+                        <span className="text-xs text-muted-foreground">{formatDateTime(log.created_at)}</span>
+                      </div>
+                      <div className="text-muted-foreground">{log.event_description}</div>
+                    </div>
+                  ))}
                 </div>
               </CardContent>
             </Card>

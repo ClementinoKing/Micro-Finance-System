@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Search,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import {
   fetchClients,
   createClient,
@@ -56,6 +57,7 @@ function getStatusBadgeClass(status: string): string {
 
 export default function Clients() {
   const { userProfile } = useAuth();
+  const navigate = useNavigate();
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -278,7 +280,11 @@ export default function Clients() {
                   </TableRow>
                 ) : (
                   paginatedClients.map((client) => (
-                    <TableRow key={client.id}>
+                    <TableRow 
+                      key={client.id}
+                      className="cursor-pointer hover:bg-muted/50 transition-colors"
+                      onClick={() => navigate(`/clients/${client.id}`)}
+                    >
                       <TableCell className="font-medium">
                         {client.first_name} {client.last_name}
                       </TableCell>
@@ -291,13 +297,16 @@ export default function Clients() {
                         </span>
                       </TableCell>
                       {canEdit && (
-                        <TableCell>
+                        <TableCell onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-2">
                             {canEditClient(client) && (
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => handleEdit(client)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleEdit(client);
+                                }}
                                 title="Edit"
                                 className="text-green-600 hover:text-green-700 hover:bg-green-50"
                               >
@@ -308,7 +317,10 @@ export default function Clients() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => handleDelete(client.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDelete(client.id);
+                                }}
                                 title="Delete"
                                 className="text-red-600 hover:text-red-700 hover:bg-red-50"
                               >

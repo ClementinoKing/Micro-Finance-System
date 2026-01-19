@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Card,
@@ -237,36 +237,8 @@ export default function Applications() {
     return filtered;
   }, [applications, statusFilter, productFilter, searchQuery]);
 
-  // Sort applications
-  const sortedApplications = useMemo(() => {
-    if (!sortConfig) return filteredApplications;
-    return sortApplications(filteredApplications, sortConfig);
-  }, [filteredApplications, sortConfig]);
-
-  // Paginate applications
-  const paginatedApplications = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return sortedApplications.slice(startIndex, endIndex);
-  }, [sortedApplications, currentPage, itemsPerPage]);
-
-  const totalPages = Math.ceil(sortedApplications.length / itemsPerPage);
-
-  // Handle sort
-  const handleSort = (key: keyof LoanApplicationWithRelations | string) => {
-    const currentKey = sortConfig?.key;
-    const currentDirection = sortConfig?.direction;
-
-    if (currentKey === key) {
-      const nextDirection = getNextSortDirection(currentDirection ?? null);
-      setSortConfig(nextDirection ? { key: key as keyof LoanApplicationWithRelations, direction: nextDirection } : null);
-    } else {
-      setSortConfig({ key: key as keyof LoanApplicationWithRelations, direction: 'asc' });
-    }
-  };
-
-  // Custom sort function
-  const sortApplications = (
+  // Custom sort function - memoized with useCallback to avoid unnecessary re-renders
+  const sortApplications = useCallback((
     data: LoanApplicationWithRelations[],
     config: SortConfig<LoanApplicationWithRelations> | null
   ): LoanApplicationWithRelations[] => {
@@ -310,18 +282,42 @@ export default function Applications() {
       }
 
       if (typeof aValue === 'number' && typeof bValue === 'number') {
-        const comparison = aValue - bValue;
-        return config.direction === 'asc' ? comparison : -comparison;
+        return config.direction === 'asc' ? aValue - bValue : bValue - aValue;
       }
 
-      if (aValue < bValue) {
-        return config.direction === 'asc' ? -1 : 1;
-      }
-      if (aValue > bValue) {
-        return config.direction === 'asc' ? 1 : -1;
-      }
-      return 0;
+      const aStr = String(aValue);
+      const bStr = String(bValue);
+      const comparison = aStr.localeCompare(bStr);
+      return config.direction === 'asc' ? comparison : -comparison;
     });
+  }, []);
+
+  // Sort applications
+  const sortedApplications = useMemo(() => {
+    if (!sortConfig) return filteredApplications;
+    return sortApplications(filteredApplications, sortConfig);
+  }, [filteredApplications, sortConfig, sortApplications]);
+
+  // Paginate applications
+  const paginatedApplications = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    const endIndex = startIndex + itemsPerPage;
+    return sortedApplications.slice(startIndex, endIndex);
+  }, [sortedApplications, currentPage, itemsPerPage]);
+
+  const totalPages = Math.ceil(sortedApplications.length / itemsPerPage);
+
+  // Handle sort
+  const handleSort = (key: keyof LoanApplicationWithRelations | string) => {
+    const currentKey = sortConfig?.key;
+    const currentDirection = sortConfig?.direction;
+
+    if (currentKey === key) {
+      const nextDirection = getNextSortDirection(currentDirection ?? null);
+      setSortConfig(nextDirection ? { key: key as keyof LoanApplicationWithRelations, direction: nextDirection } : null);
+    } else {
+      setSortConfig({ key: key as keyof LoanApplicationWithRelations, direction: 'asc' });
+    }
   };
 
   // Handle select all

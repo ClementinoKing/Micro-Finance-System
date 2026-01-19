@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Card,
   CardContent,
@@ -225,11 +225,72 @@ export default function Repayments() {
     return filtered;
   }, [repayments, statusFilter, paymentMethodFilter, searchQuery]);
 
+  // Custom sort function - memoized with useCallback to avoid unnecessary re-renders
+  const sortRepayments = useCallback((
+    data: RepaymentWithRelations[],
+    config: SortConfig<RepaymentWithRelations> | null
+  ): RepaymentWithRelations[] => {
+    if (!config || !config.direction) return data;
+
+    return [...data].sort((a, b) => {
+      let aValue: unknown;
+      let bValue: unknown;
+
+      const keyStr = String(config.key);
+
+      if (keyStr === 'repayment_number') {
+        aValue = a.repayment_number;
+        bValue = b.repayment_number;
+      } else if (keyStr === 'loan_number') {
+        aValue = a.loan.loan_number;
+        bValue = b.loan.loan_number;
+      } else if (keyStr === 'client_name') {
+        aValue = `${a.loan.client.first_name} ${a.loan.client.last_name}`;
+        bValue = `${b.loan.client.first_name} ${b.loan.client.last_name}`;
+      } else if (keyStr === 'amount') {
+        aValue = a.amount;
+        bValue = b.amount;
+      } else if (keyStr === 'due_date') {
+        aValue = a.due_date || '';
+        bValue = b.due_date || '';
+      } else if (keyStr === 'payment_date') {
+        aValue = a.payment_date || '';
+        bValue = b.payment_date || '';
+      } else if (keyStr === 'status') {
+        aValue = a.status;
+        bValue = b.status;
+      } else if (keyStr === 'payment_method') {
+        aValue = a.payment_method || '';
+        bValue = b.payment_method || '';
+      } else {
+        aValue = (a as any)[config.key];
+        bValue = (b as any)[config.key];
+      }
+
+      if (aValue === null || aValue === undefined || aValue === '') return 1;
+      if (bValue === null || bValue === undefined || bValue === '') return -1;
+
+      if (typeof aValue === 'string' && typeof bValue === 'string') {
+        const comparison = aValue.localeCompare(bValue);
+        return config.direction === 'asc' ? comparison : -comparison;
+      }
+
+      if (typeof aValue === 'number' && typeof bValue === 'number') {
+        return config.direction === 'asc' ? aValue - bValue : bValue - aValue;
+      }
+
+      const aStr = String(aValue);
+      const bStr = String(bValue);
+      const comparison = aStr.localeCompare(bStr);
+      return config.direction === 'asc' ? comparison : -comparison;
+    });
+  }, []);
+
   // Sort repayments
   const sortedRepayments = useMemo(() => {
     if (!sortConfig) return filteredRepayments;
     return sortRepayments(filteredRepayments, sortConfig);
-  }, [filteredRepayments, sortConfig]);
+  }, [filteredRepayments, sortConfig, sortRepayments]);
 
   // Paginate repayments
   const paginatedRepayments = useMemo(() => {
@@ -251,65 +312,6 @@ export default function Repayments() {
     } else {
       setSortConfig({ key: key as keyof RepaymentWithRelations, direction: 'asc' });
     }
-  };
-
-  // Custom sort function
-  const sortRepayments = (
-    data: RepaymentWithRelations[],
-    config: SortConfig<RepaymentWithRelations> | null
-  ): RepaymentWithRelations[] => {
-    if (!config || !config.direction) return data;
-
-    return [...data].sort((a, b) => {
-      let aValue: unknown;
-      let bValue: unknown;
-
-      const keyStr = String(config.key);
-
-      if (keyStr === 'repayment_number') {
-        aValue = a.repayment_number;
-        bValue = b.repayment_number;
-      } else if (keyStr === 'loan_number') {
-        aValue = a.loan.loan_number;
-        bValue = b.loan.loan_number;
-      } else if (keyStr === 'client_name') {
-        aValue = getClientDisplayName(a);
-        bValue = getClientDisplayName(b);
-      } else if (keyStr === 'payment_date') {
-        aValue = a.payment_date;
-        bValue = b.payment_date;
-      } else if (keyStr === 'amount') {
-        aValue = a.amount;
-        bValue = b.amount;
-      } else if (keyStr === 'status') {
-        aValue = a.status;
-        bValue = b.status;
-      } else {
-        aValue = (a as any)[config.key];
-        bValue = (b as any)[config.key];
-      }
-
-      if (aValue === null || aValue === undefined || aValue === '') return 1;
-      if (bValue === null || bValue === undefined || bValue === '') return -1;
-
-      if (typeof aValue === 'string' && typeof bValue === 'string') {
-        const comparison = aValue.localeCompare(bValue);
-        return config.direction === 'asc' ? comparison : -comparison;
-      }
-
-      if (typeof aValue === 'number' && typeof bValue === 'number') {
-        const comparison = aValue - bValue;
-        return config.direction === 'asc' ? comparison : -comparison;
-      }
-
-      if (aValue < bValue) {
-        return config.direction === 'asc' ? -1 : 1;
-      }
-      if (aValue > bValue) {
-        return config.direction === 'asc' ? 1 : -1;
-      }
-      return 0;
-    });
   };
 
   // Clear filters

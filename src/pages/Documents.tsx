@@ -40,8 +40,8 @@ import {
 } from 'lucide-react';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
-import { mockDocuments } from '@/data/mockDocumentsData';
 import type { Document } from '@/lib/documents';
+import { fetchAllDocuments, deleteDocument, getDocumentUrl } from '@/lib/documents';
 import { ConfirmModal } from '@/components/ConfirmModal';
 
 type FilterDocumentType = 'all' | Document['document_type'];
@@ -75,9 +75,24 @@ function getDocumentTypeLabel(type: string): string {
     lpo: 'LPO',
     mou: 'MOU',
     collateral: 'Collateral',
+    loan_application_form: 'Loan Application Form',
+    facility_offer_letter: 'Facility Offer Letter',
+    loan_agreement_form: 'Loan Agreement Form',
+    loan_acknowledgement_form: 'Loan Acknowledgement Form',
+    pledge_of_surety: 'Pledge of Surety',
     other: 'Other',
   };
   return labels[type] || type;
+}
+
+function getIdTypeLabel(idType: string | null | undefined): string {
+  if (!idType) return 'N/A';
+  const labels: Record<string, string> = {
+    national_id: 'National ID',
+    passport: 'Passport',
+    drivers_license: "Driver's License",
+  };
+  return labels[idType] || idType;
 }
 
 function getEntityTypeLabel(type: string): string {
@@ -120,12 +135,15 @@ export default function Documents() {
     setLoading(true);
     setError(null);
     try {
-      // Simulate API call with mock data
-      await new Promise(resolve => setTimeout(resolve, 500));
-      setDocuments(mockDocuments);
+      const { data, error } = await fetchAllDocuments();
+      if (error) {
+        throw new Error(error.message || 'Failed to load documents');
+      }
+      setDocuments(data || []);
     } catch (err: any) {
-      setError(err.message || 'An error occurred');
+      setError(err.message || 'An error occurred while loading documents');
       setDocuments([]);
+      toast.error('Failed to load documents');
     } finally {
       setLoading(false);
     }
@@ -215,22 +233,34 @@ export default function Documents() {
 
     setIsDeleting(true);
     try {
-      // Simulate delete
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      const { error } = await deleteDocument(deletingDocument.id);
+      if (error) {
+        throw new Error(error.message || 'Failed to delete document');
+      }
       toast.success('Document deleted successfully');
       setIsDeleteModalOpen(false);
       setDeletingDocument(null);
       loadData();
-    } catch (error) {
-      toast.error('Failed to delete document');
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to delete document');
     } finally {
       setIsDeleting(false);
     }
   };
 
-  const handleDownload = (document: Document) => {
-    toast.info(`Downloading ${document.name}...`);
-    // In a real app, this would trigger a download
+  const handleDownload = async (document: Document) => {
+    try {
+      const url = await getDocumentUrl(document.file_path);
+      if (url) {
+        // Open in new tab for download
+        window.open(url, '_blank');
+        toast.success(`Downloading ${document.name}...`);
+      } else {
+        toast.error('Failed to get document URL');
+      }
+    } catch (error) {
+      toast.error('Failed to download document');
+    }
   };
 
   const clearFilters = () => {
@@ -303,6 +333,11 @@ export default function Documents() {
             <SelectItem value="lpo">LPO</SelectItem>
             <SelectItem value="mou">MOU</SelectItem>
             <SelectItem value="collateral">Collateral</SelectItem>
+            <SelectItem value="loan_application_form">Loan Application Form</SelectItem>
+            <SelectItem value="facility_offer_letter">Facility Offer Letter</SelectItem>
+            <SelectItem value="loan_agreement_form">Loan Agreement Form</SelectItem>
+            <SelectItem value="loan_acknowledgement_form">Loan Acknowledgement Form</SelectItem>
+            <SelectItem value="pledge_of_surety">Pledge of Surety</SelectItem>
             <SelectItem value="other">Other</SelectItem>
           </SelectContent>
         </Select>
@@ -380,6 +415,8 @@ export default function Documents() {
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
+                    <TableHead>ID Type</TableHead>
+                    <TableHead>Expiry Date</TableHead>
                     <TableHead>File Size</TableHead>
                     <TableHead>
                       <Button
@@ -411,6 +448,12 @@ export default function Documents() {
                         <span className="text-sm">
                           {getEntityTypeLabel(doc.entity_type)} ({doc.entity_id.slice(0, 8)}...)
                         </span>
+                      </TableCell>
+                      <TableCell>
+                        {doc.document_type === 'id' ? getIdTypeLabel(doc.id_type) : 'N/A'}
+                      </TableCell>
+                      <TableCell>
+                        {doc.expiry_date ? formatDate(doc.expiry_date) : 'N/A'}
                       </TableCell>
                       <TableCell>{formatFileSize(doc.file_size)}</TableCell>
                       <TableCell>{formatDate(doc.created_at)}</TableCell>

@@ -24,7 +24,8 @@ import {
   Clock,
   AlertCircle,
   FileCheck,
-  Users
+  Users,
+  Download
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { LoanApplicationWithRelations, LoanApplicationStatusHistory, GroupMember } from '@/lib/loanApplications';
@@ -45,6 +46,18 @@ import { toast } from '@/lib/toast';
 import { AssignReviewerModal } from '@/components/AssignReviewerModal';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { createPortal } from 'react-dom';
+import { generateLoanApplicationFormPDF, generateFacilityOfferLetterPDF, generateLoanAgreementFormPDF, generateLoanAcknowledgementFormPDF, generatePledgeOfSuretyPDF, generateCollateralHandoverCollectionNotePDF } from '@/lib/loanApplicationPDF';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { DocumentUploadModal } from '@/components/DocumentUploadModal';
+import { uploadApplicationDocument, fetchDocuments, fetchDocumentsByApplication, getDocumentUrl, deleteDocument, type Document } from '@/lib/documents';
+import { fetchCollaterals, type Collateral } from '@/lib/collaterals';
+import { Trash2, ExternalLink, Shield, CheckCircle2 } from 'lucide-react';
 
 export default function ApplicationDetail() {
   const { id } = useParams<{ id: string }>();
@@ -59,10 +72,18 @@ export default function ApplicationDetail() {
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [selectedDocumentType, setSelectedDocumentType] = useState<'loan-application-form' | 'facility-offer-letter' | 'loan-agreement-form' | 'loan-acknowledgement-form' | 'pledge-of-surety' | 'collateral-handover-collection-note'>('loan-application-form');
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [documents, setDocuments] = useState<Document[]>([]);
+  const [loadingDocuments, setLoadingDocuments] = useState(false);
+  const [collaterals, setCollaterals] = useState<Collateral[]>([]);
 
   useEffect(() => {
     if (id) {
       loadApplication();
+      loadDocuments();
     }
   }, [id]);
 
@@ -84,6 +105,9 @@ export default function ApplicationDetail() {
           const { data: members } = await fetchGroupMembers(data.id);
           setGroupMembers(members || []);
         }
+        // Load collaterals
+        const { data: collateralsData } = await fetchCollaterals(data.id);
+        setCollaterals(collateralsData || []);
       }
     } catch (error) {
       toast.error('Failed to load application');
@@ -221,6 +245,118 @@ export default function ApplicationDetail() {
     }
   };
 
+  const loadDocuments = async () => {
+    if (!id) return;
+    setLoadingDocuments(true);
+    try {
+      // Use fetchDocumentsByApplication to get all documents linked to this application
+      const { data, error } = await fetchDocumentsByApplication(id);
+      if (error) {
+        console.error('Error loading documents:', error);
+        // Fallback to entity-based fetch if application_id lookup fails
+        const { data: fallbackData } = await fetchDocuments('application', id);
+        setDocuments(fallbackData || []);
+      } else {
+        setDocuments(data || []);
+      }
+    } catch (error) {
+      console.error('Error loading documents:', error);
+    } finally {
+      setLoadingDocuments(false);
+    }
+  };
+
+  const handleUploadDocument = async (
+    file: File,
+    documentType: Document['document_type'],
+    description?: string,
+    idType?: 'national_id' | 'passport' | 'drivers_license' | null,
+    expiryDate?: string | null
+  ) => {
+    if (!application) return;
+    setIsUploading(true);
+    try {
+      const { data, error } = await uploadApplicationDocument(
+        application.id,
+        file,
+        documentType,
+        description,
+        idType,
+        expiryDate
+      );
+      if (error) {
+        toast.error(`Failed to upload document: ${error.message || 'Unknown error'}`);
+      } else {
+        // Show compression info for images
+        const isImage = file.type.startsWith('image/');
+        if (isImage) {
+          toast.success('Document uploaded successfully (compressed to save space)');
+        } else {
+          toast.success('Document uploaded successfully');
+        }
+        await loadDocuments();
+        setIsUploadModalOpen(false);
+      }
+    } catch (error) {
+      toast.error('Failed to upload document');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleDeleteDocument = async (documentId: string) => {
+    try {
+      const { error } = await deleteDocument(documentId);
+      if (error) {
+        toast.error(`Failed to delete document: ${error.message || 'Unknown error'}`);
+      } else {
+        toast.success('Document deleted successfully');
+        await loadDocuments();
+      }
+    } catch (error) {
+      toast.error('Failed to delete document');
+    }
+  };
+
+  const handleDownloadDocument = async (document: Document) => {
+    try {
+      const url = await getDocumentUrl(document.file_path);
+      if (url) {
+        window.open(url, '_blank');
+      } else {
+        toast.error('Failed to get document URL');
+      }
+    } catch (error) {
+      toast.error('Failed to download document');
+    }
+  };
+
+  const handleGeneratePDF = async () => {
+    if (!application) return;
+    setIsGeneratingPDF(true);
+    try {
+      if (selectedDocumentType === 'facility-offer-letter') {
+        await generateFacilityOfferLetterPDF(application, groupMembers);
+      } else if (selectedDocumentType === 'loan-agreement-form') {
+        await generateLoanAgreementFormPDF(application, groupMembers);
+      } else if (selectedDocumentType === 'loan-acknowledgement-form') {
+        await generateLoanAcknowledgementFormPDF(application, groupMembers);
+      } else if (selectedDocumentType === 'pledge-of-surety') {
+        await generatePledgeOfSuretyPDF(application, groupMembers);
+      } else if (selectedDocumentType === 'collateral-handover-collection-note') {
+        await generateCollateralHandoverCollectionNotePDF(application, groupMembers);
+      } else {
+        await generateLoanApplicationFormPDF(application, groupMembers);
+      }
+      toast.success('PDF generated successfully');
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to generate PDF. Please try again.');
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  };
+
   if (loading) {
     return <PageLoader />;
   }
@@ -318,13 +454,15 @@ export default function ApplicationDetail() {
   return (
     <div className="space-y-6 relative">
       {/* Loading Overlay */}
-      {isSubmitting && (
+      {(isSubmitting || isGeneratingPDF) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 backdrop-blur-sm">
           <div className="bg-background rounded-lg p-6 shadow-lg border flex flex-col items-center">
             <div className="w-16 h-16">
               <Loader />
             </div>
-            <p className="text-sm text-muted-foreground mt-4 text-center">Processing...</p>
+            <p className="text-sm text-muted-foreground mt-4 text-center">
+              {isGeneratingPDF ? 'Generating PDF...' : 'Processing...'}
+            </p>
           </div>
         </div>
       )}
@@ -361,6 +499,43 @@ export default function ApplicationDetail() {
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Select
+              value={selectedDocumentType}
+              onValueChange={(value: 'loan-application-form' | 'facility-offer-letter' | 'loan-agreement-form' | 'loan-acknowledgement-form' | 'pledge-of-surety' | 'collateral-handover-collection-note') => setSelectedDocumentType(value)}
+              disabled={isGeneratingPDF || isSubmitting}
+            >
+              <SelectTrigger className="w-[280px]">
+                <SelectValue placeholder="Select document type" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="loan-application-form">1. Loan Application Form</SelectItem>
+                <SelectItem value="facility-offer-letter">2. Facility Offer Letter</SelectItem>
+                <SelectItem value="loan-agreement-form">3. Loan Agreement Form</SelectItem>
+                <SelectItem value="loan-acknowledgement-form">4. Loan Acknowledgement Form</SelectItem>
+                <SelectItem value="pledge-of-surety">5. Pledge of Surety</SelectItem>
+                <SelectItem value="collateral-handover-collection-note">6. Collateral Handover & Collection Note</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button 
+              onClick={handleGeneratePDF} 
+              disabled={isGeneratingPDF || isSubmitting}
+              variant="outline"
+              className="border-blue-600 text-blue-600 hover:bg-blue-50"
+            >
+              <Download className="h-4 w-4 mr-2" />
+              {isGeneratingPDF ? 'Generating...' : 'Generate PDF'}
+            </Button>
+            <Button 
+              onClick={() => setIsUploadModalOpen(true)} 
+              disabled={isSubmitting}
+              variant="outline"
+              className="border-green-600 text-green-600 hover:bg-green-50"
+            >
+              <FileText className="h-4 w-4 mr-2" />
+              Upload Document
+            </Button>
+          </div>
           {canSubmit && (
             <Button 
               onClick={handleSubmit} 
@@ -579,17 +754,101 @@ export default function ApplicationDetail() {
                     MWK {formatCurrency(application.total_amount)}
                   </div>
                 </div>
+                <div className="space-y-1">
+                  <div className="text-sm font-medium text-muted-foreground">Arrangement Fee</div>
+                  <div className="text-base font-semibold">
+                    MWK {formatCurrency(application.amount * 0.05)} (5% of loan amount)
+                  </div>
+                </div>
               </div>
             </CardContent>
           </Card>
+
+          {/* Collateral Information Card */}
+          {collaterals.length > 0 && (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <Shield className="h-5 w-5 text-muted-foreground" />
+                  <CardTitle>Collateral Information</CardTitle>
+                </div>
+                <CardDescription>
+                  {collaterals.length} collateral item(s) • Total Assessed Value: MWK {formatCurrency(collaterals.reduce((sum, c) => sum + c.assessed_value, 0))}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-4">
+                  {collaterals.map((collateral) => (
+                    <div key={collateral.id} className="p-4 border rounded-lg">
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2 mb-2">
+                            <span className="font-semibold capitalize">
+                              {collateral.collateral_type}
+                            </span>
+                            {collateral.endorsed && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900 dark:text-green-200">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Endorsed
+                              </span>
+                            )}
+                            {!collateral.endorsed && (
+                              <span className="inline-flex items-center rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                                Pending Endorsement
+                              </span>
+                            )}
+                          </div>
+                          {collateral.description && (
+                            <p className="text-sm text-muted-foreground mb-2">{collateral.description}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                        <div>
+                          <span className="text-muted-foreground">Assessed Value: </span>
+                          <span className="font-semibold">MWK {formatCurrency(collateral.assessed_value)}</span>
+                        </div>
+                        {collateral.location && (
+                          <div>
+                            <span className="text-muted-foreground">Location: </span>
+                            <span>{collateral.location}</span>
+                          </div>
+                        )}
+                        {collateral.registration_number && (
+                          <div>
+                            <span className="text-muted-foreground">Registration Number: </span>
+                            <span>{collateral.registration_number}</span>
+                          </div>
+                        )}
+                        {collateral.endorsement_date && (
+                          <div>
+                            <span className="text-muted-foreground">Endorsement Date: </span>
+                            <span>{new Date(collateral.endorsement_date).toLocaleDateString()}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {collaterals.some(c => !c.endorsed) && (
+                    <div className="p-3 bg-yellow-50 dark:bg-yellow-950/20 border border-yellow-200 dark:border-yellow-900 rounded-md">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="h-4 w-4 text-yellow-600 mt-0.5" />
+                        <div className="text-sm text-yellow-800 dark:text-yellow-200">
+                          <strong>Note:</strong> All collaterals must be endorsed before the loan can be disbursed.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Additional Information Card */}
           {(application.employee_number ||
             application.national_id ||
             application.employer_id ||
             application.disbursement_destination ||
-            application.collateral_type ||
-            application.collateral_value ||
             application.notes) && (
             <Card>
               <CardHeader>
@@ -622,18 +881,6 @@ export default function ApplicationDetail() {
                     <div className="space-y-1">
                       <div className="text-sm font-medium text-muted-foreground">Disbursement Destination</div>
                       <div className="text-base">{application.disbursement_destination}</div>
-                    </div>
-                  )}
-                  {application.collateral_type && (
-                    <div className="space-y-1">
-                      <div className="text-sm font-medium text-muted-foreground">Collateral Type</div>
-                      <div className="text-base">{application.collateral_type}</div>
-                    </div>
-                  )}
-                  {application.collateral_value && (
-                    <div className="space-y-1">
-                      <div className="text-sm font-medium text-muted-foreground">Collateral Value</div>
-                      <div className="text-base">MWK {formatCurrency(application.collateral_value)}</div>
                     </div>
                   )}
                   {application.notes && (
@@ -775,7 +1022,99 @@ export default function ApplicationDetail() {
         </div>
       </div>
 
+      {/* Documents Section */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Documents</CardTitle>
+              <CardDescription>
+                Uploaded documents and generated forms for this application
+              </CardDescription>
+            </div>
+            <Button
+              onClick={() => setIsUploadModalOpen(true)}
+              variant="outline"
+              size="sm"
+              className="border-green-600 text-green-600 hover:bg-green-50"
+            >
+              <FileText className="h-4 w-4 mr-2" />
+              Upload Document
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {loadingDocuments ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader />
+            </div>
+          ) : documents.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              <FileText className="h-12 w-12 mx-auto mb-4 opacity-50" />
+              <p>No documents uploaded yet</p>
+              <p className="text-sm mt-1">Click "Upload Document" to add documents</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {documents.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="flex items-center justify-between p-3 border rounded-lg hover:bg-muted/50 transition-colors"
+                >
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <FileText className="h-5 w-5 text-blue-600 flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium truncate">{doc.name}</p>
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>{doc.document_type.replace(/_/g, ' ')}</span>
+                        <span>•</span>
+                        <span>{(doc.file_size / 1024).toFixed(1)} KB</span>
+                        <span>•</span>
+                        <span>{new Date(doc.created_at).toLocaleDateString()}</span>
+                        {doc.description && (
+                          <>
+                            <span>•</span>
+                            <span className="truncate">{doc.description}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleDownloadDocument(doc)}
+                      className="h-8 w-8 p-0"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                    </Button>
+                    {canPerformActionsOnApp(application) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleDeleteDocument(doc.id)}
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Modals */}
+      <DocumentUploadModal
+        isOpen={isUploadModalOpen}
+        onClose={() => setIsUploadModalOpen(false)}
+        onUpload={handleUploadDocument}
+        isLoading={isUploading}
+      />
+
       <AssignReviewerModal
         isOpen={isAssignReviewerModalOpen}
         onClose={() => setIsAssignReviewerModalOpen(false)}

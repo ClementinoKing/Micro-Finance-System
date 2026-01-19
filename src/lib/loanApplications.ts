@@ -41,6 +41,20 @@ export interface LoanApplication {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  cheque_number: string | null;
+  administration_fee: number | null;
+  crb_fee: number | null;
+  psm_fee: number | null;
+  disbursement_date: string | null;
+  disbursement_method: 'cheque' | 'bank_transfer' | 'mobile_money' | 'cash' | null;
+  financial_statements_frequency: number | null;
+  received_by_user_id: string | null;
+  issued_by_user_id: string | null;
+  collateral_location: string | null;
+  collateral_registration_number: string | null;
+  agreeable_surety_value: number | null;
+  repayment_start_date: string | null;
+  repayment_end_date: string | null;
   // Joined data
   client?: Client;
   product?: LoanProduct;
@@ -74,6 +88,20 @@ export interface CreateLoanApplicationData {
   status?: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
   notes?: string | null;
   internal_notes?: string | null;
+  cheque_number?: string | null;
+  administration_fee?: number | null;
+  crb_fee?: number | null;
+  psm_fee?: number | null;
+  disbursement_date?: string | null;
+  disbursement_method?: 'cheque' | 'bank_transfer' | 'mobile_money' | 'cash' | null;
+  financial_statements_frequency?: number | null;
+  received_by_user_id?: string | null;
+  issued_by_user_id?: string | null;
+  collateral_location?: string | null;
+  collateral_registration_number?: string | null;
+  agreeable_surety_value?: number | null;
+  repayment_start_date?: string | null;
+  repayment_end_date?: string | null;
 }
 
 export interface UpdateLoanApplicationData {
@@ -101,6 +129,20 @@ export interface UpdateLoanApplicationData {
   internal_notes?: string | null;
   rejection_reason?: string | null;
   reviewed?: boolean | null;
+  cheque_number?: string | null;
+  administration_fee?: number | null;
+  crb_fee?: number | null;
+  psm_fee?: number | null;
+  disbursement_date?: string | null;
+  disbursement_method?: 'cheque' | 'bank_transfer' | 'mobile_money' | 'cash' | null;
+  financial_statements_frequency?: number | null;
+  received_by_user_id?: string | null;
+  issued_by_user_id?: string | null;
+  collateral_location?: string | null;
+  collateral_registration_number?: string | null;
+  agreeable_surety_value?: number | null;
+  repayment_start_date?: string | null;
+  repayment_end_date?: string | null;
 }
 
 export interface GroupMember {

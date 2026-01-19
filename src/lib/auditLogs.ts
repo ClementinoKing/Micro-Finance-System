@@ -1,104 +1,137 @@
-import { supabase, supabaseAdmin } from './supabase';
+import { supabase } from './supabase';
+import type { User } from './users';
 
-export interface AuditLog {
+export type AuditEventType =
+  | 'penalty_accrual'
+  | 'status_change'
+  | 'notice_issued'
+  | 'threshold_flag'
+  | 'manual_override'
+  | 'collateral_endorsed'
+  | 'disbursement'
+  | 'repayment'
+  | 'extension'
+  | 'other';
+
+export interface LoanAuditLog {
   id: string;
-  user_id: string | null;
-  action: string;
-  entity_type: string | null;
-  entity_id: string | null;
-  old_values: Record<string, any> | null;
-  new_values: Record<string, any> | null;
-  ip_address: string | null;
-  user_agent: string | null;
+  loan_id: string;
+  event_type: AuditEventType;
+  event_description: string;
+  old_value: Record<string, any> | null;
+  new_value: Record<string, any> | null;
+  changed_by_user_id: string | null;
   created_at: string;
+  // Joined data
+  changed_by_user?: User;
 }
 
-export interface AuditLogFilters {
-  user_id?: string;
-  action?: string;
-  entity_type?: string;
-  entity_id?: string;
-  start_date?: string;
-  end_date?: string;
+export interface LoanAuditLogWithRelations extends LoanAuditLog {
+  changed_by_user: User | null;
 }
 
 /**
- * Fetch audit logs with optional filters
- * Uses admin client to bypass RLS for admin operations
+ * Fetch all audit logs for a loan
  */
-export async function fetchAuditLogs(
-  filters?: AuditLogFilters,
-  limit: number = 100,
-  offset: number = 0
-): Promise<{ data: AuditLog[] | null; error: any; count: number | null }> {
+export async function fetchLoanAuditLogs(
+  loanId: string
+): Promise<{ data: LoanAuditLogWithRelations[] | null; error: any }> {
   try {
-    // Use admin client to bypass RLS for admin operations
-    const client = supabaseAdmin || supabase;
+    const { data, error } = await supabase
+      .from('loan_audit_logs')
+      .select(`
+        *,
+        changed_by_user:users!loan_audit_logs_changed_by_user_id_fkey(*)
+      `)
+      .eq('loan_id', loanId)
+      .order('created_at', { ascending: false });
 
-    let query = client
-      .from('audit_logs')
-      .select('*', { count: 'exact' });
-
-    // Apply filters
-    if (filters?.user_id) {
-      query = query.eq('user_id', filters.user_id);
-    }
-    if (filters?.action) {
-      query = query.eq('action', filters.action);
-    }
-    if (filters?.entity_type) {
-      query = query.eq('entity_type', filters.entity_type);
-    }
-    if (filters?.entity_id) {
-      query = query.eq('entity_id', filters.entity_id);
-    }
-    if (filters?.start_date) {
-      query = query.gte('created_at', filters.start_date);
-    }
-    if (filters?.end_date) {
-      query = query.lte('created_at', filters.end_date);
+    if (error) {
+      return { data: null, error };
     }
 
-    // Order by created_at descending (newest first)
-    query = query.order('created_at', { ascending: false });
+    const typedData = (data || []).map((item: any) => ({
+      ...item,
+      changed_by_user: item.changed_by_user as User | null,
+    })) as LoanAuditLogWithRelations[];
 
-    // Apply pagination
-    query = query.range(offset, offset + limit - 1);
-
-    const { data, error, count } = await query;
-
-    return { data, error, count };
+    return { data: typedData, error: null };
   } catch (error) {
-    return { data: null, error, count: null };
+    return { data: null, error };
   }
 }
 
 /**
- * Get action label for display
+ * Fetch audit logs by event type
  */
-export function getActionLabel(action: string): string {
-  const labels: Record<string, string> = {
-    create: 'Create',
-    update: 'Update',
-    delete: 'Delete',
-    login: 'Login',
-    logout: 'Logout',
-    view: 'View',
-  };
-  return labels[action.toLowerCase()] || action;
+export async function fetchLoanAuditLogsByEventType(
+  loanId: string,
+  eventType: AuditEventType
+): Promise<{ data: LoanAuditLogWithRelations[] | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('loan_audit_logs')
+      .select(`
+        *,
+        changed_by_user:users!loan_audit_logs_changed_by_user_id_fkey(*)
+      `)
+      .eq('loan_id', loanId)
+      .eq('event_type', eventType)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    const typedData = (data || []).map((item: any) => ({
+      ...item,
+      changed_by_user: item.changed_by_user as User | null,
+    })) as LoanAuditLogWithRelations[];
+
+    return { data: typedData, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
 }
 
 /**
- * Format date for display
+ * Create an audit log entry
  */
-export function formatAuditDate(dateString: string): string {
-  const date = new Date(dateString);
-  return date.toLocaleString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+export async function logLoanEvent(
+  loanId: string,
+  eventType: AuditEventType,
+  description: string,
+  oldValue: Record<string, any> | null = null,
+  newValue: Record<string, any> | null = null,
+  userId: string | null = null
+): Promise<{ data: LoanAuditLog | null; error: any }> {
+  try {
+    // If userId not provided, try to get current user
+    let finalUserId = userId;
+    if (!finalUserId) {
+      const { data: { user } } = await supabase.auth.getUser();
+      finalUserId = user?.id || null;
+    }
 
+    const { data: logEntry, error } = await supabase
+      .from('loan_audit_logs')
+      .insert({
+        loan_id: loanId,
+        event_type: eventType,
+        event_description: description,
+        old_value: oldValue,
+        new_value: newValue,
+        changed_by_user_id: finalUserId,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    return { data: logEntry, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}

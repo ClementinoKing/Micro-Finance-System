@@ -28,7 +28,7 @@ export interface Loan {
   maturity_date: string | null;
   next_payment_date: string | null;
   last_payment_date: string | null;
-  status: 'pending' | 'active' | 'completed' | 'defaulted' | 'written_off' | 'cancelled';
+  status: 'pending' | 'active' | 'grace_period' | 'penalized' | 'completed' | 'defaulted' | 'written_off' | 'cancelled';
   total_paid: number;
   principal_paid: number;
   interest_paid: number;
@@ -38,6 +38,15 @@ export interface Loan {
   days_overdue: number;
   payments_made: number;
   payments_remaining: number;
+  contractual_due_date: string | null;
+  penalty_rate: number;
+  arrangement_fee: number;
+  accrued_penalties: number;
+  grace_period_days: number;
+  grace_period_end_date: string | null;
+  exposure_threshold_flag: boolean;
+  final_notice_date: string | null;
+  final_notice_expiry_date: string | null;
   disbursement_method: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque' | null;
   disbursement_account: string | null;
   disbursement_reference: string | null;
@@ -223,7 +232,8 @@ export async function createLoanFromApplication(
         approved_by_user_id,
         notes,
         internal_notes,
-        group_name
+        group_name,
+        administration_fee
       `)
       .eq('id', applicationId)
       .eq('status', 'approved')
@@ -262,6 +272,12 @@ export async function createLoanFromApplication(
       repaymentStartDelay
     );
 
+    // 4.5. Calculate penalty-related dates
+    const contractualDueDate = dates.maturityDate;
+    const gracePeriodDays = 5;
+    const gracePeriodEndDate = new Date(contractualDueDate);
+    gracePeriodEndDate.setDate(gracePeriodEndDate.getDate() + gracePeriodDays);
+
     // 5. Create loan record
     // For group loans, use group_name from application, otherwise use application number
     const loanName = isGroupLoan && application.group_name 
@@ -287,6 +303,15 @@ export async function createLoanFromApplication(
       start_date: dates.startDate,
       maturity_date: dates.maturityDate,
       next_payment_date: dates.nextPaymentDate,
+      contractual_due_date: contractualDueDate,
+      penalty_rate: 5.0,
+      arrangement_fee: application.amount * 0.05, // 5% of loan amount
+      accrued_penalties: 0,
+      grace_period_days: gracePeriodDays,
+      grace_period_end_date: gracePeriodEndDate.toISOString().split('T')[0],
+      exposure_threshold_flag: false,
+      final_notice_date: null,
+      final_notice_expiry_date: null,
       status: 'pending',
       outstanding_principal: application.amount,
       outstanding_interest: application.total_interest,
@@ -389,6 +414,36 @@ export async function disburseLoan(
 
     if (loanData.status !== 'pending') {
       return { data: null, error: { message: `Loan cannot be disbursed. Current status: ${loanData.status}` } };
+    }
+
+    // 1.5. Validate all collaterals are endorsed before disbursement
+    const { data: loanWithApp } = await supabase
+      .from('loans')
+      .select('application_id')
+      .eq('id', loanId)
+      .single();
+
+    if (loanWithApp?.application_id) {
+      const { data: collaterals, error: collateralError } = await supabase
+        .from('collaterals')
+        .select('id, endorsed')
+        .eq('application_id', loanWithApp.application_id);
+
+      if (collateralError) {
+        return { data: null, error: { message: 'Failed to check collateral status' } };
+      }
+
+      if (collaterals && collaterals.length > 0) {
+        const unendorsedCollaterals = collaterals.filter(c => !c.endorsed);
+        if (unendorsedCollaterals.length > 0) {
+          return { 
+            data: null, 
+            error: { 
+              message: `Cannot disburse loan: ${unendorsedCollaterals.length} collateral(s) not yet endorsed. All collaterals must be endorsed before disbursement.` 
+            } 
+          };
+        }
+      }
     }
 
     // 2. Find or create the disbursement journal for this loan

@@ -72,6 +72,11 @@ export function ClientFormModal({
     status: 'active',
     latitude: null,
     longitude: null,
+    title: null,
+    gender: null,
+    bank_account_number: null,
+    bank_name: null,
+    bank_branch: null,
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -105,6 +110,11 @@ export function ClientFormModal({
           status: client.status,
           latitude: client.latitude ?? null,
           longitude: client.longitude ?? null,
+          title: client.title ?? null,
+          gender: client.gender ?? null,
+          bank_account_number: client.bank_account_number ?? null,
+          bank_name: client.bank_name ?? null,
+          bank_branch: client.bank_branch ?? null,
         });
       } else {
         setFormData({
@@ -130,6 +140,11 @@ export function ClientFormModal({
           status: 'active',
           latitude: null,
           longitude: null,
+          title: null,
+          gender: null,
+          bank_account_number: null,
+          bank_name: null,
+          bank_branch: null,
         });
       }
       setErrors({});
@@ -340,6 +355,65 @@ export function ClientFormModal({
             {/* Personal Information Step */}
             {activeStepId === 'personal' && (
               <FieldGroup>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field>
+                    <FieldLabel htmlFor="title">Title</FieldLabel>
+                    <Select
+                      key={`title-${client?.id || 'new'}-${formData.title || 'none'}`}
+                      value={formData.title || 'none'}
+                      onValueChange={(value: string) =>
+                        setFormData({
+                          ...formData,
+                          title: value === 'none' ? null : (value as any),
+                        })
+                      }
+                      disabled={isLoading}
+                    >
+                      <SelectTrigger id="title">
+                        <SelectValue placeholder="Select title" />
+                      </SelectTrigger>
+                      <SelectContent className="z-[10000]">
+                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="Prof">Prof</SelectItem>
+                        <SelectItem value="Dr">Dr</SelectItem>
+                        <SelectItem value="Mr">Mr</SelectItem>
+                        <SelectItem value="Mrs">Mrs</SelectItem>
+                        <SelectItem value="Ms">Ms</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="gender">Gender</FieldLabel>
+                    <Select
+                      key={`gender-${client?.id || 'new'}-${formData.gender || 'none'}`}
+                      value={formData.gender || 'none'}
+                      onValueChange={(value: string) => {
+                        const newGender = value === 'none' ? null : (value as any);
+                        setFormData({
+                          ...formData,
+                          gender: newGender,
+                          // Auto-suggest title based on gender if not set
+                          title: !formData.title && newGender === 'male' ? 'Mr' : 
+                                 !formData.title && newGender === 'female' && formData.marital_status === 'married' ? 'Mrs' :
+                                 !formData.title && newGender === 'female' ? 'Ms' : formData.title,
+                        });
+                      }}
+                      disabled={isLoading}
+                    >
+                      <SelectTrigger id="gender">
+                        <SelectValue placeholder="Select gender" />
+                      </SelectTrigger>
+                      <SelectContent className="z-[10000]">
+                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="male">Male</SelectItem>
+                        <SelectItem value="female">Female</SelectItem>
+                        <SelectItem value="other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </div>
+
                 <div className="grid grid-cols-2 gap-4">
                   <Field>
                     <FieldLabel htmlFor="first_name">First Name *</FieldLabel>
@@ -558,6 +632,85 @@ export function ClientFormModal({
                       }
                       disabled={isLoading}
                     />
+                  </Field>
+                </div>
+
+                {/* Banking Information Section */}
+                <div className="mt-6 pt-6 border-t">
+                  <h3 className="text-lg font-semibold mb-4 text-primary">Banking Information</h3>
+                  <Field>
+                    <FieldLabel htmlFor="bank_name">Bank Name</FieldLabel>
+                    <Select
+                      key={`bank_name-${client?.id || 'new'}-${formData.bank_name || 'none'}`}
+                      value={formData.bank_name || 'none'}
+                      onValueChange={(value: string) =>
+                        setFormData({
+                          ...formData,
+                          bank_name: value === 'none' ? null : value,
+                        })
+                      }
+                      disabled={isLoading}
+                    >
+                      <SelectTrigger id="bank_name">
+                        <SelectValue placeholder="Select bank" />
+                      </SelectTrigger>
+                      <SelectContent className="z-[10000]">
+                        <SelectItem value="none">None</SelectItem>
+                        <SelectItem value="National Bank of Malawi">National Bank of Malawi</SelectItem>
+                        <SelectItem value="Standard Bank">Standard Bank</SelectItem>
+                        <SelectItem value="First Capital Bank">First Capital Bank</SelectItem>
+                        <SelectItem value="NBS Bank">NBS Bank</SelectItem>
+                        <SelectItem value="FDH Bank">FDH Bank</SelectItem>
+                        <SelectItem value="Ecobank">Ecobank</SelectItem>
+                        <SelectItem value="CDH Investment Bank">CDH Investment Bank</SelectItem>
+                        <SelectItem value="MyBucks Banking Corporation">MyBucks Banking Corporation</SelectItem>
+                        <SelectItem value="Other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
+                  {formData.bank_name === 'Other' && (
+                    <Field>
+                      <FieldLabel htmlFor="bank_name_custom">Bank Name (Custom)</FieldLabel>
+                      <Input
+                        id="bank_name_custom"
+                        value=""
+                        onChange={(e) =>
+                          setFormData({ ...formData, bank_name: e.target.value || null })
+                        }
+                        disabled={isLoading}
+                        placeholder="Enter bank name"
+                      />
+                    </Field>
+                  )}
+
+                  <Field>
+                    <FieldLabel htmlFor="bank_branch">Bank Branch</FieldLabel>
+                    <Input
+                      id="bank_branch"
+                      value={formData.bank_branch || ''}
+                      onChange={(e) =>
+                        setFormData({ ...formData, bank_branch: e.target.value || null })
+                      }
+                      disabled={isLoading}
+                      placeholder="Enter branch name"
+                    />
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="bank_account_number">Account Number</FieldLabel>
+                    <Input
+                      id="bank_account_number"
+                      value={formData.bank_account_number || ''}
+                      onChange={(e) =>
+                        setFormData({ ...formData, bank_account_number: e.target.value || null })
+                      }
+                      disabled={isLoading}
+                      placeholder="Enter account number"
+                    />
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Bank account number for loan disbursement
+                    </p>
                   </Field>
                 </div>
               </FieldGroup>

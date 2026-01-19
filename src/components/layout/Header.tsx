@@ -420,7 +420,7 @@ export function Header({ onMobileMenuToggle, isMobileMenuOpen = false }: HeaderP
               >
                 <Bell className="h-5 w-5" />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">
+                  <span className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-semibold text-white">
                     {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
@@ -482,7 +482,7 @@ export function Header({ onMobileMenuToggle, isMobileMenuOpen = false }: HeaderP
                               </p>
                             </div>
                             {!notification.read && (
-                              <div className="h-2 w-2 rounded-full bg-primary flex-shrink-0 mt-1" />
+                              <div className="h-2 w-2 rounded-full bg-red-500 flex-shrink-0 mt-1" />
                             )}
                           </div>
                         </button>
