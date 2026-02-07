@@ -9,7 +9,6 @@ import {
   Section,
   Text,
 } from '@react-email/components';
-import * as React from 'react';
 
 interface CommunicationEmailProps {
   recipientName: string;
@@ -24,7 +23,7 @@ export const CommunicationEmail = ({
   subject,
   message,
   loanNumber,
-  loanId,
+  loanId: _loanId,
 }: CommunicationEmailProps) => {
   // Convert plain text message to HTML, preserving line breaks
   const htmlMessage = message.split('\n').map((line, index) => (

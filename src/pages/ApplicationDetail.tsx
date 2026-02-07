@@ -276,7 +276,7 @@ export default function ApplicationDetail() {
     if (!application) return;
     setIsUploading(true);
     try {
-      const { data, error } = await uploadApplicationDocument(
+      const { error } = await uploadApplicationDocument(
         application.id,
         file,
         documentType,

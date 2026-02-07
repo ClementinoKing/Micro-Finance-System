@@ -51,7 +51,7 @@ import { fetchRepaymentSchedules, type RepaymentSchedule } from '@/lib/repayment
 import { fetchGroupMembers, type GroupMember } from '@/lib/loanApplications';
 import { fetchPenaltyAccruals, type PenaltyAccrual } from '@/lib/penalties';
 import { fetchLoanNotices, type LoanNotice } from '@/lib/notices';
-import { fetchLoanAuditLogs, type LoanAuditLog } from '@/lib/auditLogs';
+import { fetchLoanAuditLogs, type LoanAuditLogWithRelations } from '@/lib/auditLogs';
 import { fetchCollaterals, type Collateral } from '@/lib/collaterals';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageLoader } from '@/components/ui/PageLoader';
@@ -69,7 +69,7 @@ export default function LoanDetail() {
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [penaltyAccruals, setPenaltyAccruals] = useState<PenaltyAccrual[]>([]);
   const [notices, setNotices] = useState<LoanNotice[]>([]);
-  const [auditLogs, setAuditLogs] = useState<LoanAuditLog[]>([]);
+  const [auditLogs, setAuditLogs] = useState<LoanAuditLogWithRelations[]>([]);
   const [collaterals, setCollaterals] = useState<Collateral[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingSchedules, setLoadingSchedules] = useState(false);

@@ -304,8 +304,8 @@ export async function createClientCommunication(
                 recipientName,
                 subject || 'Message from Platinum Finance',
                 message,
-                loanNumber,
-                loanId,
+                loanNumber ?? undefined,
+                loanId ?? undefined,
                 data.id
               );
 

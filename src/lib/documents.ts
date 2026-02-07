@@ -97,7 +97,7 @@ async function uploadFileToStorage(
       compressedSize = fileToUpload.size;
 
       // Log compression stats in development
-      if (process.env.NODE_ENV === 'development') {
+      if (import.meta.env.DEV) {
         const stats = getCompressionStats(file, fileToUpload);
         console.log(`File compressed: ${file.name}`, {
           original: `${(stats.originalSize / 1024).toFixed(2)} KB`,
@@ -163,8 +163,8 @@ export async function uploadApplicationDocument(
       true // Enable compression
     );
 
-    if (uploadError) {
-      return { data: null, error: uploadError };
+    if (uploadError || !uploadData) {
+      return { data: null, error: uploadError ?? { message: 'Upload failed' } };
     }
 
     // Use compressed size if available, otherwise use original size

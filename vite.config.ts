@@ -10,9 +10,8 @@ const __dirname = dirname(__filename)
 export default defineConfig({
   plugins: [
     react({
-      babel: {
-        plugins: [['babel-plugin-react-compiler']],
-      },
+      // React Compiler needs react/compiler-runtime (React 19 only). Disable until upgrading to React 19.
+      // babel: { plugins: [['babel-plugin-react-compiler']] },
     }),
   ],
   resolve: {
@@ -27,51 +26,31 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: (id) => {
-          // Vendor chunks
+          // Vendor chunks - keep React + misc in one chunk to avoid circular deps (vendor-misc <-> react-vendor)
           if (id.includes('node_modules')) {
-            // React and React DOM
-            if (id.includes('react') || id.includes('react-dom')) {
-              return 'react-vendor';
-            }
-            // Router
             if (id.includes('react-router')) {
               return 'router-vendor';
             }
-            // UI libraries
-            if (id.includes('@radix-ui') || id.includes('lucide-react') || id.includes('sonner')) {
-              return 'ui-vendor';
-            }
-            // Charts
             if (id.includes('recharts')) {
               return 'charts-vendor';
             }
-            // Supabase
             if (id.includes('@supabase')) {
               return 'supabase-vendor';
             }
-            // PDF libraries (jspdf)
             if (id.includes('jspdf')) {
               return 'pdf-vendor';
             }
-            // Excel libraries (xlsx)
             if (id.includes('xlsx')) {
               return 'excel-vendor';
             }
-            // Utility libraries
-            if (id.includes('clsx') || id.includes('tailwind-merge') || id.includes('class-variance-authority')) {
+            if (
+              id.includes('clsx') ||
+              id.includes('tailwind-merge') ||
+              id.includes('class-variance-authority')
+            ) {
               return 'utils-vendor';
             }
-            // Split remaining vendor into smaller chunks by package name
-            const match = id.match(/node_modules\/(@[^/]+\/[^/]+|[^/]+)/);
-            if (match) {
-              const packageName = match[1];
-              // Group smaller packages together
-              if (packageName.startsWith('@')) {
-                return 'vendor-scoped';
-              }
-              return 'vendor-misc';
-            }
-            // Everything else from node_modules
+            // React, React DOM, UI libs, and all other vendor deps in one chunk (no cycle)
             return 'vendor';
           }
         },

@@ -1,4 +1,4 @@
-import { render } from '@react-email/render';
+import { render } from '@react-email/components';
 import React from 'react';
 import type { ComponentType } from 'react';
 

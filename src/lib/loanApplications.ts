@@ -681,7 +681,7 @@ export async function approveApplication(
       await createStatusHistory(data.id, 'approved', user.id, 'Application approved');
     }
 
-    return { data, error: null };
+    return { data: data as LoanApplication, error: null };
   } catch (error) {
     return { data: null, error };
   }

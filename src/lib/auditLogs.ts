@@ -23,11 +23,89 @@ export interface LoanAuditLog {
   changed_by_user_id: string | null;
   created_at: string;
   // Joined data
-  changed_by_user?: User;
+  changed_by_user?: User | null;
 }
 
 export interface LoanAuditLogWithRelations extends LoanAuditLog {
   changed_by_user: User | null;
+}
+
+/** Generic audit log shape for the Audit Logs page (loan-centric for now) */
+export interface AuditLog {
+  id: string;
+  created_at: string;
+  user_id?: string | null;
+  action: string;
+  entity_type?: string | null;
+  entity_id?: string | null;
+}
+
+export interface AuditLogFilters {
+  action?: string;
+}
+
+/** Format date for audit log display */
+export function formatAuditDate(dateStr: string): string {
+  const d = new Date(dateStr);
+  return d.toLocaleString(undefined, {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+}
+
+/** Human-readable label for audit action/event type */
+export function getActionLabel(action: string): string {
+  const labels: Record<string, string> = {
+    penalty_accrual: 'Penalty accrual',
+    status_change: 'Status change',
+    notice_issued: 'Notice issued',
+    threshold_flag: 'Threshold flag',
+    manual_override: 'Manual override',
+    collateral_endorsed: 'Collateral endorsed',
+    disbursement: 'Disbursement',
+    repayment: 'Repayment',
+    extension: 'Extension',
+    other: 'Other',
+  };
+  return labels[action] ?? action.replace(/_/g, ' ');
+}
+
+/**
+ * Fetch audit logs for the global Audit Logs page (loan events only for now)
+ */
+export async function fetchAuditLogs(
+  filters: AuditLogFilters,
+  limit: number,
+  offset: number
+): Promise<{ data: AuditLog[] | null; error: { message: string } | null; count: number | null }> {
+  try {
+    let q = supabase
+      .from('loan_audit_logs')
+      .select('id, event_type, event_description, loan_id, changed_by_user_id, created_at', { count: 'exact' })
+      .order('created_at', { ascending: false })
+      .range(offset, offset + limit - 1);
+    if (filters.action?.trim()) {
+      q = q.eq('event_type', filters.action.trim());
+    }
+    const { data, error, count } = await q;
+
+    if (error) {
+      return { data: null, error: { message: error.message }, count: null };
+    }
+
+    const logs: AuditLog[] = (data || []).map((row: any) => ({
+      id: row.id,
+      created_at: row.created_at,
+      user_id: row.changed_by_user_id,
+      action: row.event_type,
+      entity_type: 'loan',
+      entity_id: row.loan_id,
+    }));
+
+    return { data: logs, error: null, count: count ?? 0 };
+  } catch (err: any) {
+    return { data: null, error: { message: err?.message ?? 'Failed to fetch' }, count: null };
+  }
 }
 
 /**

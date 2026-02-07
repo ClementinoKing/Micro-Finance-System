@@ -245,14 +245,14 @@ export default function Repayments() {
         aValue = a.loan.loan_number;
         bValue = b.loan.loan_number;
       } else if (keyStr === 'client_name') {
-        aValue = `${a.loan.client.first_name} ${a.loan.client.last_name}`;
-        bValue = `${b.loan.client.first_name} ${b.loan.client.last_name}`;
+        aValue = `${a.loan.client?.first_name ?? ''} ${a.loan.client?.last_name ?? ''}`.trim();
+        bValue = `${b.loan.client?.first_name ?? ''} ${b.loan.client?.last_name ?? ''}`.trim();
       } else if (keyStr === 'amount') {
         aValue = a.amount;
         bValue = b.amount;
       } else if (keyStr === 'due_date') {
-        aValue = a.due_date || '';
-        bValue = b.due_date || '';
+        aValue = a.schedule?.due_date ?? '';
+        bValue = b.schedule?.due_date ?? '';
       } else if (keyStr === 'payment_date') {
         aValue = a.payment_date || '';
         bValue = b.payment_date || '';

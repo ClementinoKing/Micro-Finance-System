@@ -10,7 +10,6 @@ import {
   Section,
   Text,
 } from '@react-email/components';
-import * as React from 'react';
 
 interface PaymentReminderEmailProps {
   recipientName: string;
@@ -67,7 +66,7 @@ export const PaymentReminderEmail = ({
             {isOverdue && (
               <>
                 <Text style={detailLabel}>Days Overdue:</Text>
-                <Text style={[detailValue, { color: '#dc2626' }]}>{daysOverdue} day{daysOverdue !== 1 ? 's' : ''}</Text>
+                <Text style={{ ...detailValue, color: '#dc2626' }}>{daysOverdue} day{daysOverdue !== 1 ? 's' : ''}</Text>
               </>
             )}
           </Section>

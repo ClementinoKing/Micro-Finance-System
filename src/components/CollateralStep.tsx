@@ -13,7 +13,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Plus, Edit2, Trash2, X, Check } from 'lucide-react';
 import type { LoanProduct } from '@/lib/loanProducts';
-import type { CreateCollateralData } from '@/lib/collaterals';
 
 export interface CollateralFormData {
   id?: string; // Temporary ID for form state

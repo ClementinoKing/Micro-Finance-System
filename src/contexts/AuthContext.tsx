@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, useRef, type ReactNode } from 'react'
 import type { User, AuthSession } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 
@@ -28,52 +28,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null)
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(true)
+  const profileFetchInFlight = useRef(false)
+  const rpcUnavailable = useRef(false)
 
-  // Fetch user profile from users table
+  // Fetch user profile from users table (single-flight, avoids 404/429 spam)
   const fetchUserProfile = async (userId: string) => {
+    if (profileFetchInFlight.current) return
+    profileFetchInFlight.current = true
     try {
-      // Ensure we have a valid session before making the request
       const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession()
-      
       if (sessionError || !currentSession) {
-        console.warn('No active session for profile fetch:', sessionError?.message)
         setUserProfile(null)
         return
       }
 
-      // Try using RPC function first (if it exists in your database)
-      // This is more secure and bypasses RLS issues
-      try {
+      // Try RPC only if we haven't already seen 404 (avoids repeated 404s on other devices)
+      if (!rpcUnavailable.current) {
         const { data: rpcData, error: rpcError } = await supabase.rpc('get_user_profile', {
-          user_id: userId
+          user_id: userId,
         })
-
+        const isRpcNotFound =
+          rpcError &&
+          ((rpcError as { status?: number }).status === 404 ||
+            rpcError.code === 'PGRST301' ||
+            rpcError.message?.includes('function') ||
+            rpcError.message?.includes('does not exist'))
+        if (isRpcNotFound) {
+          rpcUnavailable.current = true
+        }
         if (!rpcError && rpcData && rpcData.length > 0) {
           setUserProfile(rpcData[0] as UserProfile)
           return
         }
-        
-        // If RPC returns error with 404 status, silently continue to fallback
-        if (rpcError && rpcError.code === 'PGRST301') {
-          // Function doesn't exist, continue to direct query
-        }
-      } catch (rpcErr: any) {
-        // RPC function might not exist (404), continue to direct query
-        // Suppress 404 and function not found errors as they're expected
-        const isExpectedError = 
-          rpcErr?.code === 'PGRST301' || 
-          rpcErr?.code === '42883' || 
-          rpcErr?.status === 404 ||
-          rpcErr?.message?.includes('function') ||
-          rpcErr?.message?.includes('does not exist');
-        
-        if (!isExpectedError) {
-          console.debug('RPC function error:', rpcErr?.message)
+        if (rpcError && !isRpcNotFound) {
+          setUserProfile(null)
+          return
         }
       }
 
-      // Fallback: Direct query - ensure session is attached
-      // The Supabase client should automatically attach the session token
+      // Fallback: direct query (requires RLS: "Users can read own profile" or run migrations/supabase_rpc_function.sql)
       const { data, error } = await supabase
         .from('users')
         .select('id, name, email, role, credit_officer_loan_type, status')
@@ -82,32 +75,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .single()
 
       if (error) {
-        // Check if it's an RLS/authentication issue
-        if (error.code === 'PGRST301' || error.message?.includes('Invalid API key') || error.message?.includes('Unauthorized')) {
-          console.warn('⚠️ Profile fetch failed due to authentication/RLS issues.')
-          console.warn('📋 To fix this, run this SQL in your Supabase SQL Editor:')
-          console.warn('   CREATE POLICY "Users can read own profile" ON users FOR SELECT USING (auth.uid() = id);')
-          console.warn('   Or use the RPC function from supabase_rpc_function.sql')
-        }
-        
-        // Try fallback: check user metadata (this might also fail with 401)
         try {
-          const { data: { user }, error: userError } = await supabase.auth.getUser()
-          if (!userError && user?.user_metadata?.role) {
+          const { data: { user: authUser }, error: userError } = await supabase.auth.getUser()
+          if (!userError && authUser?.user_metadata?.role) {
             setUserProfile({
-              id: user.id,
-              name: user.user_metadata.name || user.email?.split('@')[0] || 'User',
-              email: user.email || '',
-              role: user.user_metadata.role,
-              credit_officer_loan_type: user.user_metadata.credit_officer_loan_type || null,
-              status: user.user_metadata.status || 'active',
+              id: authUser.id,
+              name: authUser.user_metadata.name || authUser.email?.split('@')[0] || 'User',
+              email: authUser.email || '',
+              role: authUser.user_metadata.role,
+              credit_officer_loan_type: authUser.user_metadata.credit_officer_loan_type ?? null,
+              status: authUser.user_metadata.status || 'active',
             })
             return
           }
-        } catch (metadataError) {
-          // Metadata fetch also failed, continue to null
+        } catch {
+          // ignore
         }
-
         setUserProfile(null)
         return
       }
@@ -117,61 +100,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else {
         setUserProfile(null)
       }
-    } catch (error: any) {
-      console.warn('Error fetching user profile:', error?.message || error)
+    } catch (_err) {
       setUserProfile(null)
+    } finally {
+      profileFetchInFlight.current = false
     }
   }
+
+  const lastFetchedUserId = useRef<string | null>(null)
 
   useEffect(() => {
     let mounted = true
 
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    const applySession = (session: AuthSession | null) => {
       if (!mounted) return
-      
       setSession(session)
       setUser(session?.user ?? null)
-      
-      // Set loading to false immediately after getting session
-      // Profile fetch can happen in background
       setLoading(false)
-      
-      // Fetch profile in background (non-blocking)
-      if (session?.user) {
-        fetchUserProfile(session.user.id).catch((error) => {
-          console.warn('Background profile fetch failed:', error)
-        })
-      } else {
+      if (!session?.user) {
         setUserProfile(null)
+        lastFetchedUserId.current = null
+        return
       }
-    }).catch((error) => {
-      console.error('Error getting session:', error)
-      if (mounted) {
-        setLoading(false)
+      const uid = session.user.id
+      // Only fetch when user id changed (avoids 429 from repeated fetches on token refresh)
+      if (lastFetchedUserId.current !== uid) {
+        lastFetchedUserId.current = uid
+        fetchUserProfile(uid).catch(() => {})
       }
+    }
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      applySession(session)
+    }).catch(() => {
+      if (mounted) setLoading(false)
     })
 
-    // Listen for auth changes
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!mounted) return
-      
-      setSession(session)
-      setUser(session?.user ?? null)
-      
-      // Set loading to false immediately
-      setLoading(false)
-      
-      // Fetch profile in background (non-blocking)
-      if (session?.user) {
-        fetchUserProfile(session.user.id).catch((error) => {
-          console.warn('Background profile fetch failed:', error)
-        })
-      } else {
-        setUserProfile(null)
-      }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      applySession(session)
     })
 
     return () => {
