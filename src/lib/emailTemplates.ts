@@ -4,12 +4,18 @@ export type EmailTemplateId =
   | 'loan_update'
   | 'document_request'
   | 'general_notification'
+  | 'whatsapp_payment_reminder'
+  | 'whatsapp_overdue_notice'
+  | 'whatsapp_general_update'
   | 'custom';
+
+export type TemplateChannel = 'email' | 'whatsapp';
 
 export interface EmailTemplate {
   id: EmailTemplateId;
   name: string;
   description: string;
+  channel: TemplateChannel;
   subject: string;
   message: string;
   variables: string[]; // Variables that can be replaced in the template
@@ -20,6 +26,7 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateId, EmailTemplate> = {
     id: 'payment_reminder',
     name: 'Payment Reminder',
     description: 'Remind client about upcoming payment',
+    channel: 'email',
     subject: 'Payment Reminder - Loan {{loan_number}}',
     message: `Dear {{client_name}},
 
@@ -41,6 +48,7 @@ Platinum Finance`,
     id: 'payment_overdue',
     name: 'Overdue Payment Notice',
     description: 'Notify client about overdue payment',
+    channel: 'email',
     subject: 'URGENT: Overdue Payment - Loan {{loan_number}}',
     message: `Dear {{client_name}},
 
@@ -67,6 +75,7 @@ Platinum Finance`,
     id: 'loan_update',
     name: 'Loan Status Update',
     description: 'Update client on loan status changes',
+    channel: 'email',
     subject: 'Loan Status Update - {{loan_number}}',
     message: `Dear {{client_name}},
 
@@ -84,6 +93,7 @@ Platinum Finance`,
     id: 'document_request',
     name: 'Document Request',
     description: 'Request documents from client',
+    channel: 'email',
     subject: 'Document Request - {{loan_number}}',
     message: `Dear {{client_name}},
 
@@ -108,6 +118,7 @@ Platinum Finance`,
     id: 'general_notification',
     name: 'General Notification',
     description: 'General notification to client',
+    channel: 'email',
     subject: 'Important Notice from Platinum Finance',
     message: `Dear {{client_name}},
 
@@ -119,10 +130,38 @@ Best regards,
 Platinum Finance`,
     variables: ['client_name', 'notification_message'],
   },
+  whatsapp_payment_reminder: {
+    id: 'whatsapp_payment_reminder',
+    name: 'WhatsApp Payment Reminder',
+    description: 'WhatsApp reminder for upcoming payment',
+    channel: 'whatsapp',
+    subject: '',
+    message: `Hello {{client_name}}, your payment of {{amount_due}} for loan {{loan_number}} is due on {{due_date}}. Please make payment on time to avoid penalties. Thank you, Platinum Finance.`,
+    variables: ['client_name', 'loan_number', 'due_date', 'amount_due'],
+  },
+  whatsapp_overdue_notice: {
+    id: 'whatsapp_overdue_notice',
+    name: 'WhatsApp Overdue Notice',
+    description: 'WhatsApp notice for overdue payment',
+    channel: 'whatsapp',
+    subject: '',
+    message: `Hello {{client_name}}, your payment for loan {{loan_number}} is overdue by {{days_overdue}} day(s). Amount due: {{amount_due}} (due {{due_date}}). Please pay as soon as possible or contact us for support.`,
+    variables: ['client_name', 'loan_number', 'amount_due', 'due_date', 'days_overdue'],
+  },
+  whatsapp_general_update: {
+    id: 'whatsapp_general_update',
+    name: 'WhatsApp General Update',
+    description: 'General WhatsApp notification',
+    channel: 'whatsapp',
+    subject: '',
+    message: `Hello {{client_name}}, {{notification_message}} - Platinum Finance.`,
+    variables: ['client_name', 'notification_message'],
+  },
   custom: {
     id: 'custom',
     name: 'Custom Message',
     description: 'Write your own custom message',
+    channel: 'email',
     subject: '',
     message: '',
     variables: [],
@@ -152,8 +191,10 @@ export function getTemplate(templateId: EmailTemplateId): EmailTemplate {
 }
 
 /**
- * Get all templates except custom
+ * Get all templates except custom, filtered by channel
  */
-export function getAvailableTemplates(): EmailTemplate[] {
-  return Object.values(EMAIL_TEMPLATES).filter(t => t.id !== 'custom');
+export function getAvailableTemplates(channel: TemplateChannel): EmailTemplate[] {
+  return Object.values(EMAIL_TEMPLATES).filter(
+    (t) => t.id !== 'custom' && t.channel === channel
+  );
 }

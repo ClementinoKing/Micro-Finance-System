@@ -137,7 +137,8 @@ export async function createRepaymentJournal(
   repaymentId: string,
   _loanId: string,
   principalAmount: number,
-  interestAmount: number
+  interestAmount: number,
+  penaltyAmount: number = 0
 ): Promise<{ data: FinancialJournal | null; error: any }> {
   try {
     const { data: { user }, error: userError } = await supabase.auth.getUser();
@@ -146,7 +147,7 @@ export async function createRepaymentJournal(
     }
 
     const journal_number = await generateJournalNumber();
-    const totalAmount = principalAmount + interestAmount;
+    const totalAmount = principalAmount + interestAmount + penaltyAmount;
 
     // Create journal
     // For repayment: Cash increases (debit), Loan Receivable decreases (credit), Interest Income increases (credit)
@@ -176,6 +177,7 @@ export async function createRepaymentJournal(
     // Debit: Cash (asset increases - money received)
     // Credit: Loan Receivable (asset decreases - principal paid)
     // Credit: Interest Income (revenue increases - interest earned)
+    // Credit: Penalty Income (revenue increases - penalties collected)
     const entries = [
       {
         journal_id: journal.id,
@@ -196,6 +198,15 @@ export async function createRepaymentJournal(
         amount: Math.round(interestAmount * 100) / 100,
       },
     ];
+
+    if (penaltyAmount > 0) {
+      entries.push({
+        journal_id: journal.id,
+        entry_type: 'credit' as const,
+        account: 'penalty_income',
+        amount: Math.round(penaltyAmount * 100) / 100,
+      });
+    }
 
     const { error: entriesError } = await supabase
       .from('financial_journal_entries')
@@ -296,4 +307,3 @@ export async function fetchAllJournals(): Promise<{ data: FinancialJournal[] | n
     return { data: null, error };
   }
 }
-

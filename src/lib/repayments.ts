@@ -323,7 +323,7 @@ export async function processRepayment(
     // 3. Update loan aggregates
     const { data: loan } = await supabase
       .from('loans')
-      .select('status, total_paid, principal_paid, interest_paid, outstanding_principal, outstanding_interest, total_outstanding, payments_made, payments_remaining, total_interest')
+      .select('status, total_paid, principal_paid, interest_paid, outstanding_principal, outstanding_interest, total_outstanding, payments_made, payments_remaining, total_interest, accrued_penalties')
       .eq('id', repaymentData.loan_id)
       .single();
 
@@ -331,13 +331,18 @@ export async function processRepayment(
       const newTotalPaid = (loan.total_paid || 0) + repaymentData.amount;
       const newPrincipalPaid = (loan.principal_paid || 0) + repaymentData.principal_amount;
       const newInterestPaid = (loan.interest_paid || 0) + repaymentData.interest_amount;
+      const penaltyPaid = Math.min(
+        loan.accrued_penalties || 0,
+        repaymentData.penalty_amount || 0
+      );
       const newOutstandingPrincipal = Math.max(0, (loan.outstanding_principal || 0) - repaymentData.principal_amount);
       const newPaymentsMade = (loan.payments_made || 0) + 1;
       const newPaymentsRemaining = Math.max(0, (loan.payments_remaining || 0) - 1);
 
       // Recalculate outstanding interest
       const newOutstandingInterest = Math.max(0, (loan.total_interest || 0) - newInterestPaid);
-      const newTotalOutstanding = newOutstandingPrincipal + newOutstandingInterest;
+      const newAccruedPenalties = Math.max(0, (loan.accrued_penalties || 0) - penaltyPaid);
+      const newTotalOutstanding = newOutstandingPrincipal + newOutstandingInterest + newAccruedPenalties;
 
       // Update next_payment_date if there are remaining payments
       let nextPaymentDate = null;
@@ -356,7 +361,7 @@ export async function processRepayment(
 
       // Update loan status to completed if fully paid
       let newStatus = loan.status;
-      if (newTotalOutstanding <= 0 && newPaymentsRemaining === 0) {
+      if (newTotalOutstanding <= 0 && newPaymentsRemaining === 0 && newAccruedPenalties <= 0) {
         newStatus = 'completed';
       }
 
@@ -368,6 +373,7 @@ export async function processRepayment(
           interest_paid: newInterestPaid,
           outstanding_principal: newOutstandingPrincipal,
           outstanding_interest: newOutstandingInterest,
+          accrued_penalties: newAccruedPenalties,
           total_outstanding: newTotalOutstanding,
           payments_made: newPaymentsMade,
           payments_remaining: newPaymentsRemaining,
@@ -385,7 +391,8 @@ export async function processRepayment(
       repayment.id,
       repaymentData.loan_id,
       repaymentData.principal_amount,
-      repaymentData.interest_amount
+      repaymentData.interest_amount,
+      repaymentData.penalty_amount ?? 0
     );
 
     if (journalError) {

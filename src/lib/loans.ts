@@ -255,15 +255,17 @@ export async function createLoanFromApplication(
     // 2. Generate loan_number
     const loan_number = await generateLoanNumber();
 
-    // 3. Fetch product to get interest_method and repayment_start_delay
+    // 3. Fetch product configuration values used when creating the loan
     const { data: product } = await supabase
       .from('loan_products')
-      .select('interest_method, repayment_start_delay')
+      .select('interest_method, repayment_start_delay, penalty_rate, grace_period_days')
       .eq('id', application.product_id)
       .single();
 
     const repaymentStartDelay = product?.repayment_start_delay || 1;
     const interestMethod = (product?.interest_method || 'simple_compound') as 'simple_compound' | 'true_compound' | 'reducing_balance';
+    const penaltyRate = product?.penalty_rate ?? 5.0;
+    const gracePeriodDays = product?.grace_period_days ?? 5;
 
     // 4. Calculate dates
     const dates = calculateLoanDates(
@@ -274,7 +276,6 @@ export async function createLoanFromApplication(
 
     // 4.5. Calculate penalty-related dates
     const contractualDueDate = dates.maturityDate;
-    const gracePeriodDays = 5;
     const gracePeriodEndDate = new Date(contractualDueDate);
     gracePeriodEndDate.setDate(gracePeriodEndDate.getDate() + gracePeriodDays);
 
@@ -304,7 +305,7 @@ export async function createLoanFromApplication(
       maturity_date: dates.maturityDate,
       next_payment_date: dates.nextPaymentDate,
       contractual_due_date: contractualDueDate,
-      penalty_rate: 5.0,
+      penalty_rate: penaltyRate,
       arrangement_fee: application.amount * 0.05, // 5% of loan amount
       accrued_penalties: 0,
       grace_period_days: gracePeriodDays,
@@ -711,4 +712,3 @@ export async function approveExtension(
     return { data: null, error };
   }
 }
-

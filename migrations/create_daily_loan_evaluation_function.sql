@@ -15,6 +15,8 @@ DECLARE
   v_days_past_due INTEGER;
   v_new_status VARCHAR(50);
   v_old_status VARCHAR(50);
+  v_effective_penalty_rate NUMERIC(5, 2);
+  v_effective_grace_days INTEGER;
   v_outstanding_balance NUMERIC(15, 2);
   v_daily_penalty NUMERIC(15, 2);
   v_total_exposure NUMERIC(15, 2);
@@ -37,6 +39,7 @@ BEGIN
       l.loan_number,
       l.status,
       l.contractual_due_date,
+      l.product_id,
       l.penalty_rate,
       l.grace_period_days,
       l.grace_period_end_date,
@@ -47,8 +50,11 @@ BEGIN
       l.exposure_threshold_flag,
       l.final_notice_date,
       l.final_notice_expiry_date,
-      l.application_id
+      l.application_id,
+      p.penalty_rate AS product_penalty_rate,
+      p.grace_period_days AS product_grace_period_days
     FROM public.loans l
+    LEFT JOIN public.loan_products p ON p.id = l.product_id
     WHERE l.status IN ('active', 'grace_period', 'penalized', 'defaulted')
       AND l.deleted_at IS NULL
       AND l.contractual_due_date IS NOT NULL
@@ -56,6 +62,8 @@ BEGIN
     BEGIN
       v_processed_count := v_processed_count + 1;
       v_old_status := v_loan.status;
+      v_effective_penalty_rate := COALESCE(v_loan.product_penalty_rate, v_loan.penalty_rate, 5.0);
+      v_effective_grace_days := COALESCE(v_loan.product_grace_period_days, v_loan.grace_period_days, 5);
       
       -- Calculate days past due (calendar days)
       v_days_past_due := v_today - v_loan.contractual_due_date;
@@ -63,9 +71,9 @@ BEGIN
       -- Determine new status based on days overdue
       IF v_days_past_due <= 0 THEN
         v_new_status := 'active';
-      ELSIF v_days_past_due BETWEEN 1 AND 5 THEN
+      ELSIF v_days_past_due BETWEEN 1 AND v_effective_grace_days THEN
         v_new_status := 'grace_period';
-      ELSIF v_days_past_due BETWEEN 6 AND 29 THEN
+      ELSIF v_days_past_due BETWEEN (v_effective_grace_days + 1) AND 29 THEN
         v_new_status := 'penalized';
       ELSE
         v_new_status := 'defaulted';
@@ -100,21 +108,22 @@ BEGIN
       
       -- Calculate grace period end date if not set
       IF v_loan.grace_period_end_date IS NULL AND v_loan.contractual_due_date IS NOT NULL THEN
-        v_grace_period_end := v_loan.contractual_due_date + (v_loan.grace_period_days || ' days')::INTERVAL;
+        v_grace_period_end := v_loan.contractual_due_date + (v_effective_grace_days || ' days')::INTERVAL;
         UPDATE public.loans
-        SET grace_period_end_date = v_grace_period_end
+        SET
+          grace_period_days = v_effective_grace_days,
+          grace_period_end_date = v_grace_period_end
         WHERE id = v_loan.id;
       END IF;
       
       -- Apply penalties if past grace period (6+ days overdue)
-      IF v_days_past_due > v_loan.grace_period_days THEN
-        -- Calculate outstanding balance (principal + interest - payments + accrued penalties)
+      IF v_days_past_due > v_effective_grace_days THEN
+        -- Calculate outstanding balance base (principal + interest only, non-compounding)
         v_outstanding_balance := COALESCE(v_loan.outstanding_principal, 0) + 
-                                COALESCE(v_loan.outstanding_interest, 0) + 
-                                COALESCE(v_loan.accrued_penalties, 0);
+                                COALESCE(v_loan.outstanding_interest, 0);
         
         -- Calculate daily penalty: (outstanding_balance * penalty_rate / 100) / 365
-        v_daily_penalty := (v_outstanding_balance * COALESCE(v_loan.penalty_rate, 5.0) / 100.0) / 365.0;
+        v_daily_penalty := (v_outstanding_balance * v_effective_penalty_rate / 100.0) / 365.0;
         
         -- Check if accrual already exists for today (prevent duplicates)
         SELECT EXISTS (
@@ -135,7 +144,7 @@ BEGIN
             v_loan.id,
             v_today,
             v_outstanding_balance,
-            COALESCE(v_loan.penalty_rate, 5.0),
+            v_effective_penalty_rate,
             v_daily_penalty,
             v_days_past_due
           );
@@ -143,6 +152,7 @@ BEGIN
           -- Update loan accrued_penalties and total_outstanding
           UPDATE public.loans
           SET 
+            penalty_rate = v_effective_penalty_rate,
             accrued_penalties = COALESCE(accrued_penalties, 0) + v_daily_penalty,
             total_outstanding = COALESCE(total_outstanding, 0) + v_daily_penalty,
             updated_at = NOW()
@@ -161,7 +171,7 @@ BEGIN
             v_loan.id,
             'penalty_accrual',
             format('Penalty accrued: %s (outstanding balance: %s, rate: %s%%, days overdue: %s)',
-              v_daily_penalty, v_outstanding_balance, COALESCE(v_loan.penalty_rate, 5.0), v_days_past_due),
+              v_daily_penalty, v_outstanding_balance, v_effective_penalty_rate, v_days_past_due),
             jsonb_build_object('accrued_penalties', v_loan.accrued_penalties),
             jsonb_build_object('accrued_penalties', COALESCE(v_loan.accrued_penalties, 0) + v_daily_penalty)
           );

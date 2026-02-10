@@ -247,7 +247,7 @@ export async function fetchOverdueLoans(): Promise<{
         product:loan_products(*),
         application:loan_applications(*)
       `)
-      .eq('status', 'active')
+      .in('status', ['active', 'grace_period', 'penalized', 'defaulted'])
       .gt('days_overdue', 0)
       .is('deleted_at', null)
       .order('days_overdue', { ascending: false });
@@ -289,7 +289,7 @@ export async function fetchDelinquentAccounts(): Promise<{
         product:loan_products(*),
         application:loan_applications(*)
       `)
-      .in('status', ['active', 'defaulted'])
+      .in('status', ['active', 'grace_period', 'penalized', 'defaulted'])
       .gt('days_overdue', 0)
       .is('deleted_at', null)
       .order('days_overdue', { ascending: false });
@@ -659,4 +659,3 @@ export async function fetchRecentActivities(
     return { data: null, error };
   }
 }
-

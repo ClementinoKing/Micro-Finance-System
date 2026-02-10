@@ -30,10 +30,11 @@ import {
   type SortConfig,
 } from '@/lib/utils';
 import {
-  Eye,
   Download,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   ArrowUpDown,
   X,
   Mail,
@@ -43,6 +44,9 @@ import {
   AlertCircle,
   DollarSign,
   Receipt,
+  MoreHorizontal,
+  ExternalLink,
+  Eye,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
@@ -50,6 +54,7 @@ import { toast } from '@/lib/toast';
 import { type CollectionItem } from '@/data/mockCollectionsData';
 import { fetchCollections } from '@/lib/collections';
 import { RepaymentScheduleModal } from '@/components/RepaymentScheduleModal';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 type FilterStatus = 'all' | 'overdue' | 'delinquent' | 'in_collections' | 'resolved' | 'upcoming' | 'collected';
 
@@ -169,7 +174,7 @@ export default function Collections() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage] = useState(10);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   // Repayment schedule modal state
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -324,10 +329,29 @@ export default function Collections() {
 
   // Pagination
   const totalPages = Math.ceil(sortedCollections.length / itemsPerPage);
+  const startItemIndex = sortedCollections.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
+  const endItemIndex = Math.min(currentPage * itemsPerPage, sortedCollections.length);
   const paginatedCollections = useMemo(() => {
     const startIndex = (currentPage - 1) * itemsPerPage;
     return sortedCollections.slice(startIndex, startIndex + itemsPerPage);
   }, [sortedCollections, currentPage, itemsPerPage]);
+
+  const visiblePageNumbers = useMemo(() => {
+    const maxVisible = 5;
+    if (totalPages <= maxVisible) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+
+    const half = Math.floor(maxVisible / 2);
+    let start = Math.max(1, currentPage - half);
+    let end = Math.min(totalPages, start + maxVisible - 1);
+
+    if (end - start < maxVisible - 1) {
+      start = Math.max(1, end - maxVisible + 1);
+    }
+
+    return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  }, [currentPage, totalPages]);
 
   const handleSort = (key: keyof CollectionItem) => {
     const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
@@ -363,6 +387,10 @@ export default function Collections() {
     setSelectedLoanId(item.loan_id);
     setSelectedLoanNumber(item.loan_number);
     setScheduleModalOpen(true);
+  };
+
+  const handleViewCase = (item: CollectionItem) => {
+    navigate(`/collections/${item.loan_id}?month=${selectedMonth}`);
   };
 
   const clearFilters = () => {
@@ -522,11 +550,34 @@ export default function Collections() {
 
       {/* Collections Table */}
       <Card>
-        <CardHeader>
-          <CardTitle>Collection Cases</CardTitle>
-          <CardDescription>
-            {sortedCollections.length} case{sortedCollections.length !== 1 ? 's' : ''} found
-          </CardDescription>
+        <CardHeader className="pb-3">
+          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+            <div>
+              <CardTitle>Collection Cases</CardTitle>
+              <CardDescription>
+                {sortedCollections.length} case{sortedCollections.length !== 1 ? 's' : ''} found
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">Rows</span>
+              <Select
+                value={String(itemsPerPage)}
+                onValueChange={(value) => {
+                  setItemsPerPage(Number(value));
+                  setCurrentPage(1);
+                }}
+              >
+                <SelectTrigger className="h-8 w-[88px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="10">10</SelectItem>
+                  <SelectItem value="20">20</SelectItem>
+                  <SelectItem value="50">50</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
           {paginatedCollections.length === 0 ? (
@@ -536,15 +587,16 @@ export default function Collections() {
             </div>
           ) : (
             <>
-              <Table>
-                <TableHeader>
+              <div className="rounded-md border overflow-hidden">
+              <Table className="table-auto [&_th]:h-9 [&_th]:px-2 [&_td]:px-2 [&_td]:py-2">
+                <TableHeader className="bg-muted/30">
                   <TableRow>
                     <TableHead>
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => handleSort('loan_number')}
-                        className="h-8 -ml-3"
+                        className="h-7 -ml-2"
                       >
                         Loan Number
                         <ArrowUpDown className="ml-2 h-3 w-3" />
@@ -555,7 +607,7 @@ export default function Collections() {
                         variant="ghost"
                         size="sm"
                         onClick={() => handleSort('client_name')}
-                        className="h-8 -ml-3"
+                        className="h-7 -ml-2"
                       >
                         Client
                         <ArrowUpDown className="ml-2 h-3 w-3" />
@@ -566,20 +618,9 @@ export default function Collections() {
                         variant="ghost"
                         size="sm"
                         onClick={() => handleSort('outstanding_amount')}
-                        className="h-8 -ml-3"
+                        className="h-7 -ml-2"
                       >
                         Outstanding Amount
-                        <ArrowUpDown className="ml-2 h-3 w-3" />
-                      </Button>
-                    </TableHead>
-                    <TableHead className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleSort('monthly_payment')}
-                        className="h-8 -ml-3"
-                      >
-                        Monthly Payment
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
@@ -588,20 +629,20 @@ export default function Collections() {
                         variant="ghost"
                         size="sm"
                         onClick={() => handleSort('next_payment_date')}
-                        className="h-8 -ml-3"
+                        className="h-7 -ml-2"
                       >
                         Due Date
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
-                    <TableHead className="text-right">
+                    <TableHead className="text-left">
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => handleSort('days_overdue')}
-                        className="h-8 -ml-3"
+                        className="h-7 -ml-2"
                       >
-                        Days Overdue / Until Due
+                        Days
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
@@ -610,52 +651,38 @@ export default function Collections() {
                         variant="ghost"
                         size="sm"
                         onClick={() => handleSort('status')}
-                        className="h-8 -ml-3"
+                        className="h-7 -ml-2"
                       >
-                        Status
+                        Status / Priority
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
-                    <TableHead>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleSort('collection_priority')}
-                        className="h-8 -ml-3"
-                      >
-                        Priority
-                        <ArrowUpDown className="ml-2 h-3 w-3" />
-                      </Button>
-                    </TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="text-right w-[56px]">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {paginatedCollections.map((item) => (
                     <TableRow
                       key={item.id}
-                      className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => navigate(`/loans`)}
+                      className="cursor-pointer hover:bg-muted/40"
+                      onClick={() => handleViewCase(item)}
                     >
-                      <TableCell className="font-medium">
+                      <TableCell className="font-medium whitespace-nowrap">
                         {item.loan_number}
                       </TableCell>
                       <TableCell>
-                        <div>
-                          <div className="font-medium">{item.client_name}</div>
-                          <div className="text-sm text-muted-foreground">
+                        <div className="space-y-0.5 max-w-[220px]">
+                          <div className="font-medium truncate">{item.client_name}</div>
+                          <div className="text-xs text-muted-foreground truncate">
                             {item.client_email}
                           </div>
                         </div>
                       </TableCell>
-                      <TableCell className="text-right font-medium">
+                      <TableCell className="text-right font-medium whitespace-nowrap">
                         MWK {formatCurrency(item.outstanding_amount)}
                       </TableCell>
-                      <TableCell className="text-right font-medium">
-                        MWK {formatCurrency(item.monthly_payment)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-1">
+                      <TableCell className="whitespace-nowrap">
+                        <div className="flex flex-col gap-0.5">
                           <span className="font-medium">
                             {formatDate(item.next_payment_date)}
                           </span>
@@ -681,7 +708,7 @@ export default function Collections() {
                           })()}
                         </div>
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="text-left whitespace-nowrap">
                         {item.status === 'collected' ? (
                           <span className="font-medium text-green-600">
                             Collected
@@ -715,118 +742,164 @@ export default function Collections() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <span
-                          className={cn(
-                            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                            getStatusBadgeColor(item.status, item.days_overdue)
-                          )}
-                        >
-                          {getStatusLabel(item.status)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <span
-                          className={cn(
-                            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                            getPriorityBadgeColor(item.collection_priority)
-                          )}
-                        >
-                          {getPriorityLabel(item.collection_priority)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-end gap-2">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleViewSchedule(item);
-                            }}
-                            title="View Repayment Schedule"
-                            className="text-purple-600 hover:text-purple-700 hover:bg-purple-50"
+                        <div className="flex flex-col gap-0.5">
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium w-fit',
+                              getStatusBadgeColor(item.status, item.days_overdue)
+                            )}
                           >
-                            <Calendar className="h-4 w-4" />
-                          </Button>
-                          {item.status !== 'collected' && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSendReminder(item);
-                              }}
-                              title="Send Reminder"
-                              className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
-                            >
-                              <Mail className="h-4 w-4" />
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigate(`/loans`);
-                            }}
-                            title="View Loan Details"
+                            {getStatusLabel(item.status)}
+                          </span>
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium w-fit',
+                              getPriorityBadgeColor(item.collection_priority)
+                            )}
                           >
-                            <Eye className="h-4 w-4" />
-                          </Button>
-                          {item.status !== 'resolved' && item.status !== 'collected' && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleMarkResolved(item);
-                              }}
-                              title="Mark as Resolved"
-                              className="text-green-600 hover:text-green-700 hover:bg-green-50"
-                            >
-                              <CheckCircle className="h-4 w-4" />
-                            </Button>
-                          )}
+                            {getPriorityLabel(item.collection_priority)}
+                          </span>
                         </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={(e) => e.stopPropagation()}
+                              className="h-8 w-8"
+                              title="More actions"
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent align="end" className="w-52 p-1">
+                            <div className="flex flex-col">
+                              <Button
+                                variant="ghost"
+                                className="justify-start"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleViewCase(item);
+                                }}
+                              >
+                                <Eye className="h-4 w-4 mr-2" />
+                                View Collection Case
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                className="justify-start"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigate(`/loans/${item.loan_id}`);
+                                }}
+                              >
+                                <ExternalLink className="h-4 w-4 mr-2" />
+                                Open Loan Details
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                className="justify-start"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleViewSchedule(item);
+                                }}
+                              >
+                                <Calendar className="h-4 w-4 mr-2" />
+                                View Repayment Schedule
+                              </Button>
+                              {item.status !== 'collected' && (
+                                <Button
+                                  variant="ghost"
+                                  className="justify-start text-blue-600 hover:text-blue-700"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSendReminder(item);
+                                  }}
+                                >
+                                  <Mail className="h-4 w-4 mr-2" />
+                                  Send Reminder
+                                </Button>
+                              )}
+                              {item.status !== 'resolved' && item.status !== 'collected' && (
+                                <Button
+                                  variant="ghost"
+                                  className="justify-start text-green-600 hover:text-green-700"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleMarkResolved(item);
+                                  }}
+                                >
+                                  <CheckCircle className="h-4 w-4 mr-2" />
+                                  Mark as Resolved
+                                </Button>
+                              )}
+                            </div>
+                          </PopoverContent>
+                        </Popover>
                       </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
+              </div>
 
               {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm text-muted-foreground">
-                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
-                    {Math.min(currentPage * itemsPerPage, sortedCollections.length)} of{' '}
-                    {sortedCollections.length} cases
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                      disabled={currentPage === 1}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <div className="text-sm">
-                      Page {currentPage} of {totalPages}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                      disabled={currentPage === totalPages}
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mt-4">
+                <div className="text-sm text-muted-foreground">
+                  Showing {startItemIndex} to {endItemIndex} of {sortedCollections.length} cases
                 </div>
-              )}
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => setCurrentPage(1)}
+                    disabled={currentPage === 1}
+                  >
+                    <ChevronsLeft className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
+                    disabled={currentPage === 1}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  {visiblePageNumbers.map((pageNum) => (
+                    <Button
+                      key={pageNum}
+                      variant={pageNum === currentPage ? 'default' : 'outline'}
+                      size="sm"
+                      className="h-8 min-w-8 px-2"
+                      onClick={() => setCurrentPage(pageNum)}
+                    >
+                      {pageNum}
+                    </Button>
+                  ))}
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
+                    disabled={currentPage === totalPages || totalPages === 0}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => setCurrentPage(totalPages)}
+                    disabled={currentPage === totalPages || totalPages === 0}
+                  >
+                    <ChevronsRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
             </>
           )}
         </CardContent>
@@ -842,4 +915,3 @@ export default function Collections() {
     </div>
   );
 }
-

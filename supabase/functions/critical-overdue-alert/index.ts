@@ -75,7 +75,7 @@ serve(async (req) => {
       .eq('status', 'overdue')
       .lte('due_date', thirtyDaysAgo)
       .is('loan.deleted_at', null)
-      .eq('loan.status', 'active')
+      .in('loan.status', ['active', 'grace_period', 'penalized', 'defaulted'])
       .order('due_date', { ascending: true });
 
     // Fetch very critical overdue loans (60+ days)
@@ -99,7 +99,7 @@ serve(async (req) => {
       .eq('status', 'overdue')
       .lte('due_date', sixtyDaysAgo)
       .is('loan.deleted_at', null)
-      .eq('loan.status', 'active')
+      .in('loan.status', ['active', 'grace_period', 'penalized', 'defaulted'])
       .order('due_date', { ascending: true });
 
     if ((overdue30Plus || []).length === 0) {

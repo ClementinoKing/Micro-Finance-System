@@ -30,11 +30,12 @@ interface ProductFormModalProps {
   isLoading?: boolean;
 }
 
-type TabType = 'basic' | 'terms' | 'requirements';
+type TabType = 'basic' | 'terms' | 'penalties' | 'requirements';
 
 const TABS: { id: TabType; label: string }[] = [
   { id: 'basic', label: 'Basic Information' },
   { id: 'terms', label: 'Terms & Rates' },
+  { id: 'penalties', label: 'Penalties' },
   { id: 'requirements', label: 'Requirements' },
 ];
 
@@ -60,6 +61,8 @@ export function ProductFormModal({
     min_term: 0,
     max_term: 0,
     repayment_start_delay: 1,
+    penalty_rate: 5,
+    grace_period_days: 5,
     status: 'active',
     requires_employee_number: false,
     requires_psm_verification: false,
@@ -94,6 +97,8 @@ export function ProductFormModal({
           min_term: product.min_term,
           max_term: product.max_term,
           repayment_start_delay: product.repayment_start_delay,
+          penalty_rate: product.penalty_rate ?? 5,
+          grace_period_days: product.grace_period_days ?? 5,
           status: product.status,
           requires_employee_number: product.requires_employee_number,
           requires_psm_verification: product.requires_psm_verification,
@@ -120,6 +125,8 @@ export function ProductFormModal({
           min_term: 0,
           max_term: 0,
           repayment_start_delay: 1,
+          penalty_rate: 5,
+          grace_period_days: 5,
           status: 'active',
           requires_employee_number: false,
           requires_psm_verification: false,
@@ -172,6 +179,14 @@ export function ProductFormModal({
 
     if (!formData.interest_method) {
       newErrors.interest_method = 'Interest method is required';
+    }
+
+    if ((formData.penalty_rate ?? 0) < 0 || (formData.penalty_rate ?? 0) > 100) {
+      newErrors.penalty_rate = 'Penalty rate must be between 0 and 100';
+    }
+
+    if ((formData.grace_period_days ?? 0) < 0) {
+      newErrors.grace_period_days = 'Grace period days cannot be negative';
     }
 
     if (formData.min_amount <= 0) {
@@ -568,6 +583,56 @@ export function ProductFormModal({
                     placeholder="1"
                   />
                 </FieldGroup>
+
+              </div>
+            )}
+
+            {/* Penalties Tab */}
+            {activeTab === 'penalties' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <FieldGroup>
+                    <FieldLabel htmlFor="penalty_rate">Penalty Rate (%)</FieldLabel>
+                    <Input
+                      id="penalty_rate"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      value={formData.penalty_rate ?? 5}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          penalty_rate: parseFloat(e.target.value) || 0,
+                        })
+                      }
+                      placeholder="5.00"
+                    />
+                    {errors.penalty_rate && (
+                      <p className="text-sm text-destructive mt-1">{errors.penalty_rate}</p>
+                    )}
+                  </FieldGroup>
+
+                  <FieldGroup>
+                    <FieldLabel htmlFor="grace_period_days">Grace Period (days)</FieldLabel>
+                    <Input
+                      id="grace_period_days"
+                      type="number"
+                      min="0"
+                      value={formData.grace_period_days ?? 5}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          grace_period_days: parseInt(e.target.value, 10) || 0,
+                        })
+                      }
+                      placeholder="5"
+                    />
+                    {errors.grace_period_days && (
+                      <p className="text-sm text-destructive mt-1">{errors.grace_period_days}</p>
+                    )}
+                  </FieldGroup>
+                </div>
               </div>
             )}
 
@@ -813,4 +878,3 @@ export function ProductFormModal({
     document.body
   );
 }
-

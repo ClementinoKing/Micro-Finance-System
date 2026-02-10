@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import {
   Card,
   CardContent,
@@ -342,9 +342,11 @@ export default function LoanDetail() {
   const principalProgress = loan.principal_amount > 0 
     ? Math.round((loan.principal_paid / loan.principal_amount) * 100) 
     : 0;
+  const panelCardClass = 'border border-border/60 shadow-sm';
+  const metricCardClass = 'border border-border/60 shadow-sm';
 
   return (
-    <div className="space-y-6 relative">
+    <div className="relative mx-auto max-w-6xl space-y-8 px-4 pb-10 pt-1 sm:px-6 lg:px-8">
       {/* Loading Overlay */}
       {isDisbursing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 backdrop-blur-sm">
@@ -358,148 +360,136 @@ export default function LoanDetail() {
       )}
 
       {/* Header Section */}
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => navigate('/loans')}
-            className="h-9 w-9"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div className="flex-1">
-            <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-                Loan Details
-              </h1>
-              <span className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
-                getStatusBadgeClass(loan.status)
-              )}>
-                {getStatusIcon(loan.status)}
-                {getStatusLabel(loan.status)}
-              </span>
+      <Card className={panelCardClass}>
+        <CardContent className="p-4 sm:p-6">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex items-start gap-4">
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => navigate('/loans')}
+                className="mt-0.5 h-9 w-9 shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+              <div className="flex-1">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">
+                    Loan Details
+                  </h1>
+                  <span className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
+                    getStatusBadgeClass(loan.status)
+                  )}>
+                    {getStatusIcon(loan.status)}
+                    {getStatusLabel(loan.status)}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm text-muted-foreground">
+                  Loan Number: <span className="font-medium text-foreground">{loan.loan_number}</span>
+                </p>
+              </div>
             </div>
-            <p className="text-sm text-muted-foreground mt-1.5">
-              Loan Number: <span className="font-medium text-foreground">{loan.loan_number}</span>
-            </p>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {canDisburse && (
-            <Button
-              onClick={handleDisburse}
-              disabled={isDisbursing}
-              size="lg"
-              className="bg-green-600 hover:bg-green-700 text-white shadow-md hover:shadow-lg transition-all"
-            >
-              <CreditCard className="h-5 w-5 mr-2" />
-              Disburse Loan
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            onClick={() => navigate('/repayments')}
-            className="shadow-sm"
-          >
-            <Receipt className="h-4 w-4 mr-2" />
-            View Repayments
-          </Button>
-        </div>
-      </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {canDisburse && (
+                <Button
+                  onClick={handleDisburse}
+                  disabled={isDisbursing}
+                  className="bg-green-600 hover:bg-green-700 text-white"
+                >
+                  <CreditCard className="h-4 w-4 mr-2" />
+                  Disburse Loan
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                onClick={() => navigate('/repayments')}
+              >
+                <Receipt className="h-4 w-4 mr-2" />
+                View Repayments
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Key Metrics Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card className="border-l-4 border-l-primary shadow-sm">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Amount</CardTitle>
-              <DollarSign className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                MWK {formatCurrency(loan.total_amount)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Principal + Interest
-              </p>
-            </CardContent>
-          </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Card className={metricCardClass}>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Total Amount</CardTitle>
+            <DollarSign className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-semibold">
+              MWK {formatCurrency(loan.total_amount)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Principal + interest
+            </p>
+          </CardContent>
+        </Card>
 
-          <Card className={cn(
-            "border-l-4 shadow-sm",
-            loan.total_outstanding > 0 
-              ? "border-l-orange-500" 
-              : "border-l-green-500"
-          )}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Outstanding</CardTitle>
-              <TrendingDown className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className={cn(
-                "text-2xl font-bold",
-                loan.total_outstanding > 0 ? "text-orange-600" : "text-green-600"
-              )}>
-                MWK {formatCurrency(loan.total_outstanding)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {loan.total_outstanding > 0 ? "Remaining balance" : "Fully paid"}
-              </p>
-            </CardContent>
-          </Card>
+        <Card className={metricCardClass}>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Outstanding</CardTitle>
+            <TrendingDown className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className={cn(
+              'text-2xl font-semibold',
+              loan.total_outstanding > 0 ? 'text-orange-600' : 'text-green-600'
+            )}>
+              MWK {formatCurrency(loan.total_outstanding)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {loan.total_outstanding > 0 ? 'Remaining balance' : 'Fully paid'}
+            </p>
+          </CardContent>
+        </Card>
 
-          <Card className="border-l-4 border-l-blue-500 shadow-sm">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Paid</CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-green-600">
-                MWK {formatCurrency(loan.total_paid)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {repaymentProgress}% of total amount
-              </p>
-            </CardContent>
-          </Card>
+        <Card className={metricCardClass}>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Total Paid</CardTitle>
+            <TrendingUp className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-semibold text-green-600">
+              MWK {formatCurrency(loan.total_paid)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {repaymentProgress}% of total amount
+            </p>
+          </CardContent>
+        </Card>
 
-          <Card className={cn(
-            "border-l-4 shadow-sm",
-            loan.days_overdue > 0 
-              ? "border-l-red-500 bg-red-50 dark:bg-red-950/20" 
-              : "border-l-green-500"
-          )}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Payment Status</CardTitle>
-              {loan.days_overdue > 0 ? (
-                <AlertCircle className="h-4 w-4 text-red-600" />
-              ) : (
-                <CheckCircle className="h-4 w-4 text-green-600" />
-              )}
-            </CardHeader>
-            <CardContent>
-              <div className={cn(
-                "text-2xl font-bold",
-                loan.days_overdue > 0 ? "text-red-600" : "text-green-600"
-              )}>
-                {loan.payments_made} / {loan.term_months}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {loan.days_overdue > 0 
-                  ? `${loan.days_overdue} days overdue` 
-                  : `${loan.payments_remaining} remaining`}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+        <Card className={metricCardClass}>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Payment Status</CardTitle>
+            {loan.days_overdue > 0 ? (
+              <AlertCircle className="h-4 w-4 text-red-600" />
+            ) : (
+              <CheckCircle className="h-4 w-4 text-green-600" />
+            )}
+          </CardHeader>
+          <CardContent>
+            <div className={cn(
+              'text-2xl font-semibold',
+              loan.days_overdue > 0 ? 'text-red-600' : 'text-foreground'
+            )}>
+              {loan.payments_made} / {loan.term_months}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {loan.days_overdue > 0
+                ? `${loan.days_overdue} days overdue`
+                : `${loan.payments_remaining} remaining`}
+            </p>
+          </CardContent>
+        </Card>
       </div>
 
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column - Main Details */}
-        <div className="lg:col-span-2 space-y-6">
+      {/* Main Content */}
+      <div className="space-y-8">
           {/* Group Members Card - Show if group loan */}
           {groupMembers.length > 0 && (() => {
             // Calculate total group loan amount
@@ -1201,73 +1191,75 @@ export default function LoanDetail() {
           )}
 
           {/* Penalty Information Card */}
-          {(loan.accrued_penalties > 0 || penaltyAccruals.length > 0 || loan.status === 'penalized' || loan.status === 'grace_period') && (
-            <Card className="shadow-sm">
-              <CardHeader className="border-b">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-lg bg-orange-500/10">
-                    <AlertTriangle className="h-5 w-5 text-orange-600" />
-                  </div>
-                  <CardTitle>Penalty Information</CardTitle>
+          <Card className="shadow-sm">
+            <CardHeader className="border-b">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-orange-500/10">
+                  <AlertTriangle className="h-5 w-5 text-orange-600" />
                 </div>
-              </CardHeader>
-              <CardContent className="pt-6">
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <div className="text-sm text-muted-foreground">Accrued Penalties</div>
-                      <div className="text-xl font-bold text-orange-600">
-                        MWK {formatCurrency(loan.accrued_penalties || 0)}
-                      </div>
+                <CardTitle>Penalty Information</CardTitle>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6">
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="text-sm text-muted-foreground">Accrued Penalties</div>
+                    <div className="text-xl font-bold text-orange-600">
+                      MWK {formatCurrency(loan.accrued_penalties || 0)}
                     </div>
-                    <div>
-                      <div className="text-sm text-muted-foreground">Penalty Rate</div>
-                      <div className="text-lg font-semibold">{loan.penalty_rate || 5}%</div>
-                    </div>
-                    {loan.contractual_due_date && (
-                      <div>
-                        <div className="text-sm text-muted-foreground">Contractual Due Date</div>
-                        <div className="text-base font-medium">{formatDate(loan.contractual_due_date)}</div>
-                      </div>
-                    )}
-                    {loan.grace_period_end_date && (
-                      <div>
-                        <div className="text-sm text-muted-foreground">Grace Period End</div>
-                        <div className="text-base font-medium">{formatDate(loan.grace_period_end_date)}</div>
-                      </div>
-                    )}
                   </div>
-                  {penaltyAccruals.length > 0 && (
-                    <div className="mt-4">
-                      <div className="text-sm font-semibold mb-2">Penalty Accrual History</div>
-                      <div className="rounded-lg border overflow-hidden">
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>Date</TableHead>
-                              <TableHead className="text-right">Outstanding Balance</TableHead>
-                              <TableHead className="text-right">Penalty Amount</TableHead>
-                              <TableHead className="text-right">Days Past Due</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {penaltyAccruals.slice(0, 10).map((accrual) => (
-                              <TableRow key={accrual.id}>
-                                <TableCell>{formatDate(accrual.accrual_date)}</TableCell>
-                                <TableCell className="text-right">MWK {formatCurrency(accrual.outstanding_balance)}</TableCell>
-                                <TableCell className="text-right font-semibold text-orange-600">MWK {formatCurrency(accrual.penalty_amount)}</TableCell>
-                                <TableCell className="text-right">{accrual.days_past_due}</TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
+                  <div>
+                    <div className="text-sm text-muted-foreground">Penalty Rate</div>
+                    <div className="text-lg font-semibold">{loan.penalty_rate || 5}%</div>
+                  </div>
+                  {loan.contractual_due_date && (
+                    <div>
+                      <div className="text-sm text-muted-foreground">Contractual Due Date</div>
+                      <div className="text-base font-medium">{formatDate(loan.contractual_due_date)}</div>
+                    </div>
+                  )}
+                  {loan.grace_period_end_date && (
+                    <div>
+                      <div className="text-sm text-muted-foreground">Grace Period End</div>
+                      <div className="text-base font-medium">{formatDate(loan.grace_period_end_date)}</div>
                     </div>
                   )}
                 </div>
-              </CardContent>
-            </Card>
-          )}
+                {penaltyAccruals.length > 0 ? (
+                  <div className="mt-4">
+                    <div className="text-sm font-semibold mb-2">Penalty Accrual History</div>
+                    <div className="rounded-lg border overflow-hidden">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Date</TableHead>
+                            <TableHead className="text-right">Outstanding Balance</TableHead>
+                            <TableHead className="text-right">Penalty Amount</TableHead>
+                            <TableHead className="text-right">Days Past Due</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {penaltyAccruals.slice(0, 10).map((accrual) => (
+                            <TableRow key={accrual.id}>
+                              <TableCell>{formatDate(accrual.accrual_date)}</TableCell>
+                              <TableCell className="text-right">MWK {formatCurrency(accrual.outstanding_balance)}</TableCell>
+                              <TableCell className="text-right font-semibold text-orange-600">MWK {formatCurrency(accrual.penalty_amount)}</TableCell>
+                              <TableCell className="text-right">{accrual.days_past_due}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-md border bg-muted/30 text-sm text-muted-foreground">
+                    No penalty accruals recorded for this loan yet.
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
 
           {/* Exposure Warning Card */}
           {loan.exposure_threshold_flag && collaterals.length > 0 && (
@@ -1287,7 +1279,7 @@ export default function LoanDetail() {
                         Loan exposure has reached 80% of collateral value
                       </div>
                       <div className="text-xs text-orange-800 dark:text-orange-200 space-y-1">
-                        <div>Total Exposure: MWK {formatCurrency(loan.total_outstanding + (loan.accrued_penalties || 0))}</div>
+                        <div>Total Exposure: MWK {formatCurrency(loan.total_outstanding)}</div>
                         <div>Total Collateral Value: MWK {formatCurrency(collaterals.reduce((sum, c) => sum + c.assessed_value, 0))}</div>
                       </div>
                     </div>
@@ -1363,110 +1355,6 @@ export default function LoanDetail() {
               </CardContent>
             </Card>
           )}
-        </div>
-
-        {/* Right Column - Timeline & Metadata */}
-        <div className="space-y-6">
-          {/* Loan Timeline Card */}
-          <Card className="shadow-sm">
-            <CardHeader className="border-b">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-lg bg-indigo-500/10">
-                  <Calendar className="h-5 w-5 text-indigo-600" />
-                </div>
-                <CardTitle>Loan Timeline</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent className="pt-6">
-              <div className="space-y-5 relative">
-                {/* Timeline line */}
-                <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-border" />
-                
-                <div className="relative pl-10 space-y-1">
-                  <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-primary border-2 border-background" />
-                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Application Date</div>
-                  <div className="text-sm font-medium text-foreground">{formatDate(loan.application_date)}</div>
-              </div>
-                
-              {loan.approved_date && (
-                  <div className="relative pl-10 space-y-1">
-                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-blue-500 border-2 border-background" />
-                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Approved Date</div>
-                    <div className="text-sm font-medium text-foreground">{formatDate(loan.approved_date)}</div>
-                </div>
-              )}
-                
-              {loan.disbursement_date && (
-                  <div className="relative pl-10 space-y-1">
-                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-green-500 border-2 border-background" />
-                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Disbursement Date</div>
-                    <div className="text-sm font-medium text-foreground">{formatDate(loan.disbursement_date)}</div>
-                </div>
-              )}
-                
-              {loan.start_date && (
-                  <div className="relative pl-10 space-y-1">
-                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-purple-500 border-2 border-background" />
-                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Start Date</div>
-                    <div className="text-sm font-medium text-foreground">{formatDate(loan.start_date)}</div>
-                </div>
-              )}
-                
-              {loan.next_payment_date && (
-                  <div className="relative pl-10 space-y-1">
-                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-orange-500 border-2 border-background animate-pulse" />
-                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Next Payment Date</div>
-                    <div className="text-sm font-semibold text-primary">{formatDate(loan.next_payment_date)}</div>
-                </div>
-              )}
-                
-              {loan.last_payment_date && (
-                  <div className="relative pl-10 space-y-1">
-                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-green-600 border-2 border-background" />
-                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Last Payment Date</div>
-                    <div className="text-sm font-medium text-foreground">{formatDate(loan.last_payment_date)}</div>
-                </div>
-              )}
-                
-                {loan.maturity_date && (
-                  <div className="relative pl-10 space-y-1">
-                    <div className="absolute left-0 top-1 w-2 h-2 rounded-full bg-gray-500 border-2 border-background" />
-                    <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Maturity Date</div>
-                    <div className="text-sm font-medium text-foreground">{formatDate(loan.maturity_date)}</div>
-                  </div>
-                )}
-                
-                <div className="relative pl-10 space-y-1 pt-4 border-t">
-                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Last Updated</div>
-                  <div className="text-sm text-muted-foreground">{formatDateTime(loan.updated_at)}</div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Application Link Card */}
-          {loan.application && (
-            <Card className="shadow-sm">
-              <CardHeader className="border-b">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-lg bg-cyan-500/10">
-                    <FileText className="h-5 w-5 text-cyan-600" />
-                  </div>
-                  <CardTitle>Related Application</CardTitle>
-                </div>
-              </CardHeader>
-              <CardContent className="pt-6">
-                <Link
-                  to={`/applications/${loan.application.id}`}
-                  className="inline-flex items-center gap-2 text-primary hover:text-primary/80 font-semibold hover:underline transition-colors"
-                >
-                  <FileText className="h-4 w-4" />
-                  {loan.application.application_number}
-                </Link>
-              </CardContent>
-            </Card>
-          )}
-        </div>
       </div>
 
       {/* Disbursement Modal */}

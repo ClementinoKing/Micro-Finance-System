@@ -13,6 +13,8 @@ export interface LoanProduct {
   min_term: number;
   max_term: number;
   repayment_start_delay: number;
+  penalty_rate: number;
+  grace_period_days: number;
   status: 'active' | 'inactive';
   requires_employee_number: boolean;
   requires_psm_verification: boolean;
@@ -42,6 +44,8 @@ export interface CreateLoanProductData {
   min_term: number;
   max_term: number;
   repayment_start_delay?: number;
+  penalty_rate?: number;
+  grace_period_days?: number;
   status?: 'active' | 'inactive';
   requires_employee_number?: boolean;
   requires_psm_verification?: boolean;
@@ -68,6 +72,8 @@ export interface UpdateLoanProductData {
   min_term?: number;
   max_term?: number;
   repayment_start_delay?: number;
+  penalty_rate?: number;
+  grace_period_days?: number;
   status?: 'active' | 'inactive';
   requires_employee_number?: boolean;
   requires_psm_verification?: boolean;
@@ -184,6 +190,8 @@ export async function createLoanProduct(
       .insert({
         ...productData,
         repayment_start_delay: productData.repayment_start_delay ?? 1,
+        penalty_rate: productData.penalty_rate ?? 5,
+        grace_period_days: productData.grace_period_days ?? 5,
         status: productData.status || 'active',
         requires_employee_number: productData.requires_employee_number ?? false,
         requires_psm_verification: productData.requires_psm_verification ?? false,
@@ -257,4 +265,3 @@ export async function deleteLoanProduct(id: string): Promise<{ error: any }> {
     return { error };
   }
 }
-

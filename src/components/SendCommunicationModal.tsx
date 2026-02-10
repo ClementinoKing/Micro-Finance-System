@@ -55,7 +55,7 @@ export function SendCommunicationModal({
     client_id: '',
     selectedClient: null as Client | null,
     loan_id: '',
-    communication_type: 'email' as 'email' | 'sms' | 'phone' | 'in_person' | 'letter',
+    communication_type: 'email' as 'email' | 'whatsapp',
     direction: 'outbound' as 'inbound' | 'outbound',
     template_id: 'custom' as EmailTemplateId,
     subject: '',
@@ -309,9 +309,9 @@ export function SendCommunicationModal({
       newErrors.message = 'Message is required';
     }
 
-    // Subject is recommended for email and letter
-    if ((formData.communication_type === 'email' || formData.communication_type === 'letter') && !formData.subject.trim()) {
-      newErrors.subject = 'Subject is recommended for email and letter communications';
+    // Subject is required for email
+    if (formData.communication_type === 'email' && !formData.subject.trim()) {
+      newErrors.subject = 'Subject is required for email communications';
     }
 
     setErrors(newErrors);
@@ -327,6 +327,12 @@ export function SendCommunicationModal({
 
     setIsSubmitting(true);
     try {
+      if (formData.communication_type === 'whatsapp') {
+        toast.info('WhatsApp sending is coming soon. This UI option is ready for verification.');
+        setIsSubmitting(false);
+        return;
+      }
+
       const { error } = await createClientCommunication(
         formData.client_id,
         formData.loan_id || null,
@@ -361,8 +367,9 @@ export function SendCommunicationModal({
     setErrors(prev => ({ ...prev, client_id: '' }));
   };
 
-  // Show subject field for email and letter types
-  const showSubject = formData.communication_type === 'email' || formData.communication_type === 'letter';
+  const showSubject = formData.communication_type === 'email';
+  const showTemplateSelector =
+    formData.communication_type === 'email' || formData.communication_type === 'whatsapp';
 
   if (!isOpen) return null;
 
@@ -447,12 +454,13 @@ export function SendCommunicationModal({
                   </FieldLabel>
                   <Select
                     value={formData.communication_type}
-                    onValueChange={(value: 'email' | 'sms' | 'phone' | 'in_person' | 'letter') => {
-                      setFormData(prev => ({ ...prev, communication_type: value }));
-                      // Clear subject if switching away from email/letter
-                      if (value !== 'email' && value !== 'letter') {
-                        setFormData(prev => ({ ...prev, subject: '' }));
-                      }
+                    onValueChange={(value: 'email' | 'whatsapp') => {
+                      setFormData((prev) => ({
+                        ...prev,
+                        communication_type: value,
+                        template_id: 'custom',
+                        subject: value === 'email' ? prev.subject : '',
+                      }));
                     }}
                     disabled={isSubmitting}
                   >
@@ -461,10 +469,7 @@ export function SendCommunicationModal({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="email">Email</SelectItem>
-                      <SelectItem value="sms">SMS</SelectItem>
-                      <SelectItem value="phone">Phone</SelectItem>
-                      <SelectItem value="in_person">In Person</SelectItem>
-                      <SelectItem value="letter">Letter</SelectItem>
+                      <SelectItem value="whatsapp">WhatsApp</SelectItem>
                     </SelectContent>
                   </Select>
                 </Field>
@@ -491,12 +496,12 @@ export function SendCommunicationModal({
                 </Field>
               </div>
 
-              {showSubject && formData.communication_type === 'email' && (
+              {showTemplateSelector && (
                 <Field>
                   <FieldLabel>
                     <div className="flex items-center gap-2">
                       <FileText className="h-4 w-4" />
-                      Email Template
+                      {formData.communication_type === 'email' ? 'Email Template' : 'WhatsApp Template'}
                     </div>
                   </FieldLabel>
                   <Select
@@ -510,7 +515,7 @@ export function SendCommunicationModal({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {getAvailableTemplates().map((template) => (
+                      {getAvailableTemplates(formData.communication_type).map((template) => (
                         <SelectItem key={template.id} value={template.id}>
                           <div>
                             <div className="font-medium">{template.name}</div>
@@ -537,7 +542,7 @@ export function SendCommunicationModal({
               {showSubject && (
                 <Field>
                   <FieldLabel>
-                    Subject {formData.communication_type === 'email' || formData.communication_type === 'letter' ? <span className="text-destructive">*</span> : ''}
+                    Subject {formData.communication_type === 'email' ? <span className="text-destructive">*</span> : ''}
                   </FieldLabel>
                   <Input
                     value={formData.subject}

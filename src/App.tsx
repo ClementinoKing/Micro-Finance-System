@@ -24,6 +24,7 @@ const AuditLogs = lazy(() => import('./pages/AuditLogs'))
 const Help = lazy(() => import('./pages/Help'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Collections = lazy(() => import('./pages/Collections'))
+const CollectionDetail = lazy(() => import('./pages/CollectionDetail'))
 const Accounting = lazy(() => import('./pages/Accounting'))
 const Reconciliation = lazy(() => import('./pages/Reconciliation'))
 const Reports = lazy(() => import('./pages/Reports'))
@@ -275,6 +276,18 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Collections />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/collections/:id"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <CollectionDetail />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>
