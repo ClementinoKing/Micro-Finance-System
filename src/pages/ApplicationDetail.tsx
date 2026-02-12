@@ -25,7 +25,8 @@ import {
   AlertCircle,
   FileCheck,
   Users,
-  Download
+  Download,
+  FileUp,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { LoanApplicationWithRelations, LoanApplicationStatusHistory, GroupMember } from '@/lib/loanApplications';
@@ -451,8 +452,48 @@ export default function ApplicationDetail() {
     });
   };
 
+  const getDocumentTypeLabel = (type: Document['document_type']) => {
+    const labels: Record<Document['document_type'], string> = {
+      id: 'ID Document',
+      payslip: 'Payslip',
+      verification: 'Verification',
+      psm: 'PSM Document',
+      business_certificate: 'Business Certificate',
+      bank_statement: 'Bank Statement',
+      lpo: 'LPO',
+      mou: 'MOU',
+      collateral: 'Collateral',
+      loan_application_form: 'Loan Application Form',
+      facility_offer_letter: 'Facility Offer Letter',
+      loan_agreement_form: 'Loan Agreement Form',
+      loan_acknowledgement_form: 'Loan Acknowledgement Form',
+      pledge_of_surety: 'Pledge of Surety',
+      other: 'Other',
+    };
+    return labels[type] || type.replace(/_/g, ' ');
+  };
+
+  const getIdTypeLabel = (idType: Document['id_type']) => {
+    if (!idType) return null;
+    const labels: Record<NonNullable<Document['id_type']>, string> = {
+      national_id: 'National ID',
+      passport: 'Passport',
+      drivers_license: "Driver's License",
+    };
+    return labels[idType] || idType;
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const pageContainerClass = 'relative mx-auto max-w-6xl space-y-8 px-4 pb-10 pt-1 sm:px-6 lg:px-8';
+  const panelCardClass = 'border border-border/60 shadow-sm';
+
   return (
-    <div className="space-y-6 relative">
+    <div className={pageContainerClass}>
       {/* Loading Overlay */}
       {(isSubmitting || isGeneratingPDF) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 backdrop-blur-sm">
@@ -468,134 +509,139 @@ export default function ApplicationDetail() {
       )}
 
       {/* Header Section */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            onClick={() => navigate('/applications')}
-            className="h-9 w-9"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-                Application Details
-              </h1>
-              <span className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
-                getStatusBadgeClass(application.status)
-              )}>
-                {getStatusIcon(application.status)}
-                {getStatusLabel(application.status)}
-              </span>
+      <Card className={panelCardClass}>
+        <CardContent className="p-4 sm:p-6">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex items-start gap-4">
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => navigate('/applications')}
+                className="mt-0.5 h-9 w-9 shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+              <div className="flex-1">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">
+                    Application Details
+                  </h1>
+                  <span className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
+                    getStatusBadgeClass(application.status)
+                  )}>
+                    {getStatusIcon(application.status)}
+                    {getStatusLabel(application.status)}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm text-muted-foreground">{application.application_number}</p>
+              </div>
             </div>
-            <p className="text-sm text-muted-foreground mt-1">
-              {application.application_number}
-            </p>
-          </div>
-        </div>
 
-        {/* Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Select
-              value={selectedDocumentType}
-              onValueChange={(value: 'loan-application-form' | 'facility-offer-letter' | 'loan-agreement-form' | 'loan-acknowledgement-form' | 'pledge-of-surety' | 'collateral-handover-collection-note') => setSelectedDocumentType(value)}
-              disabled={isGeneratingPDF || isSubmitting}
-            >
-              <SelectTrigger className="w-[280px]">
-                <SelectValue placeholder="Select document type" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="loan-application-form">1. Loan Application Form</SelectItem>
-                <SelectItem value="facility-offer-letter">2. Facility Offer Letter</SelectItem>
-                <SelectItem value="loan-agreement-form">3. Loan Agreement Form</SelectItem>
-                <SelectItem value="loan-acknowledgement-form">4. Loan Acknowledgement Form</SelectItem>
-                <SelectItem value="pledge-of-surety">5. Pledge of Surety</SelectItem>
-                <SelectItem value="collateral-handover-collection-note">6. Collateral Handover & Collection Note</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button 
-              onClick={handleGeneratePDF} 
-              disabled={isGeneratingPDF || isSubmitting}
-              variant="outline"
-              className="border-blue-600 text-blue-600 hover:bg-blue-50"
-            >
-              <Download className="h-4 w-4 mr-2" />
-              {isGeneratingPDF ? 'Generating...' : 'Generate PDF'}
-            </Button>
-            <Button 
-              onClick={() => setIsUploadModalOpen(true)} 
-              disabled={isSubmitting}
-              variant="outline"
-              className="border-green-600 text-green-600 hover:bg-green-50"
-            >
-              <FileText className="h-4 w-4 mr-2" />
-              Upload Document
-            </Button>
+            <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto lg:ml-auto">
+              <div className="flex items-center gap-2">
+                <Select
+                  value={selectedDocumentType}
+                  onValueChange={(value: 'loan-application-form' | 'facility-offer-letter' | 'loan-agreement-form' | 'loan-acknowledgement-form' | 'pledge-of-surety' | 'collateral-handover-collection-note') => setSelectedDocumentType(value)}
+                  disabled={isGeneratingPDF || isSubmitting}
+                >
+                  <SelectTrigger className="w-[280px]">
+                    <SelectValue placeholder="Select document type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="loan-application-form">1. Loan Application Form</SelectItem>
+                    <SelectItem value="facility-offer-letter">2. Facility Offer Letter</SelectItem>
+                    <SelectItem value="loan-agreement-form">3. Loan Agreement Form</SelectItem>
+                    <SelectItem value="loan-acknowledgement-form">4. Loan Acknowledgement Form</SelectItem>
+                    <SelectItem value="pledge-of-surety">5. Pledge of Surety</SelectItem>
+                    <SelectItem value="collateral-handover-collection-note">6. Collateral Handover & Collection Note</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button
+                  onClick={handleGeneratePDF}
+                  disabled={isGeneratingPDF || isSubmitting}
+                  variant="outline"
+                  size="icon"
+                  className="border-blue-600 text-blue-600 hover:bg-blue-50"
+                  title={isGeneratingPDF ? 'Generating PDF...' : 'Generate PDF'}
+                  aria-label={isGeneratingPDF ? 'Generating PDF...' : 'Generate PDF'}
+                >
+                  <Download className="h-4 w-4" />
+                </Button>
+                <Button
+                  onClick={() => setIsUploadModalOpen(true)}
+                  disabled={isSubmitting}
+                  variant="outline"
+                  size="icon"
+                  className="border-green-600 text-green-600 hover:bg-green-50"
+                  title="Upload Document"
+                  aria-label="Upload Document"
+                >
+                  <FileUp className="h-4 w-4" />
+                </Button>
+              </div>
+              {canSubmit && (
+                <Button
+                  onClick={handleSubmit}
+                  disabled={isSubmitting}
+                  className="bg-blue-600 hover:bg-blue-700"
+                >
+                  <Send className="h-4 w-4 mr-2" />
+                  Submit Application
+                </Button>
+              )}
+              {canEdit && (
+                <Button
+                  variant="outline"
+                  onClick={() => navigate(`/applications?edit=${application.id}`)}
+                >
+                  <Edit className="h-4 w-4 mr-2" />
+                  Edit
+                </Button>
+              )}
+              {canAssignReviewer && (
+                <Button
+                  onClick={() => setIsAssignReviewerModalOpen(true)}
+                  className="bg-purple-600 hover:bg-purple-700"
+                >
+                  <UserCheck className="h-4 w-4 mr-2" />
+                  Assign Reviewer
+                </Button>
+              )}
+              {canApprove && (
+                <Button
+                  onClick={handleApprove}
+                  disabled={isSubmitting}
+                  className="bg-green-600 hover:bg-green-700"
+                >
+                  <CheckCircle className="h-4 w-4 mr-2" />
+                  Approve
+                </Button>
+              )}
+              {canReject && (
+                <Button
+                  onClick={() => setIsRejectModalOpen(true)}
+                  variant="destructive"
+                  disabled={isSubmitting}
+                >
+                  <XCircle className="h-4 w-4 mr-2" />
+                  Reject
+                </Button>
+              )}
+              {canCancel && (
+                <Button
+                  onClick={handleCancel}
+                  variant="outline"
+                  disabled={isSubmitting}
+                >
+                  <Ban className="h-4 w-4 mr-2" />
+                  Cancel
+                </Button>
+              )}
+            </div>
           </div>
-          {canSubmit && (
-            <Button 
-              onClick={handleSubmit} 
-              disabled={isSubmitting}
-              className="bg-blue-600 hover:bg-blue-700"
-            >
-              <Send className="h-4 w-4 mr-2" />
-              Submit Application
-            </Button>
-          )}
-          {canEdit && (
-            <Button 
-              variant="outline" 
-              onClick={() => navigate(`/applications?edit=${application.id}`)}
-            >
-              <Edit className="h-4 w-4 mr-2" />
-              Edit
-            </Button>
-          )}
-          {canAssignReviewer && (
-            <Button 
-              onClick={() => setIsAssignReviewerModalOpen(true)}
-              className="bg-purple-600 hover:bg-purple-700"
-            >
-              <UserCheck className="h-4 w-4 mr-2" />
-              Assign Reviewer
-            </Button>
-          )}
-          {canApprove && (
-            <Button 
-              onClick={handleApprove} 
-              disabled={isSubmitting}
-              className="bg-green-600 hover:bg-green-700"
-            >
-              <CheckCircle className="h-4 w-4 mr-2" />
-              Approve
-            </Button>
-          )}
-          {canReject && (
-            <Button
-              onClick={() => setIsRejectModalOpen(true)}
-              variant="destructive"
-              disabled={isSubmitting}
-            >
-              <XCircle className="h-4 w-4 mr-2" />
-              Reject
-            </Button>
-          )}
-          {canCancel && (
-            <Button 
-              onClick={handleCancel} 
-              variant="outline"
-              disabled={isSubmitting}
-            >
-              <Ban className="h-4 w-4 mr-2" />
-              Cancel
-            </Button>
-          )}
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -603,7 +649,7 @@ export default function ApplicationDetail() {
         <div className="lg:col-span-2 space-y-6">
           {/* Group Members Card - Show if group loan */}
           {groupMembers.length > 0 && (
-            <Card>
+            <Card className={panelCardClass}>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <Users className="h-5 w-5 text-muted-foreground" />
@@ -652,7 +698,7 @@ export default function ApplicationDetail() {
 
           {/* Client Information Card - Show if not group loan or show primary client */}
           {(!application.product?.requires_group || groupMembers.length === 0) && (
-            <Card>
+            <Card className={panelCardClass}>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <User className="h-5 w-5 text-muted-foreground" />
@@ -694,7 +740,7 @@ export default function ApplicationDetail() {
           )}
 
           {/* Loan Details Card */}
-          <Card>
+          <Card className={panelCardClass}>
             <CardHeader>
               <div className="flex items-center gap-2">
                 <DollarSign className="h-5 w-5 text-muted-foreground" />
@@ -766,7 +812,7 @@ export default function ApplicationDetail() {
 
           {/* Collateral Information Card */}
           {collaterals.length > 0 && (
-            <Card>
+            <Card className={panelCardClass}>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <Shield className="h-5 w-5 text-muted-foreground" />
@@ -850,7 +896,7 @@ export default function ApplicationDetail() {
             application.employer_id ||
             application.disbursement_destination ||
             application.notes) && (
-            <Card>
+            <Card className={panelCardClass}>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <FileText className="h-5 w-5 text-muted-foreground" />
@@ -915,7 +961,7 @@ export default function ApplicationDetail() {
         {/* Right Column - Timeline & Metadata */}
         <div className="space-y-6">
           {/* Status History Card */}
-          <Card>
+          <Card className={panelCardClass}>
             <CardHeader>
               <div className="flex items-center gap-2">
                 <Clock className="h-5 w-5 text-muted-foreground" />
@@ -977,7 +1023,7 @@ export default function ApplicationDetail() {
           </Card>
 
           {/* Application Metadata Card */}
-          <Card>
+          <Card className={panelCardClass}>
             <CardHeader>
               <div className="flex items-center gap-2">
                 <Calendar className="h-5 w-5 text-muted-foreground" />
@@ -1023,7 +1069,7 @@ export default function ApplicationDetail() {
       </div>
 
       {/* Documents Section */}
-      <Card>
+      <Card className={panelCardClass}>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -1065,16 +1111,30 @@ export default function ApplicationDetail() {
                     <FileText className="h-5 w-5 text-blue-600 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">{doc.name}</p>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>{doc.document_type.replace(/_/g, ' ')}</span>
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
+                        <span className="font-medium text-foreground/80">
+                          Type: {getDocumentTypeLabel(doc.document_type)}
+                        </span>
+                        {doc.id_type && (
+                          <>
+                            <span>•</span>
+                            <span>ID Type: {getIdTypeLabel(doc.id_type)}</span>
+                          </>
+                        )}
+                        {doc.expiry_date && (
+                          <>
+                            <span>•</span>
+                            <span>Expiry: {new Date(doc.expiry_date).toLocaleDateString()}</span>
+                          </>
+                        )}
                         <span>•</span>
-                        <span>{(doc.file_size / 1024).toFixed(1)} KB</span>
+                        <span>{formatFileSize(doc.file_size)}</span>
                         <span>•</span>
-                        <span>{new Date(doc.created_at).toLocaleDateString()}</span>
+                        <span>Uploaded: {new Date(doc.created_at).toLocaleDateString()}</span>
                         {doc.description && (
                           <>
                             <span>•</span>
-                            <span className="truncate">{doc.description}</span>
+                            <span className="truncate max-w-[280px]">Note: {doc.description}</span>
                           </>
                         )}
                       </div>

@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { compressFile, isImageFile, getCompressionStats } from './fileCompression';
 
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+
 export interface Document {
   id: string;
   entity_type: 'client' | 'application' | 'loan';
@@ -73,8 +75,8 @@ export async function uploadClientDocument(
 }
 
 /**
- * Upload file to Supabase Storage
- * Automatically compresses files before uploading to save storage space
+ * Upload file to Cloudflare R2 through Supabase Edge Function
+ * Secrets stay server-side in function environment variables.
  */
 async function uploadFileToStorage(
   file: File,
@@ -107,22 +109,44 @@ async function uploadFileToStorage(
       }
     }
 
-    const { data, error } = await supabase.storage
-      .from(bucket)
-      .upload(path, fileToUpload, {
-        cacheControl: '3600',
-        upsert: false,
-      });
-
-    if (error) {
-      return { data: null, error };
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !sessionData.session?.access_token) {
+      return { data: null, error: sessionError ?? { message: 'User session not found' } };
     }
+
+    const formData = new FormData();
+    formData.append('file', fileToUpload);
+    formData.append('key', path);
+    formData.append('bucket', bucket);
+
+    const response = await fetch(`${supabaseUrl}/functions/v1/r2-document-upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sessionData.session.access_token}`,
+      },
+      body: formData,
+    });
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return { data: null, error: { message: result?.error || 'R2 upload failed' } };
+    }
+
+    const uploadedPath = result?.key || path;
+    if (!uploadedPath) {
+      return { data: null, error: { message: 'Upload succeeded but key was not returned' } };
+    }
+
+    const compressedSizeFromResponse = Number(result?.size);
+    const compressedSizeFinal = Number.isFinite(compressedSizeFromResponse)
+      ? compressedSizeFromResponse
+      : compressedSize;
 
     return {
       data: {
-        path: data.path,
+        path: uploadedPath,
         originalSize,
-        compressedSize,
+        compressedSize: compressedSizeFinal,
       },
       error: null,
     };
@@ -199,15 +223,34 @@ export async function uploadApplicationDocument(
 }
 
 /**
- * Get public URL for a document
+ * Get signed URL for a document.
+ * Falls back to Supabase public URL for legacy files.
  */
 export async function getDocumentUrl(filePath: string): Promise<string | null> {
   try {
-    const { data } = await supabase.storage
-      .from('documents')
-      .getPublicUrl(filePath);
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (!sessionError && sessionData.session?.access_token) {
+      const response = await fetch(`${supabaseUrl}/functions/v1/r2-document-signed-url`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          key: filePath,
+          expiresInSeconds: 900,
+        }),
+      });
 
-    return data.publicUrl;
+      const result = await response.json().catch(() => ({}));
+      if (response.ok && result?.url) {
+        return result.url as string;
+      }
+    }
+
+    // Backward compatibility for existing documents in Supabase Storage
+    const { data } = await supabase.storage.from('documents').getPublicUrl(filePath);
+    return data.publicUrl || null;
   } catch (error) {
     return null;
   }
@@ -345,4 +388,3 @@ export async function deleteDocument(
     return { error };
   }
 }
-

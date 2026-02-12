@@ -29,9 +29,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const profileFetchInFlight = useRef(false)
-  const rpcUnavailable = useRef(false)
 
-  // Fetch user profile from users table (single-flight, avoids 404/429 spam)
+  // Fetch user profile from users table (single-flight, avoids duplicate requests)
   const fetchUserProfile = async (userId: string) => {
     if (profileFetchInFlight.current) return
     profileFetchInFlight.current = true
@@ -42,31 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
 
-      // Try RPC only if we haven't already seen 404 (avoids repeated 404s on other devices)
-      if (!rpcUnavailable.current) {
-        const { data: rpcData, error: rpcError } = await supabase.rpc('get_user_profile', {
-          user_id: userId,
-        })
-        const isRpcNotFound =
-          rpcError &&
-          ((rpcError as { status?: number }).status === 404 ||
-            rpcError.code === 'PGRST301' ||
-            rpcError.message?.includes('function') ||
-            rpcError.message?.includes('does not exist'))
-        if (isRpcNotFound) {
-          rpcUnavailable.current = true
-        }
-        if (!rpcError && rpcData && rpcData.length > 0) {
-          setUserProfile(rpcData[0] as UserProfile)
-          return
-        }
-        if (rpcError && !isRpcNotFound) {
-          setUserProfile(null)
-          return
-        }
-      }
-
-      // Fallback: direct query (requires RLS: "Users can read own profile" or run migrations/supabase_rpc_function.sql)
+      // Read profile directly to avoid RPC mismatches across environments.
       const { data, error } = await supabase
         .from('users')
         .select('id, name, email, role, credit_officer_loan_type, status')
@@ -224,4 +199,3 @@ export function useAuth() {
   }
   return context
 }
-

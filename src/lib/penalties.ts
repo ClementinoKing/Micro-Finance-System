@@ -16,7 +16,7 @@ export interface PenaltyCalculation {
   date: string;
   outstanding_balance: number;
   penalty_rate: number;
-  daily_penalty: number;
+  monthly_penalty: number;
   days_past_due: number;
 }
 
@@ -71,7 +71,8 @@ export async function fetchPenaltyAccrualsByDateRange(
 }
 
 /**
- * Calculate penalty for a specific date
+ * Calculate monthly penalty for a specific date
+ * Uses missed repayment schedules as the penalty base.
  */
 export async function calculatePenalty(
   loanId: string,
@@ -81,7 +82,7 @@ export async function calculatePenalty(
     // Fetch loan details
     const { data: loan, error: loanError } = await supabase
       .from('loans')
-      .select('contractual_due_date, penalty_rate, outstanding_principal, outstanding_interest, accrued_penalties')
+      .select('penalty_rate')
       .eq('id', loanId)
       .single();
 
@@ -89,24 +90,38 @@ export async function calculatePenalty(
       return { data: null, error: loanError || { message: 'Loan not found' } };
     }
 
-    if (!loan.contractual_due_date) {
-      return { data: null, error: { message: 'Loan does not have a contractual due date' } };
+    // Base penalty on currently missed repayments
+    const calcDate = new Date(date);
+    const dateOnly = calcDate.toISOString().split('T')[0];
+    const { data: missedSchedules, error: scheduleError } = await supabase
+      .from('repayment_schedules')
+      .select('due_date, total_amount, paid_amount, status')
+      .eq('loan_id', loanId)
+      .lt('due_date', dateOnly)
+      .in('status', ['pending', 'overdue', 'partial']);
+
+    if (scheduleError) {
+      return { data: null, error: scheduleError };
     }
 
-    // Calculate days past due
-    const dueDate = new Date(loan.contractual_due_date);
-    const calcDate = new Date(date);
-    const daysPastDue = Math.max(0, Math.floor((calcDate.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24)));
+    const schedules = missedSchedules || [];
+    const outstandingBalance = schedules.reduce((sum, schedule) => {
+      const remaining = Math.max(0, (schedule.total_amount || 0) - (schedule.paid_amount || 0));
+      return sum + remaining;
+    }, 0);
 
-    // Calculate outstanding balance
-    const outstandingBalance = 
-      (loan.outstanding_principal || 0) + 
-      (loan.outstanding_interest || 0) + 
-      (loan.accrued_penalties || 0);
+    const oldestDueDate = schedules.reduce<Date | null>((oldest, schedule) => {
+      const due = new Date(schedule.due_date);
+      if (!oldest || due.getTime() < oldest.getTime()) return due;
+      return oldest;
+    }, null);
+    const daysPastDue = oldestDueDate
+      ? Math.max(0, Math.floor((calcDate.getTime() - oldestDueDate.getTime()) / (1000 * 60 * 60 * 24)))
+      : 0;
 
-    // Calculate daily penalty: (outstanding_balance * penalty_rate / 100) / 365
+    // Monthly penalty: outstanding missed repayment balance x penalty rate
     const penaltyRate = loan.penalty_rate || 5.0;
-    const dailyPenalty = (outstandingBalance * penaltyRate / 100) / 365;
+    const monthlyPenalty = (outstandingBalance * penaltyRate / 100);
 
     return {
       data: {
@@ -114,7 +129,7 @@ export async function calculatePenalty(
         date,
         outstanding_balance: outstandingBalance,
         penalty_rate: penaltyRate,
-        daily_penalty: dailyPenalty,
+        monthly_penalty: monthlyPenalty,
         days_past_due: daysPastDue,
       },
       error: null,

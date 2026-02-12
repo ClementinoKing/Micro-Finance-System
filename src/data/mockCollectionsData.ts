@@ -12,6 +12,9 @@ export interface CollectionItem {
   last_payment_date: string | null;
   next_payment_date: string | null;
   status: 'overdue' | 'delinquent' | 'in_collections' | 'resolved' | 'collected';
+  is_persisted_resolved?: boolean;
+  reminders_sent_count?: number;
+  last_reminder_sent_at?: string | null;
   collection_priority: 'low' | 'medium' | 'high' | 'critical';
   assigned_to: string | null;
   notes: string | null;
@@ -121,4 +124,3 @@ export const mockCollections: CollectionItem[] = [
     updated_at: '2024-01-25T12:00:00Z',
   },
 ];
-

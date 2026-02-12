@@ -1,4 +1,4 @@
-// Supabase Edge Function to send emails and SMS
+// Supabase Edge Function to send emails, SMS, and WhatsApp messages
 // This function should be deployed to your Supabase project
 // 
 // To deploy:
@@ -14,12 +14,16 @@ const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const TWILIO_ACCOUNT_SID = Deno.env.get('TWILIO_ACCOUNT_SID') || '';
 const TWILIO_AUTH_TOKEN = Deno.env.get('TWILIO_AUTH_TOKEN') || '';
 const TWILIO_PHONE_NUMBER = Deno.env.get('TWILIO_PHONE_NUMBER') || '';
+const WHATSAPP_ACCESS_TOKEN = Deno.env.get('WHATSAPP_ACCESS_TOKEN') || '';
+const WHATSAPP_PHONE_NUMBER_ID = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '';
+const WHATSAPP_API_VERSION = Deno.env.get('WHATSAPP_API_VERSION') || 'v24.0';
+const WHATSAPP_DEFAULT_LANGUAGE_CODE = Deno.env.get('WHATSAPP_DEFAULT_LANGUAGE_CODE') || 'en';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@paliponse.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
 
 interface CommunicationRequest {
   communication_id?: string;
-  communication_type: 'email' | 'sms';
+  communication_type: 'email' | 'sms' | 'whatsapp';
   recipient_email?: string;
   recipient_phone?: string;
   recipient_name: string;
@@ -27,6 +31,37 @@ interface CommunicationRequest {
   message: string;
   html?: string; // Pre-rendered HTML from React Email
   loan_id?: string;
+  whatsapp_template_name?: string;
+  whatsapp_language_code?: string;
+  whatsapp_template_body_params?: string[];
+}
+
+const corsHeaders = {
+  'Content-Type': 'application/json',
+  'Access-Control-Allow-Origin': '*',
+};
+
+function sanitizePhoneNumber(phone: string): string {
+  return phone.replace(/[^\d]/g, '');
+}
+
+function normalizeWhatsAppRecipient(phone: string): string {
+  const digits = sanitizePhoneNumber(phone);
+
+  // Malawi local format support:
+  // 0998385884 -> 265998385884
+  // 998385884  -> 265998385884
+  if (digits.startsWith('0') && digits.length === 10) {
+    return `265${digits.slice(1)}`;
+  }
+  if (digits.length === 9) {
+    return `265${digits}`;
+  }
+  if (digits.startsWith('00')) {
+    return digits.slice(2);
+  }
+
+  return digits;
 }
 
 serve(async (req) => {
@@ -58,7 +93,7 @@ serve(async (req) => {
     if (!authHeader) {
       return new Response(
         JSON.stringify({ error: 'Missing authorization header' }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } }
+        { status: 401, headers: corsHeaders }
       );
     }
 
@@ -70,7 +105,7 @@ serve(async (req) => {
       if (!communication.recipient_email) {
         return new Response(
           JSON.stringify({ error: 'Recipient email is required for email communications' }),
-          { status: 400, headers: { 'Content-Type': 'application/json' } }
+          { status: 400, headers: corsHeaders }
         );
       }
 
@@ -82,7 +117,7 @@ serve(async (req) => {
             error: 'Email service not configured',
             message: 'Email record saved but not sent. Please configure RESEND_API_KEY in Supabase Edge Function secrets.'
           }),
-          { status: 500, headers: { 'Content-Type': 'application/json' } }
+          { status: 500, headers: corsHeaders }
         );
       }
 
@@ -130,19 +165,13 @@ serve(async (req) => {
 
       return new Response(
         JSON.stringify({ success: true, message: 'Email sent successfully' }),
-        { 
-          status: 200, 
-          headers: { 
-            'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*',
-          } 
-        }
+        { status: 200, headers: corsHeaders }
       );
     } else if (communication.communication_type === 'sms') {
       if (!communication.recipient_phone) {
         return new Response(
           JSON.stringify({ error: 'Recipient phone is required for SMS communications' }),
-          { status: 400, headers: { 'Content-Type': 'application/json' } }
+          { status: 400, headers: corsHeaders }
         );
       }
 
@@ -154,7 +183,7 @@ serve(async (req) => {
             error: 'SMS service not configured',
             message: 'SMS record saved but not sent. Please configure Twilio credentials in Supabase Edge Function secrets.'
           }),
-          { status: 500, headers: { 'Content-Type': 'application/json' } }
+          { status: 500, headers: corsHeaders }
         );
       }
 
@@ -193,31 +222,166 @@ serve(async (req) => {
 
       return new Response(
         JSON.stringify({ success: true, message: 'SMS sent successfully' }),
-        { 
-          status: 200, 
-          headers: { 
+        { status: 200, headers: corsHeaders }
+      );
+    } else if (communication.communication_type === 'whatsapp') {
+      if (!communication.recipient_phone) {
+        return new Response(
+          JSON.stringify({ error: 'Recipient phone is required for WhatsApp communications' }),
+          { status: 400, headers: corsHeaders }
+        );
+      }
+
+      if (!WHATSAPP_ACCESS_TOKEN || !WHATSAPP_PHONE_NUMBER_ID) {
+        console.warn('WhatsApp credentials not configured. WhatsApp sending is disabled.');
+        return new Response(
+          JSON.stringify({
+            error: 'WhatsApp service not configured',
+            message: 'Communication record saved but not sent. Please configure WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in Supabase Edge Function secrets.',
+          }),
+          { status: 500, headers: corsHeaders }
+        );
+      }
+
+      const toPhone = normalizeWhatsAppRecipient(communication.recipient_phone);
+      const templateName = communication.whatsapp_template_name || '';
+      const templateBodyParams = Array.isArray(communication.whatsapp_template_body_params)
+        ? communication.whatsapp_template_body_params.map((value) => {
+            const normalized = typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+            return normalized.length > 0 ? normalized : 'N/A';
+          })
+        : [];
+
+      let whatsappPayload: Record<string, unknown>;
+      if (templateName === 'payment_reminder') {
+        // Keep payment reminder payload strict and aligned with Meta template parameters.
+        whatsappPayload = {
+          messaging_product: 'whatsapp',
+          to: toPhone,
+          type: 'template',
+          template: {
+            name: 'payment_reminder',
+            language: { code: communication.whatsapp_language_code || 'en' },
+            components: [
+              {
+                type: 'body',
+                parameters: [
+                  {
+                    type: 'text',
+                    parameter_name: 'client_name',
+                    text: templateBodyParams[0] || communication.recipient_name || 'Client',
+                  },
+                  {
+                    type: 'text',
+                    parameter_name: 'amount_due',
+                    text: templateBodyParams[1] || 'MWK 0',
+                  },
+                  {
+                    type: 'text',
+                    parameter_name: 'loan_number',
+                    text: templateBodyParams[2] || 'N/A',
+                  },
+                  {
+                    type: 'text',
+                    parameter_name: 'due_date',
+                    text: templateBodyParams[3] || 'N/A',
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      } else if (templateName) {
+        whatsappPayload = {
+          messaging_product: 'whatsapp',
+          to: toPhone,
+          type: 'template',
+          template: {
+            name: templateName,
+            language: { code: communication.whatsapp_language_code || WHATSAPP_DEFAULT_LANGUAGE_CODE },
+            ...(templateBodyParams.length > 0
+              ? {
+                  components: [
+                    {
+                      type: 'body',
+                      parameters: templateBodyParams.map((value) => ({
+                        type: 'text',
+                        text: value,
+                      })),
+                    },
+                  ],
+                }
+              : {}),
+          },
+        };
+      } else {
+        whatsappPayload = {
+          messaging_product: 'whatsapp',
+          to: toPhone,
+          type: 'text',
+          text: {
+            body: communication.subject
+              ? `${communication.subject}\n\n${communication.message}`
+              : communication.message,
+          },
+        };
+      }
+
+      const whatsappResponse = await fetch(
+        `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${WHATSAPP_PHONE_NUMBER_ID}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${WHATSAPP_ACCESS_TOKEN}`,
             'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*',
-          } 
+          },
+          body: JSON.stringify(whatsappPayload),
         }
+      );
+
+      const responseText = await whatsappResponse.text();
+      let responseData: any = null;
+      try {
+        responseData = responseText ? JSON.parse(responseText) : null;
+      } catch {
+        responseData = null;
+      }
+
+      if (!whatsappResponse.ok) {
+        return new Response(
+          JSON.stringify({
+            error: 'Failed to send WhatsApp message',
+            to: toPhone,
+            status: whatsappResponse.status,
+            meta_error: responseData || responseText,
+            debug_payload: whatsappPayload,
+          }),
+          { status: whatsappResponse.status, headers: corsHeaders }
+        );
+      }
+
+      if (communication.communication_id) {
+        await supabaseClient
+          .from('client_communications')
+          .update({ sent_at: new Date().toISOString() })
+          .eq('id', communication.communication_id);
+      }
+
+      return new Response(
+        JSON.stringify({ success: true, message: 'WhatsApp message sent successfully' }),
+        { status: 200, headers: corsHeaders }
       );
     } else {
       return new Response(
         JSON.stringify({ error: 'Unsupported communication type' }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } }
+        { status: 400, headers: corsHeaders }
       );
     }
   } catch (error: any) {
     console.error('Error sending communication:', error);
     return new Response(
       JSON.stringify({ error: error.message || 'Failed to send communication' }),
-      { 
-        status: 500, 
-        headers: { 
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-        } 
-      }
+      { status: 500, headers: corsHeaders }
     );
   }
 });

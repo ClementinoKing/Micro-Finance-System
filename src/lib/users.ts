@@ -1,4 +1,4 @@
-import { supabase, supabaseAdmin } from './supabase';
+import { supabase } from './supabase';
 import { sendWelcomeEmail } from './emailService';
 
 export interface User {
@@ -30,151 +30,84 @@ export interface UpdateUserData {
   status?: 'active' | 'inactive' | 'suspended';
 }
 
-/**
- * Fetch all users (excluding soft-deleted)
- * Uses admin client to bypass RLS for admin operations
- */
+async function callUserManagement(action: string, payload?: unknown): Promise<{ data: any; error: any }> {
+  const { data, error } = await supabase.functions.invoke('admin-user-management', {
+    body: { action, payload },
+  });
+
+  if (error) {
+    return { data: null, error };
+  }
+
+  if (data?.error) {
+    return { data: null, error: { message: data.error } };
+  }
+
+  return { data: data?.data ?? data, error: null };
+}
+
 export async function fetchUsers(): Promise<{ data: User[] | null; error: any }> {
   try {
-    // Use admin client to bypass RLS for admin user management
-    const client = supabaseAdmin || supabase;
-    
-    const { data, error } = await client
+    // Prefer direct table read to avoid hard dependency on edge function availability
+    const { data, error } = await supabase
       .from('users')
       .select('*')
       .is('deleted_at', null)
       .order('created_at', { ascending: false });
 
-    return { data, error };
+    if (!error) {
+      return { data: (data as User[]) || [], error: null };
+    }
+
+    // Fallback to edge function list endpoint if table read is blocked by RLS
+    const { data: fnData, error: fnError } = await callUserManagement('list');
+    return { data: (fnData as User[]) || [], error: fnError || error };
   } catch (error) {
     return { data: null, error };
   }
 }
 
-/**
- * Create a new user (auth user + public.users record)
- * Uses Supabase Admin API to create users without signing them in.
- * 
- * Note: This requires the service role key. In production, this should ideally
- * be done via a serverless function or backend API to keep the service role key secure.
- */
 export async function createUser(userData: CreateUserData): Promise<{ data: User | null; error: any }> {
   try {
-    // Check if admin client is available
-    if (!supabaseAdmin) {
-      return {
-        data: null,
-        error: {
-          message:
-            'Service role key not configured. User creation requires VITE_SUPABASE_SERVICE_ROLE_KEY environment variable.',
-        },
-      };
-    }
-
-    // Create the auth user using Admin API
-    // This creates the user without signing them in (unlike signUp())
-    const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
-      email: userData.email,
-      password: userData.password,
-      email_confirm: true, // Auto-confirm email so users can login immediately
-    });
-
-    if (authError) {
-      return { data: null, error: authError };
-    }
-
-    if (!authData.user) {
-      return { data: null, error: { message: 'Failed to create auth user' } };
-    }
-
-    // Create the public.users record using admin client to bypass RLS
-    const userRecord: Omit<User, 'id' | 'created_at' | 'updated_at' | 'last_login_at' | 'deleted_at'> = {
-      name: userData.name,
-      email: userData.email,
-      role: userData.role,
-      credit_officer_loan_type: userData.credit_officer_loan_type || null,
-      status: userData.status,
-    };
-
-    const { data, error } = await supabaseAdmin
-      .from('users')
-      .insert({
-        id: authData.user.id,
-        ...userRecord,
-      })
-      .select()
-      .single();
-
+    const { data, error } = await callUserManagement('create', userData);
     if (error) {
-      // If inserting into users fails, we should clean up the auth user
-      // However, we can't delete auth users from the client side easily
-      // This is a limitation - in production, handle this on the backend
       return { data: null, error };
     }
 
-    // Send welcome email (don't block on this - fail silently)
     sendWelcomeEmail(userData.email, userData.name).catch((emailError) => {
       console.error('Failed to send welcome email:', emailError);
-      // Don't fail user creation if email fails
     });
 
-    // No session management needed - user was never signed in!
-    return { data, error: null };
+    return { data: data as User, error: null };
   } catch (error) {
     return { data: null, error };
   }
 }
 
-/**
- * Update a user (excludes id and email)
- * Uses admin client to bypass RLS for admin operations
- */
 export async function updateUser(
   id: string,
   userData: UpdateUserData
 ): Promise<{ data: User | null; error: any }> {
   try {
-    // Use admin client to bypass RLS for admin user management
-    const client = supabaseAdmin || supabase;
-    
-    const { data, error } = await client
-      .from('users')
-      .update({
-        ...userData,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', id)
-      .is('deleted_at', null)
-      .select()
-      .single();
-
-    return { data, error };
+    const payload = {
+      id,
+      name: userData.name,
+      role: userData.role === 'agent' ? 'credit_officer' : userData.role,
+      credit_officer_loan_type: userData.credit_officer_loan_type,
+      status: userData.status,
+    };
+    const { data, error } = await callUserManagement('update', payload);
+    return { data: (data as User) || null, error };
   } catch (error) {
     return { data: null, error };
   }
 }
 
-/**
- * Soft delete a user (set deleted_at)
- * Uses admin client to bypass RLS for admin operations
- */
 export async function deleteUser(id: string): Promise<{ error: any }> {
   try {
-    // Use admin client to bypass RLS for admin user management
-    const client = supabaseAdmin || supabase;
-    
-    const { error } = await client
-      .from('users')
-      .update({
-        deleted_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', id)
-      .is('deleted_at', null);
-
+    const { error } = await callUserManagement('delete', { id });
     return { error };
   } catch (error) {
     return { error };
   }
 }
-

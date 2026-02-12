@@ -185,8 +185,11 @@ export default function LoanReviewDetail() {
     });
   };
 
+  const pageContainerClass = 'relative mx-auto max-w-6xl space-y-8 px-4 pb-10 pt-1 sm:px-6 lg:px-8';
+  const panelCardClass = 'border border-border/60 shadow-sm';
+
   return (
-    <div className="space-y-6 relative">
+    <div className={pageContainerClass}>
       {/* Loading Overlay */}
       {isSubmitting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 backdrop-blur-sm">
@@ -200,64 +203,62 @@ export default function LoanReviewDetail() {
       )}
 
       {/* Header Section */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            onClick={() => navigate('/my-reviews')}
-            className="h-9 w-9"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-                Review Application
-              </h1>
-              <span className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
-                getStatusBadgeClass(application.status)
-              )}>
-                {getStatusIcon(application.status)}
-                {getStatusLabel(application.status)}
-              </span>
-              {isReviewed && (
-                <span className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
-                  'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                )}>
-                  <CheckCircle className="h-4 w-4" />
-                  Reviewed
-                </span>
-              )}
+      <Card className={panelCardClass}>
+        <CardContent className="p-4 sm:p-6">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex items-start gap-4">
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => navigate('/my-reviews')}
+                className="mt-0.5 h-9 w-9 shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+              <div className="flex-1">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">
+                    Review Application
+                  </h1>
+                  <span className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
+                    getStatusBadgeClass(application.status)
+                  )}>
+                    {getStatusIcon(application.status)}
+                    {getStatusLabel(application.status)}
+                  </span>
+                  {isReviewed && (
+                    <span className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
+                      'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                    )}>
+                      <CheckCircle className="h-4 w-4" />
+                      Reviewed
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-sm text-muted-foreground">{application.application_number}</p>
+              </div>
             </div>
-            <p className="text-sm text-muted-foreground mt-1">
-              {application.application_number}
-            </p>
+            <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto lg:ml-auto">
+              <Button
+                onClick={() => setIsReviewModalOpen(true)}
+                disabled={isSubmitting || isReviewed}
+                className="bg-blue-600 hover:bg-blue-700"
+              >
+                <CheckCircle className="h-4 w-4 mr-2" />
+                {isReviewed ? 'Already Reviewed' : 'Mark as Reviewed'}
+              </Button>
+            </div>
           </div>
-        </div>
-
-        {/* Action Button */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button 
-            onClick={() => setIsReviewModalOpen(true)} 
-            disabled={isSubmitting || isReviewed}
-            className="bg-blue-600 hover:bg-blue-700"
-          >
-            <CheckCircle className="h-4 w-4 mr-2" />
-            {isReviewed ? 'Already Reviewed' : 'Mark as Reviewed'}
-          </Button>
-        </div>
-      </div>
-
-      {/* Main Content Grid */}
+        </CardContent>
+      </Card>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column - Main Details */}
         <div className="lg:col-span-2 space-y-6">
           {/* Group Members Card - Show if group loan */}
           {groupMembers.length > 0 && (
-            <Card>
+            <Card className={panelCardClass}>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <Users className="h-5 w-5 text-muted-foreground" />
@@ -306,7 +307,7 @@ export default function LoanReviewDetail() {
 
           {/* Client Information Card - Show if not group loan or show primary client */}
           {(!application.product?.requires_group || groupMembers.length === 0) && (
-            <Card>
+            <Card className={panelCardClass}>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <User className="h-5 w-5 text-muted-foreground" />
@@ -348,7 +349,7 @@ export default function LoanReviewDetail() {
           )}
 
           {/* Loan Details Card */}
-          <Card>
+          <Card className={panelCardClass}>
             <CardHeader>
               <div className="flex items-center gap-2">
                 <DollarSign className="h-5 w-5 text-muted-foreground" />
@@ -420,7 +421,7 @@ export default function LoanReviewDetail() {
             application.collateral_type ||
             application.collateral_value ||
             application.notes) && (
-            <Card>
+            <Card className={panelCardClass}>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <FileText className="h-5 w-5 text-muted-foreground" />
@@ -480,7 +481,7 @@ export default function LoanReviewDetail() {
         {/* Right Column - Timeline & Metadata */}
         <div className="space-y-6">
           {/* Status History Card */}
-          <Card>
+          <Card className={panelCardClass}>
             <CardHeader>
               <div className="flex items-center gap-2">
                 <Clock className="h-5 w-5 text-muted-foreground" />
@@ -542,7 +543,7 @@ export default function LoanReviewDetail() {
           </Card>
 
           {/* Application Metadata Card */}
-          <Card>
+          <Card className={panelCardClass}>
             <CardHeader>
               <div className="flex items-center gap-2">
                 <Calendar className="h-5 w-5 text-muted-foreground" />

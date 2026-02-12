@@ -21,7 +21,7 @@ import {
   ChevronRight,
   Search,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   fetchClients,
   createClient,
@@ -58,6 +58,7 @@ function getStatusBadgeClass(status: string): string {
 export default function Clients() {
   const { userProfile } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +76,7 @@ export default function Clients() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingClientId, setDeletingClientId] = useState<string | null>(null);
+  const requestedEditId = searchParams.get('edit');
 
   // Check if user can create/edit clients (admin or credit_officer)
   const canEdit = useMemo(() => {
@@ -93,10 +95,38 @@ export default function Clients() {
     return false;
   };
 
+  const clearEditQuery = () => {
+    if (!searchParams.get('edit')) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('edit');
+    setSearchParams(next, { replace: true });
+  };
+
   // Fetch clients
   useEffect(() => {
     loadClients();
   }, []);
+
+  // Open edit modal when arriving with ?edit=<clientId>
+  useEffect(() => {
+    if (!requestedEditId || !canEdit || clients.length === 0) return;
+
+    const clientToEdit = clients.find((client) => client.id === requestedEditId);
+    if (!clientToEdit) {
+      toast.error('Client not found');
+      clearEditQuery();
+      return;
+    }
+
+    if (!canEditClient(clientToEdit)) {
+      toast.error('You do not have permission to edit this client');
+      clearEditQuery();
+      return;
+    }
+
+    setEditingClient(clientToEdit);
+    setIsModalOpen(true);
+  }, [requestedEditId, canEdit, clients, userProfile?.role, userProfile?.id]);
 
   const loadClients = async () => {
     setLoading(true);
@@ -143,6 +173,7 @@ export default function Clients() {
 
   // Handle create
   const handleCreate = () => {
+    clearEditQuery();
     setEditingClient(null);
     setIsModalOpen(true);
   };
@@ -194,6 +225,7 @@ export default function Clients() {
       await loadClients();
       setIsModalOpen(false);
       setEditingClient(null);
+      clearEditQuery();
     } catch (err: any) {
       toast.error(err.message || 'An error occurred');
     } finally {
@@ -377,6 +409,7 @@ export default function Clients() {
           onClose={() => {
             setIsModalOpen(false);
             setEditingClient(null);
+            clearEditQuery();
           }}
           onSubmit={handleFormSubmit}
           client={editingClient}
@@ -401,4 +434,3 @@ export default function Clients() {
     </div>
   );
 }
-

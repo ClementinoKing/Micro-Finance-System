@@ -32,8 +32,6 @@ import {
   Eye,
   Download,
   Send,
-  ChevronLeft,
-  ChevronRight,
   ArrowUpDown,
   X,
   Mail,
@@ -44,6 +42,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
+import { TablePagination } from '@/components/ui/TablePagination';
 import {
   fetchClientCommunications,
   type ClientCommunicationWithRelations,
@@ -52,6 +51,14 @@ import { SendCommunicationModal } from '@/components/SendCommunicationModal';
 
 type FilterCommunicationType = 'all' | ClientCommunicationWithRelations['communication_type'];
 type FilterDirection = 'all' | ClientCommunicationWithRelations['direction'];
+
+function WhatsAppIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M13.601 2.326A7.854 7.854 0 0 0 8.034 0C3.668 0 .125 3.542.125 7.906a7.88 7.88 0 0 0 1.07 3.994L0 16l4.203-1.102a7.92 7.92 0 0 0 3.83.975h.002c4.366 0 7.909-3.542 7.909-7.906a7.87 7.87 0 0 0-2.343-5.641ZM8.036 14.54a6.61 6.61 0 0 1-3.37-.923l-.242-.145-2.495.654.666-2.433-.157-.25a6.58 6.58 0 0 1-1.013-3.507c0-3.64 2.965-6.605 6.612-6.605a6.56 6.56 0 0 1 4.676 1.94 6.56 6.56 0 0 1 1.936 4.675c-.001 3.64-2.966 6.594-6.613 6.594Zm3.615-4.934c-.197-.099-1.168-.576-1.35-.642-.181-.066-.313-.099-.445.099-.132.197-.511.642-.627.775-.116.132-.23.148-.428.05-.197-.1-.833-.307-1.587-.981-.586-.522-.982-1.168-1.098-1.366-.115-.197-.012-.303.087-.401.089-.088.197-.23.296-.345.099-.116.132-.198.198-.33.066-.132.033-.247-.017-.346-.05-.099-.445-1.074-.61-1.47-.16-.387-.323-.334-.445-.34l-.379-.006a.73.73 0 0 0-.527.247c-.181.198-.692.676-.692 1.65 0 .972.709 1.911.808 2.043.099.132 1.397 2.135 3.385 2.992.473.204.842.325 1.13.416.475.151.907.129 1.249.078.38-.056 1.168-.477 1.333-.937.165-.461.165-.857.116-.938-.05-.082-.182-.132-.379-.231Z" />
+    </svg>
+  );
+}
 
 // Utility functions
 function formatDate(dateString: string | null | undefined): string {
@@ -72,6 +79,8 @@ function getCommunicationTypeIcon(type: string) {
       return Mail;
     case 'sms':
       return MessageSquare;
+    case 'whatsapp':
+      return WhatsAppIcon;
     case 'phone':
       return Phone;
     case 'in_person':
@@ -87,6 +96,7 @@ function getCommunicationTypeLabel(type: string): string {
   const labels: Record<string, string> = {
     email: 'Email',
     sms: 'SMS',
+    whatsapp: 'WhatsApp',
     phone: 'Phone',
     in_person: 'In Person',
     letter: 'Letter',
@@ -142,7 +152,7 @@ export default function Communications() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage] = useState(10);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
   // View detail state
   const [viewingCommunication, setViewingCommunication] = useState<ClientCommunicationWithRelations | null>(null);
@@ -243,6 +253,16 @@ export default function Communications() {
     return sortedCommunications.slice(startIndex, startIndex + itemsPerPage);
   }, [sortedCommunications, currentPage, itemsPerPage]);
 
+  useEffect(() => {
+    if (totalPages === 0) {
+      setCurrentPage(1);
+      return;
+    }
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const handleSort = (key: keyof ClientCommunicationWithRelations) => {
     const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
     setSortConfig(newDirection ? { key, direction: newDirection } : null);
@@ -330,6 +350,7 @@ export default function Communications() {
             <SelectItem value="all">All Types</SelectItem>
             <SelectItem value="email">Email</SelectItem>
             <SelectItem value="sms">SMS</SelectItem>
+            <SelectItem value="whatsapp">WhatsApp</SelectItem>
             <SelectItem value="phone">Phone</SelectItem>
             <SelectItem value="in_person">In Person</SelectItem>
             <SelectItem value="letter">Letter</SelectItem>
@@ -343,6 +364,17 @@ export default function Communications() {
             <SelectItem value="all">All Directions</SelectItem>
             <SelectItem value="inbound">Inbound</SelectItem>
             <SelectItem value="outbound">Outbound</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={String(itemsPerPage)} onValueChange={(value) => setItemsPerPage(Number(value))}>
+          <SelectTrigger className="w-[160px] h-9">
+            <SelectValue placeholder="Rows" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="10">10 / page</SelectItem>
+            <SelectItem value="25">25 / page</SelectItem>
+            <SelectItem value="50">50 / page</SelectItem>
+            <SelectItem value="100">100 / page</SelectItem>
           </SelectContent>
         </Select>
         {(communicationTypeFilter !== 'all' || directionFilter !== 'all' || searchQuery) && (
@@ -386,12 +418,12 @@ export default function Communications() {
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
-                    <TableHead>
+                    <TableHead className="text-center">
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => handleSort('communication_type')}
-                        className="h-8 -ml-3"
+                        className="h-8"
                       >
                         Type
                         <ArrowUpDown className="ml-2 h-3 w-3" />
@@ -449,10 +481,12 @@ export default function Communications() {
                             )}
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
+                        <TableCell className="text-center">
+                          <div
+                            className="flex items-center justify-center"
+                            title={getCommunicationTypeLabel(comm.communication_type)}
+                          >
                             <Icon className="h-4 w-4 text-muted-foreground" />
-                            {getCommunicationTypeLabel(comm.communication_type)}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -499,38 +533,14 @@ export default function Communications() {
               </Table>
 
               {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm text-muted-foreground">
-                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
-                    {Math.min(currentPage * itemsPerPage, sortedCommunications.length)} of{' '}
-                    {sortedCommunications.length} communications
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                      disabled={currentPage === 1}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <div className="text-sm">
-                      Page {currentPage} of {totalPages}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                      disabled={currentPage === totalPages}
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={sortedCommunications.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                className="mt-4 flex items-center justify-between"
+              />
             </>
           )}
         </CardContent>
@@ -632,4 +642,3 @@ export default function Communications() {
     </div>
   );
 }
-

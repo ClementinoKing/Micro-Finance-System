@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Card,
@@ -59,6 +59,7 @@ import { Loader } from '@/components/ui/Loader';
 import { toast } from '@/lib/toast';
 import { DisbursementModal } from '@/components/DisbursementModal';
 import { AlertTriangle, FileWarning, History, Bell, Shield, CheckCircle2 } from 'lucide-react';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 export default function LoanDetail() {
   const { id } = useParams<{ id: string }>();
@@ -75,6 +76,10 @@ export default function LoanDetail() {
   const [loadingSchedules, setLoadingSchedules] = useState(false);
   const [isDisbursementModalOpen, setIsDisbursementModalOpen] = useState(false);
   const [isDisbursing, setIsDisbursing] = useState(false);
+  const [scheduleCurrentPage, setScheduleCurrentPage] = useState(1);
+  const [penaltyCurrentPage, setPenaltyCurrentPage] = useState(1);
+  const scheduleItemsPerPage = 10;
+  const penaltyItemsPerPage = 10;
 
   useEffect(() => {
     if (id) {
@@ -210,18 +215,23 @@ export default function LoanDetail() {
   const isPending = loan?.status === 'pending';
   const canDisburse = isPending && userProfile?.role && (userProfile.role === 'admin' || userProfile.role === 'credit_officer');
   
-  // Debug info (can be removed in production) - must be before conditional returns
   useEffect(() => {
-    if (loan) {
-      console.log('Loan Disbursement Debug:', {
-        loanStatus: loan.status,
-        isPending,
-        userRole: userProfile?.role,
-        canDisburse,
-        userProfileLoaded: !!userProfile
-      });
-    }
-  }, [loan, isPending, canDisburse, userProfile]);
+    setScheduleCurrentPage(1);
+  }, [schedules.length, loan?.id]);
+
+  useEffect(() => {
+    setPenaltyCurrentPage(1);
+  }, [penaltyAccruals.length, loan?.id]);
+
+  const paginatedSchedules = useMemo(() => {
+    const start = (scheduleCurrentPage - 1) * scheduleItemsPerPage;
+    return schedules.slice(start, start + scheduleItemsPerPage);
+  }, [schedules, scheduleCurrentPage]);
+
+  const paginatedPenaltyAccruals = useMemo(() => {
+    const start = (penaltyCurrentPage - 1) * penaltyItemsPerPage;
+    return penaltyAccruals.slice(start, start + penaltyItemsPerPage);
+  }, [penaltyAccruals, penaltyCurrentPage]);
 
   if (loading) {
     return <PageLoader />;
@@ -331,6 +341,8 @@ export default function LoanDetail() {
   const paidSchedules = schedules.filter(s => s.status === 'paid').length;
   const overdueSchedules = schedules.filter(s => s.status === 'overdue').length;
   const pendingSchedules = schedules.filter(s => s.status === 'pending').length;
+  const scheduleTotalPages = Math.ceil(schedules.length / scheduleItemsPerPage);
+  const penaltyTotalPages = Math.ceil(penaltyAccruals.length / penaltyItemsPerPage);
   
   // Calculate progress percentages
   const paymentProgress = loan.term_months > 0 
@@ -390,7 +402,7 @@ export default function LoanDetail() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto lg:ml-auto">
               {canDisburse && (
                 <Button
                   onClick={handleDisburse}
@@ -937,8 +949,9 @@ export default function LoanDetail() {
                   <p className="text-sm font-medium">No repayment schedules available</p>
                 </div>
               ) : (
-                <div className="rounded-lg border overflow-hidden overflow-x-auto">
-                  <Table>
+                <>
+                  <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                    <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/50">
                         <TableHead className="font-semibold">Payment #</TableHead>
@@ -952,7 +965,7 @@ export default function LoanDetail() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {schedules.map((schedule) => (
+                      {paginatedSchedules.map((schedule) => (
                         <TableRow 
                           key={schedule.id}
                           className={cn(
@@ -1006,8 +1019,16 @@ export default function LoanDetail() {
                         </TableRow>
                       ))}
                     </TableBody>
-                  </Table>
-                </div>
+                    </Table>
+                  </div>
+                  <TablePagination
+                    currentPage={scheduleCurrentPage}
+                    totalPages={scheduleTotalPages}
+                    totalItems={schedules.length}
+                    itemsPerPage={scheduleItemsPerPage}
+                    onPageChange={setScheduleCurrentPage}
+                  />
+                </>
               )}
             </CardContent>
           </Card>
@@ -1240,7 +1261,7 @@ export default function LoanDetail() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {penaltyAccruals.slice(0, 10).map((accrual) => (
+                          {paginatedPenaltyAccruals.map((accrual) => (
                             <TableRow key={accrual.id}>
                               <TableCell>{formatDate(accrual.accrual_date)}</TableCell>
                               <TableCell className="text-right">MWK {formatCurrency(accrual.outstanding_balance)}</TableCell>
@@ -1251,6 +1272,13 @@ export default function LoanDetail() {
                         </TableBody>
                       </Table>
                     </div>
+                    <TablePagination
+                      currentPage={penaltyCurrentPage}
+                      totalPages={penaltyTotalPages}
+                      totalItems={penaltyAccruals.length}
+                      itemsPerPage={penaltyItemsPerPage}
+                      onPageChange={setPenaltyCurrentPage}
+                    />
                   </div>
                 ) : (
                   <div className="p-3 rounded-md border bg-muted/30 text-sm text-muted-foreground">

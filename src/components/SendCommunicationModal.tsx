@@ -58,6 +58,7 @@ export function SendCommunicationModal({
     communication_type: 'email' as 'email' | 'whatsapp',
     direction: 'outbound' as 'inbound' | 'outbound',
     template_id: 'custom' as EmailTemplateId,
+    recipient_phone: '',
     subject: '',
     message: '',
   });
@@ -69,6 +70,49 @@ export function SendCommunicationModal({
     total_amount: number;
     days_overdue: number;
   } | null>(null);
+
+  const formatDate = (dateString: string | null | undefined): string => {
+    if (!dateString) return '';
+    try {
+      const date = new Date(dateString);
+      return new Intl.DateTimeFormat('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }).format(date);
+    } catch {
+      return '';
+    }
+  };
+
+  const formatCurrency = (amount: number | null | undefined): string => {
+    if (amount === null || amount === undefined) return '';
+    return `MWK ${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  };
+
+  const getPaymentReminderTemplateParams = (): [string, string, string, string] => {
+    const clientName = formData.selectedClient
+      ? `${formData.selectedClient.first_name} ${formData.selectedClient.last_name}`.trim()
+      : '';
+    const loanNumber = selectedLoan?.loan_number || '';
+    const amountDue = nextRepayment
+      ? formatCurrency(nextRepayment.total_amount)
+      : selectedLoan?.monthly_payment
+      ? formatCurrency(selectedLoan.monthly_payment)
+      : '';
+    const dueDate = nextRepayment
+      ? formatDate(nextRepayment.due_date)
+      : selectedLoan?.next_payment_date
+      ? formatDate(selectedLoan.next_payment_date)
+      : '';
+
+    return [
+      clientName || 'Client',
+      amountDue || 'MWK 0',
+      loanNumber || 'N/A',
+      dueDate || 'N/A',
+    ];
+  };
 
   // Load clients when modal opens
   useEffect(() => {
@@ -85,6 +129,7 @@ export function SendCommunicationModal({
         communication_type: 'email',
         direction: 'outbound',
         template_id: 'custom',
+        recipient_phone: '',
         subject: '',
         message: '',
       });
@@ -198,27 +243,6 @@ export function SendCommunicationModal({
       return;
     }
 
-    // Format date helper
-    const formatDate = (dateString: string | null | undefined): string => {
-      if (!dateString) return '{{due_date}}';
-      try {
-        const date = new Date(dateString);
-        return new Intl.DateTimeFormat('en-US', {
-          year: 'numeric',
-          month: 'long',
-          day: 'numeric',
-        }).format(date);
-      } catch {
-        return '{{due_date}}';
-      }
-    };
-
-    // Format currency helper
-    const formatCurrency = (amount: number | null | undefined): string => {
-      if (amount === null || amount === undefined) return '{{amount_due}}';
-      return `MWK ${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-    };
-
     // Build variables object with actual data
     const variables: Record<string, string> = {
       client_name: formData.selectedClient
@@ -314,6 +338,10 @@ export function SendCommunicationModal({
       newErrors.subject = 'Subject is required for email communications';
     }
 
+    if (formData.communication_type === 'whatsapp' && !formData.recipient_phone.trim()) {
+      newErrors.recipient_phone = 'WhatsApp number is required';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -327,19 +355,21 @@ export function SendCommunicationModal({
 
     setIsSubmitting(true);
     try {
-      if (formData.communication_type === 'whatsapp') {
-        toast.info('WhatsApp sending is coming soon. This UI option is ready for verification.');
-        setIsSubmitting(false);
-        return;
-      }
-
       const { error } = await createClientCommunication(
         formData.client_id,
         formData.loan_id || null,
         formData.communication_type,
         formData.subject.trim() || null,
         formData.message.trim(),
-        formData.direction
+        formData.direction,
+        formData.communication_type === 'whatsapp' ? formData.recipient_phone.trim() : null,
+        formData.communication_type === 'whatsapp'
+          ? {
+              whatsappTemplateName: 'payment_reminder',
+              whatsappLanguageCode: 'en',
+              whatsappTemplateBodyParams: getPaymentReminderTemplateParams(),
+            }
+          : undefined
       );
 
       if (error) {
@@ -362,6 +392,7 @@ export function SendCommunicationModal({
       ...prev,
       selectedClient: client,
       client_id: client?.id || '',
+      recipient_phone: client?.main_phone || prev.recipient_phone,
       loan_id: '', // Reset loan when client changes
     }));
     setErrors(prev => ({ ...prev, client_id: '' }));
@@ -556,6 +587,27 @@ export function SendCommunicationModal({
                   />
                   {errors.subject && (
                     <p className="text-sm text-destructive mt-1">{errors.subject}</p>
+                  )}
+                </Field>
+              )}
+
+              {formData.communication_type === 'whatsapp' && (
+                <Field>
+                  <FieldLabel>
+                    WhatsApp Number <span className="text-destructive">*</span>
+                  </FieldLabel>
+                  <Input
+                    value={formData.recipient_phone}
+                    onChange={(e) => {
+                      setFormData(prev => ({ ...prev, recipient_phone: e.target.value }));
+                      setErrors(prev => ({ ...prev, recipient_phone: '' }));
+                    }}
+                    placeholder="e.g. 265998385884"
+                    disabled={isSubmitting}
+                    className={cn(errors.recipient_phone && 'border-destructive')}
+                  />
+                  {errors.recipient_phone && (
+                    <p className="text-sm text-destructive mt-1">{errors.recipient_phone}</p>
                   )}
                 </Field>
               )}

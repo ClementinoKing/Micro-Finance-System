@@ -1,5 +1,6 @@
 -- Create RPC function for daily loan evaluation
--- This function evaluates all active loans, calculates penalties, updates statuses, and generates notices
+-- This function evaluates all active loans, updates statuses, applies monthly penalties for missed repayments,
+-- and generates notices.
 
 CREATE OR REPLACE FUNCTION evaluate_loans_daily()
 RETURNS TABLE (
@@ -18,7 +19,7 @@ DECLARE
   v_effective_penalty_rate NUMERIC(5, 2);
   v_effective_grace_days INTEGER;
   v_outstanding_balance NUMERIC(15, 2);
-  v_daily_penalty NUMERIC(15, 2);
+  v_monthly_penalty NUMERIC(15, 2);
   v_total_exposure NUMERIC(15, 2);
   v_total_collateral_value NUMERIC(15, 2);
   v_threshold_value NUMERIC(15, 2);
@@ -31,10 +32,12 @@ DECLARE
   v_today DATE := CURRENT_DATE;
   v_grace_period_end DATE;
   v_accrual_exists BOOLEAN;
+  v_oldest_missed_due_date DATE;
+  v_missed_repayments INTEGER;
 BEGIN
-  -- Process all active loans (status IN ('active', 'grace_period', 'penalized', 'defaulted'))
+  -- Process active/delinquent loans
   FOR v_loan IN
-    SELECT 
+    SELECT
       l.id,
       l.loan_number,
       l.status,
@@ -57,18 +60,35 @@ BEGIN
     LEFT JOIN public.loan_products p ON p.id = l.product_id
     WHERE l.status IN ('active', 'grace_period', 'penalized', 'defaulted')
       AND l.deleted_at IS NULL
-      AND l.contractual_due_date IS NOT NULL
   LOOP
     BEGIN
       v_processed_count := v_processed_count + 1;
       v_old_status := v_loan.status;
       v_effective_penalty_rate := COALESCE(v_loan.product_penalty_rate, v_loan.penalty_rate, 5.0);
       v_effective_grace_days := COALESCE(v_loan.product_grace_period_days, v_loan.grace_period_days, 5);
-      
-      -- Calculate days past due (calendar days)
-      v_days_past_due := v_today - v_loan.contractual_due_date;
-      
-      -- Determine new status based on days overdue
+
+      -- Determine missed repayments (overdue schedule rows)
+      SELECT
+        MIN(due_date),
+        COALESCE(SUM(GREATEST(total_amount - COALESCE(paid_amount, 0), 0)), 0),
+        COUNT(*)
+      INTO
+        v_oldest_missed_due_date,
+        v_outstanding_balance,
+        v_missed_repayments
+      FROM public.repayment_schedules
+      WHERE loan_id = v_loan.id
+        AND due_date < v_today
+        AND status IN ('pending', 'overdue', 'partial');
+
+      -- Days past due is based on oldest missed repayment (not loan maturity)
+      IF v_oldest_missed_due_date IS NOT NULL THEN
+        v_days_past_due := v_today - v_oldest_missed_due_date;
+      ELSE
+        v_days_past_due := 0;
+      END IF;
+
+      -- Determine new status from missed repayment aging
       IF v_days_past_due <= 0 THEN
         v_new_status := 'active';
       ELSIF v_days_past_due BETWEEN 1 AND v_effective_grace_days THEN
@@ -78,18 +98,16 @@ BEGIN
       ELSE
         v_new_status := 'defaulted';
       END IF;
-      
-      -- Update status if changed
+
       IF v_new_status != v_old_status THEN
         UPDATE public.loans
-        SET 
+        SET
           status = v_new_status,
           updated_at = NOW()
         WHERE id = v_loan.id;
-        
+
         v_status_change_count := v_status_change_count + 1;
-        
-        -- Log status change
+
         INSERT INTO public.loan_audit_logs (
           loan_id,
           event_type,
@@ -99,40 +117,40 @@ BEGIN
         ) VALUES (
           v_loan.id,
           'status_change',
-          format('Loan status changed from %s to %s (days past due: %s)', 
+          format('Loan status changed from %s to %s (days past due from missed repayment: %s)',
             v_old_status, v_new_status, v_days_past_due),
           jsonb_build_object('status', v_old_status, 'days_past_due', v_days_past_due),
           jsonb_build_object('status', v_new_status, 'days_past_due', v_days_past_due)
         );
       END IF;
-      
-      -- Calculate grace period end date if not set
-      IF v_loan.grace_period_end_date IS NULL AND v_loan.contractual_due_date IS NOT NULL THEN
-        v_grace_period_end := v_loan.contractual_due_date + (v_effective_grace_days || ' days')::INTERVAL;
+
+      -- Grace-period end anchored to oldest missed repayment when available
+      IF v_oldest_missed_due_date IS NOT NULL THEN
+        v_grace_period_end := v_oldest_missed_due_date + (v_effective_grace_days || ' days')::INTERVAL;
         UPDATE public.loans
         SET
           grace_period_days = v_effective_grace_days,
           grace_period_end_date = v_grace_period_end
         WHERE id = v_loan.id;
       END IF;
-      
-      -- Apply penalties if past grace period (6+ days overdue)
-      IF v_days_past_due > v_effective_grace_days THEN
-        -- Calculate outstanding balance base (principal + interest only, non-compounding)
-        v_outstanding_balance := COALESCE(v_loan.outstanding_principal, 0) + 
-                                COALESCE(v_loan.outstanding_interest, 0);
-        
-        -- Calculate daily penalty: (outstanding_balance * penalty_rate / 100) / 365
-        v_daily_penalty := (v_outstanding_balance * v_effective_penalty_rate / 100.0) / 365.0;
-        
-        -- Check if accrual already exists for today (prevent duplicates)
+
+      -- Monthly penalty: once per calendar month, based on missed repayment balance
+      IF v_days_past_due > v_effective_grace_days
+         AND v_missed_repayments > 0
+         AND v_outstanding_balance > 0 THEN
+
+        -- Monthly penalty amount: missed outstanding x monthly penalty rate
+        v_monthly_penalty := (v_outstanding_balance * v_effective_penalty_rate / 100.0);
+
+        -- Prevent duplicate accrual in the same month
         SELECT EXISTS (
-          SELECT 1 FROM public.penalty_accruals
-          WHERE loan_id = v_loan.id AND accrual_date = v_today
+          SELECT 1
+          FROM public.penalty_accruals
+          WHERE loan_id = v_loan.id
+            AND date_trunc('month', accrual_date) = date_trunc('month', v_today)
         ) INTO v_accrual_exists;
-        
-        IF NOT v_accrual_exists AND v_daily_penalty > 0 THEN
-          -- Insert penalty accrual record
+
+        IF NOT v_accrual_exists AND v_monthly_penalty > 0 THEN
           INSERT INTO public.penalty_accruals (
             loan_id,
             accrual_date,
@@ -145,22 +163,20 @@ BEGIN
             v_today,
             v_outstanding_balance,
             v_effective_penalty_rate,
-            v_daily_penalty,
+            v_monthly_penalty,
             v_days_past_due
           );
-          
-          -- Update loan accrued_penalties and total_outstanding
+
           UPDATE public.loans
-          SET 
+          SET
             penalty_rate = v_effective_penalty_rate,
-            accrued_penalties = COALESCE(accrued_penalties, 0) + v_daily_penalty,
-            total_outstanding = COALESCE(total_outstanding, 0) + v_daily_penalty,
+            accrued_penalties = COALESCE(accrued_penalties, 0) + v_monthly_penalty,
+            total_outstanding = COALESCE(total_outstanding, 0) + v_monthly_penalty,
             updated_at = NOW()
           WHERE id = v_loan.id;
-          
+
           v_penalty_count := v_penalty_count + 1;
-          
-          -- Log penalty accrual
+
           INSERT INTO public.loan_audit_logs (
             loan_id,
             event_type,
@@ -170,40 +186,36 @@ BEGIN
           ) VALUES (
             v_loan.id,
             'penalty_accrual',
-            format('Penalty accrued: %s (outstanding balance: %s, rate: %s%%, days overdue: %s)',
-              v_daily_penalty, v_outstanding_balance, v_effective_penalty_rate, v_days_past_due),
+            format('Monthly penalty accrued: %s (missed repayments: %s, missed balance: %s, rate: %s%%, days overdue: %s)',
+              v_monthly_penalty, v_missed_repayments, v_outstanding_balance, v_effective_penalty_rate, v_days_past_due),
             jsonb_build_object('accrued_penalties', v_loan.accrued_penalties),
-            jsonb_build_object('accrued_penalties', COALESCE(v_loan.accrued_penalties, 0) + v_daily_penalty)
+            jsonb_build_object('accrued_penalties', COALESCE(v_loan.accrued_penalties, 0) + v_monthly_penalty)
           );
         END IF;
       END IF;
-      
-      -- Calculate exposure and check collateral threshold
-      v_total_exposure := COALESCE(v_loan.outstanding_principal, 0) + 
-                         COALESCE(v_loan.outstanding_interest, 0) + 
+
+      -- Collateral exposure threshold checks
+      v_total_exposure := COALESCE(v_loan.outstanding_principal, 0) +
+                         COALESCE(v_loan.outstanding_interest, 0) +
                          COALESCE(v_loan.accrued_penalties, 0);
-      
-      -- Get total assessed collateral value
+
       SELECT COALESCE(SUM(assessed_value), 0)
       INTO v_total_collateral_value
       FROM public.collaterals
       WHERE application_id = v_loan.application_id;
-      
-      -- Check if exposure reaches 80% threshold
+
       IF v_total_collateral_value > 0 THEN
         v_threshold_value := v_total_collateral_value * 0.8;
-        
+
         IF v_total_exposure >= v_threshold_value AND NOT COALESCE(v_loan.exposure_threshold_flag, false) THEN
-          -- Set threshold flag
           UPDATE public.loans
-          SET 
+          SET
             exposure_threshold_flag = true,
             updated_at = NOW()
           WHERE id = v_loan.id;
-          
+
           v_threshold_count := v_threshold_count + 1;
-          
-          -- Log threshold flag
+
           INSERT INTO public.loan_audit_logs (
             loan_id,
             event_type,
@@ -220,8 +232,8 @@ BEGIN
           );
         END IF;
       END IF;
-      
-      -- Generate Notice of Sale if DEFAULT status and no initial notice exists
+
+      -- Notice generation on default
       IF v_new_status = 'defaulted' THEN
         IF NOT EXISTS (
           SELECT 1 FROM public.loan_notices
@@ -238,10 +250,9 @@ BEGIN
             v_today,
             'pending'
           );
-          
+
           v_notice_count := v_notice_count + 1;
-          
-          -- Log notice issuance
+
           INSERT INTO public.loan_audit_logs (
             loan_id,
             event_type,
@@ -254,16 +265,15 @@ BEGIN
             jsonb_build_object('notice_type', 'initial', 'notice_date', v_today::text)
           );
         END IF;
-        
-        -- Generate final 7-day notice if 30 days after DEFAULT (60 days total overdue)
+
         IF v_days_past_due >= 60 AND v_loan.final_notice_date IS NULL THEN
           UPDATE public.loans
-          SET 
+          SET
             final_notice_date = v_today,
             final_notice_expiry_date = v_today + INTERVAL '7 days',
             updated_at = NOW()
           WHERE id = v_loan.id;
-          
+
           INSERT INTO public.loan_notices (
             loan_id,
             notice_type,
@@ -275,10 +285,9 @@ BEGIN
             v_today,
             'pending'
           );
-          
+
           v_notice_count := v_notice_count + 1;
-          
-          -- Log final notice issuance
+
           INSERT INTO public.loan_audit_logs (
             loan_id,
             event_type,
@@ -292,16 +301,14 @@ BEGIN
           );
         END IF;
       END IF;
-      
+
     EXCEPTION WHEN OTHERS THEN
-      -- Collect errors but continue processing other loans
-      v_error_messages := array_append(v_error_messages, 
+      v_error_messages := array_append(v_error_messages,
         format('Loan %s: %s', v_loan.loan_number, SQLERRM));
     END;
   END LOOP;
-  
-  -- Return summary
-  RETURN QUERY SELECT 
+
+  RETURN QUERY SELECT
     v_processed_count,
     v_status_change_count,
     v_penalty_count,
@@ -311,5 +318,4 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- Add comment
-COMMENT ON FUNCTION evaluate_loans_daily() IS 'Daily evaluation function for all active loans. Calculates penalties, updates statuses, generates notices, and monitors exposure thresholds. Runs via cron job daily.';
+COMMENT ON FUNCTION evaluate_loans_daily() IS 'Daily evaluation for loans. Status uses oldest missed repayment aging. Penalties accrue monthly based on missed repayment balances after grace period.';

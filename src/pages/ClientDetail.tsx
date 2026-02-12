@@ -39,13 +39,15 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Client } from '@/lib/clients';
-import { fetchClient } from '@/lib/clients';
+import { fetchClient, updateClient, type UpdateClientData } from '@/lib/clients';
 import { supabase } from '@/lib/supabase';
 import type { LoanWithRelations } from '@/lib/loans';
 import type { LoanApplicationWithRelations } from '@/lib/loanApplications';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
+import { TablePagination } from '@/components/ui/TablePagination';
+import { ClientFormModal } from '@/components/ClientFormModal';
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
@@ -57,6 +59,12 @@ export default function ClientDetail() {
   const [loading, setLoading] = useState(true);
   const [loadingLoans, setLoadingLoans] = useState(false);
   const [loadingApplications, setLoadingApplications] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
+  const [loanCurrentPage, setLoanCurrentPage] = useState(1);
+  const [applicationCurrentPage, setApplicationCurrentPage] = useState(1);
+  const loanItemsPerPage = 8;
+  const applicationItemsPerPage = 8;
 
   useEffect(() => {
     if (id) {
@@ -65,6 +73,14 @@ export default function ClientDetail() {
       loadApplications();
     }
   }, [id]);
+
+  useEffect(() => {
+    setLoanCurrentPage(1);
+  }, [loans.length]);
+
+  useEffect(() => {
+    setApplicationCurrentPage(1);
+  }, [applications.length]);
 
   const loadClient = async () => {
     if (!id) return;
@@ -231,60 +247,114 @@ export default function ClientDetail() {
   const pendingApplications = applications.filter(a => 
     ['draft', 'submitted', 'under_review'].includes(a.status)
   ).length;
+  const hasLocation = client.latitude != null && client.longitude != null;
+  const clientInitials = `${client.first_name?.[0] || ''}${client.last_name?.[0] || ''}`.toUpperCase();
+  const loanTotalPages = Math.ceil(loans.length / loanItemsPerPage);
+  const applicationTotalPages = Math.ceil(applications.length / applicationItemsPerPage);
+  const paginatedLoans = loans.slice(
+    (loanCurrentPage - 1) * loanItemsPerPage,
+    loanCurrentPage * loanItemsPerPage
+  );
+  const paginatedApplications = applications.slice(
+    (applicationCurrentPage - 1) * applicationItemsPerPage,
+    applicationCurrentPage * applicationItemsPerPage
+  );
+
+  const handleEditSubmit = async (data: UpdateClientData) => {
+    if (!client) return;
+    setIsSubmittingEdit(true);
+    try {
+      const { error } = await updateClient(client.id, data);
+      if (error) {
+        throw new Error(error.message || 'Failed to update client');
+      }
+      await loadClient();
+      toast.success('Client updated successfully');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update client');
+      throw err;
+    } finally {
+      setIsSubmittingEdit(false);
+    }
+  };
+
+  const pageContainerClass = 'relative mx-auto max-w-7xl space-y-8 px-4 pb-10 pt-1 sm:px-6 lg:px-8';
+  const panelCardClass = 'border border-border/60 shadow-sm bg-gradient-to-b from-background to-muted/10';
+  const metricCardClass = 'relative overflow-hidden border border-border/60 shadow-sm bg-gradient-to-br from-background via-background to-muted/20';
 
   return (
-    <div className="space-y-6 relative">
-      {/* Header Section */}
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => navigate('/clients')}
-            className="h-9 w-9"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div className="flex-1">
-            <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-                {client.title && `${client.title} `}
-                {client.first_name} {client.last_name}
-              </h1>
-              <span className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
-                getStatusBadgeClass(client.status)
-              )}>
-                {getStatusIcon(client.status)}
-                {getStatusLabel(client.status)}
-              </span>
-            </div>
-            <p className="text-sm text-muted-foreground mt-1.5">
-              Client ID: <span className="font-medium text-foreground">{client.id}</span>
-            </p>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {canEdit && (
+    <div className={pageContainerClass}>
+      <Card className={cn(panelCardClass, 'overflow-hidden')}>
+        <CardContent className="relative p-4 sm:p-6">
+          <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-primary/10 blur-2xl" />
+          <div className="pointer-events-none absolute -left-16 -bottom-14 h-44 w-44 rounded-full bg-blue-500/10 blur-2xl" />
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex items-start gap-4">
               <Button
                 variant="outline"
+                size="icon"
                 onClick={() => navigate('/clients')}
+                className="mt-0.5 h-9 w-9 shrink-0"
               >
-                <Edit className="h-4 w-4 mr-2" />
-                Edit Client
+                <ArrowLeft className="h-4 w-4" />
               </Button>
-            )}
+              <div className="flex items-start gap-4">
+                <div className="hidden sm:flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-background/80 text-lg font-semibold tracking-wide text-primary">
+                  {clientInitials}
+                </div>
+                <div className="flex-1">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h1 className="text-2xl md:text-3xl font-semibold tracking-tight leading-tight">
+                    {client.title && `${client.title} `}
+                    {client.first_name} {client.last_name}
+                  </h1>
+                  <span className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
+                    getStatusBadgeClass(client.status)
+                  )}>
+                    {getStatusIcon(client.status)}
+                    {getStatusLabel(client.status)}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm text-muted-foreground">
+                  Client ID: <span className="font-medium text-foreground">{client.id}</span>
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-xs text-muted-foreground">
+                    {client.email}
+                  </span>
+                  <span className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-xs text-muted-foreground">
+                    {client.main_phone}
+                  </span>
+                  {client.latitude != null && client.longitude != null && (
+                    <span className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-xs font-mono text-muted-foreground">
+                      {client.latitude.toFixed(4)}, {client.longitude.toFixed(4)}
+                    </span>
+                  )}
+                </div>
+                </div>
+              </div>
+            </div>
+            <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto lg:ml-auto">
+              {canEdit && (
+                <Button className="shadow-sm" onClick={() => setIsEditModalOpen(true)}>
+                  <Edit className="h-4 w-4 mr-2" />
+                  Edit Client
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
       {/* Key Metrics Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="border-l-4 border-l-blue-500 shadow-sm">
+        <Card className={cn(metricCardClass, 'border-l-4 border-l-blue-500')}>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Loans</CardTitle>
-            <CreditCard className="h-4 w-4 text-muted-foreground" />
+            <div className="rounded-lg bg-blue-500/10 p-2">
+              <CreditCard className="h-4 w-4 text-blue-600" />
+            </div>
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
@@ -296,10 +366,12 @@ export default function ClientDetail() {
           </CardContent>
         </Card>
 
-        <Card className="border-l-4 border-l-green-500 shadow-sm">
+        <Card className={cn(metricCardClass, 'border-l-4 border-l-emerald-500')}>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Loan Amount</CardTitle>
-            <DollarSign className="h-4 w-4 text-muted-foreground" />
+            <div className="rounded-lg bg-emerald-500/10 p-2">
+              <DollarSign className="h-4 w-4 text-emerald-600" />
+            </div>
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
@@ -311,15 +383,12 @@ export default function ClientDetail() {
           </CardContent>
         </Card>
 
-        <Card className={cn(
-          "border-l-4 shadow-sm",
-          totalOutstanding > 0 
-            ? "border-l-orange-500" 
-            : "border-l-green-500"
-        )}>
+        <Card className={cn(metricCardClass, totalOutstanding > 0 ? 'border-l-4 border-l-orange-500' : 'border-l-4 border-l-green-500')}>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Outstanding Balance</CardTitle>
-            <TrendingDown className="h-4 w-4 text-muted-foreground" />
+            <div className={cn('rounded-lg p-2', totalOutstanding > 0 ? 'bg-orange-500/10' : 'bg-green-500/10')}>
+              <TrendingDown className={cn('h-4 w-4', totalOutstanding > 0 ? 'text-orange-600' : 'text-green-600')} />
+            </div>
           </CardHeader>
           <CardContent>
             <div className={cn(
@@ -334,10 +403,12 @@ export default function ClientDetail() {
           </CardContent>
         </Card>
 
-        <Card className="border-l-4 border-l-purple-500 shadow-sm">
+        <Card className={cn(metricCardClass, 'border-l-4 border-l-cyan-500')}>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Applications</CardTitle>
-            <FileText className="h-4 w-4 text-muted-foreground" />
+            <div className="rounded-lg bg-cyan-500/10 p-2">
+              <FileText className="h-4 w-4 text-cyan-600" />
+            </div>
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
@@ -351,9 +422,9 @@ export default function ClientDetail() {
       </div>
 
       {/* Main Content */}
-      <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Client Information Card */}
-          <Card className="shadow-sm">
+          <Card className={cn(panelCardClass, hasLocation ? 'lg:col-span-6' : 'lg:col-span-12')}>
             <CardHeader className="border-b">
               <div className="flex items-center gap-2">
                 <div className="p-2 rounded-lg bg-primary/10">
@@ -363,8 +434,8 @@ export default function ClientDetail() {
               </div>
             </CardHeader>
             <CardContent className="pt-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                   <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                     <User className="h-4 w-4" />
                     Full Name
@@ -375,7 +446,7 @@ export default function ClientDetail() {
                   </div>
                 </div>
                 {client.gender && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                       <User className="h-4 w-4" />
                       Gender
@@ -385,14 +456,14 @@ export default function ClientDetail() {
                     </div>
                   </div>
                 )}
-                <div className="space-y-2">
+                <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                   <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                     <Mail className="h-4 w-4" />
                     Email Address
                   </div>
                   <div className="text-base text-foreground">{client.email}</div>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                   <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                     <Phone className="h-4 w-4" />
                     Phone Number
@@ -400,7 +471,7 @@ export default function ClientDetail() {
                   <div className="text-base text-foreground">{client.main_phone}</div>
                 </div>
                 {client.home_phone && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                       <Phone className="h-4 w-4" />
                       Home Phone
@@ -409,7 +480,7 @@ export default function ClientDetail() {
                   </div>
                 )}
                 {client.address && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                       <MapPin className="h-4 w-4" />
                       Address
@@ -418,7 +489,7 @@ export default function ClientDetail() {
                   </div>
                 )}
                 {client.date_of_birth && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                       <Calendar className="h-4 w-4" />
                       Date of Birth
@@ -427,7 +498,7 @@ export default function ClientDetail() {
                   </div>
                 )}
                 {client.nationality && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                       <Users className="h-4 w-4" />
                       Nationality
@@ -436,7 +507,7 @@ export default function ClientDetail() {
                   </div>
                 )}
                 {client.id_type && client.id_number && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                       <Shield className="h-4 w-4" />
                       ID Type & Number
@@ -447,7 +518,7 @@ export default function ClientDetail() {
                   </div>
                 )}
                 {client.marital_status && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                       <User className="h-4 w-4" />
                       Marital Status
@@ -466,7 +537,7 @@ export default function ClientDetail() {
                     <div className="text-base text-foreground">{client.dependents}</div>
                   </div>
                 )}
-                <div className="space-y-2">
+                <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                   <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                     <CheckCircle className="h-4 w-4" />
                     Client Status
@@ -481,7 +552,7 @@ export default function ClientDetail() {
                     </span>
                   </div>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
                   <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                     <Mail className="h-4 w-4" />
                     Preferred Contact
@@ -490,13 +561,24 @@ export default function ClientDetail() {
                     {client.preferred_contact_method}
                   </div>
                 </div>
+                {client.latitude != null && client.longitude != null && (
+                  <div className="space-y-2 rounded-lg border border-border/60 bg-background/80 p-3">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <MapPin className="h-4 w-4" />
+                      Location Coordinates
+                    </div>
+                    <div className="text-base font-mono text-foreground">
+                      {client.latitude.toFixed(6)}, {client.longitude.toFixed(6)}
+                    </div>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
 
           {/* Map Location Card */}
-          {(client.latitude && client.longitude) && (
-            <Card className="shadow-sm">
+          {hasLocation && (
+            <Card className={cn(panelCardClass, 'lg:col-span-6')}>
               <CardHeader className="border-b">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -528,47 +610,22 @@ export default function ClientDetail() {
                 )}
               </CardHeader>
               <CardContent className="pt-6">
-                {import.meta.env.VITE_GOOGLE_MAPS_API_KEY ? (
-                  <div className="w-full h-[400px] rounded-lg overflow-hidden border">
-                    <iframe
-                      width="100%"
-                      height="100%"
-                      style={{ border: 0 }}
-                      loading="lazy"
-                      allowFullScreen
-                      referrerPolicy="no-referrer-when-downgrade"
-                      src={`https://www.google.com/maps/embed/v1/place?key=${import.meta.env.VITE_GOOGLE_MAPS_API_KEY}&q=${client.latitude},${client.longitude}&zoom=15`}
-                      title="Client Location"
-                    />
-                  </div>
-                ) : (
-                  <div className="w-full h-[400px] rounded-lg overflow-hidden border bg-muted flex items-center justify-center">
-                    <div className="text-center p-6">
-                      <MapPin className="h-12 w-12 mx-auto mb-4 text-muted-foreground opacity-50" />
-                      <p className="text-sm text-muted-foreground mb-2">
-                        Map preview requires Google Maps API key
-                      </p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        asChild
-                      >
-                        <a
-                          href={`https://www.google.com/maps?q=${client.latitude},${client.longitude}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <MapPin className="h-4 w-4 mr-2" />
-                          View on Google Maps
-                        </a>
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                <div className="mt-4 text-sm text-muted-foreground">
+                <div className="w-full h-[400px] rounded-lg overflow-hidden border">
+                  <iframe
+                    width="100%"
+                    height="100%"
+                    style={{ border: 0 }}
+                    loading="lazy"
+                    allowFullScreen
+                    referrerPolicy="no-referrer-when-downgrade"
+                    src={`https://maps.google.com/maps?q=${client.latitude},${client.longitude}&z=15&output=embed`}
+                    title="Client Location"
+                  />
+                </div>
+                <div className="mt-4 rounded-lg border border-border/60 bg-background/80 p-3 text-sm text-muted-foreground">
                   <div className="flex items-center gap-2">
                     <MapPin className="h-4 w-4" />
-                    <span>Coordinates: {client.latitude.toFixed(6)}, {client.longitude.toFixed(6)}</span>
+                    <span>Coordinates: {client.latitude!.toFixed(6)}, {client.longitude!.toFixed(6)}</span>
                   </div>
                 </div>
               </CardContent>
@@ -577,7 +634,7 @@ export default function ClientDetail() {
 
           {/* Employment Information Card */}
           {(client.employment_company || client.employment_position || client.employment_employee_number) && (
-            <Card className="shadow-sm">
+            <Card className={cn(panelCardClass, 'lg:col-span-6')}>
               <CardHeader className="border-b">
                 <div className="flex items-center gap-2">
                   <div className="p-2 rounded-lg bg-blue-500/10">
@@ -639,7 +696,7 @@ export default function ClientDetail() {
 
           {/* Bank Information Card */}
           {(client.bank_name || client.bank_account_number) && (
-            <Card className="shadow-sm">
+            <Card className={cn(panelCardClass, 'lg:col-span-6')}>
               <CardHeader className="border-b">
                 <div className="flex items-center gap-2">
                   <div className="p-2 rounded-lg bg-green-500/10">
@@ -690,7 +747,7 @@ export default function ClientDetail() {
 
           {/* Emergency Contact Card */}
           {(client.emergency_contact_name || client.emergency_contact_phone) && (
-            <Card className="shadow-sm">
+            <Card className={cn(panelCardClass, 'lg:col-span-6')}>
               <CardHeader className="border-b">
                 <div className="flex items-center gap-2">
                   <div className="p-2 rounded-lg bg-orange-500/10">
@@ -729,7 +786,7 @@ export default function ClientDetail() {
           )}
 
           {/* Loans Card */}
-          <Card className="shadow-sm">
+          <Card className={cn(panelCardClass, 'lg:col-span-12')}>
             <CardHeader className="border-b">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -758,8 +815,9 @@ export default function ClientDetail() {
                   <p className="text-sm font-medium">No loans found</p>
                 </div>
               ) : (
-                <div className="rounded-lg border overflow-hidden overflow-x-auto">
-                  <Table>
+                <>
+                  <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                    <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/50">
                         <TableHead className="font-semibold">Loan Number</TableHead>
@@ -771,7 +829,7 @@ export default function ClientDetail() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {loans.map((loan) => (
+                      {paginatedLoans.map((loan) => (
                         <TableRow key={loan.id} className="hover:bg-muted/50">
                           <TableCell className="font-medium">
                             {loan.loan_number}
@@ -809,14 +867,22 @@ export default function ClientDetail() {
                         </TableRow>
                       ))}
                     </TableBody>
-                  </Table>
-                </div>
+                    </Table>
+                  </div>
+                  <TablePagination
+                    currentPage={loanCurrentPage}
+                    totalPages={loanTotalPages}
+                    totalItems={loans.length}
+                    itemsPerPage={loanItemsPerPage}
+                    onPageChange={setLoanCurrentPage}
+                  />
+                </>
               )}
             </CardContent>
           </Card>
 
           {/* Applications Card */}
-          <Card className="shadow-sm">
+          <Card className={cn(panelCardClass, 'lg:col-span-12')}>
             <CardHeader className="border-b">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -845,8 +911,9 @@ export default function ClientDetail() {
                   <p className="text-sm font-medium">No applications found</p>
                 </div>
               ) : (
-                <div className="rounded-lg border overflow-hidden overflow-x-auto">
-                  <Table>
+                <>
+                  <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                    <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/50">
                         <TableHead className="font-semibold">Application Number</TableHead>
@@ -858,7 +925,7 @@ export default function ClientDetail() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {applications.map((application) => (
+                      {paginatedApplications.map((application) => (
                         <TableRow key={application.id} className="hover:bg-muted/50">
                           <TableCell className="font-medium">
                             {application.application_number}
@@ -893,12 +960,30 @@ export default function ClientDetail() {
                         </TableRow>
                       ))}
                     </TableBody>
-                  </Table>
-                </div>
+                    </Table>
+                  </div>
+                  <TablePagination
+                    currentPage={applicationCurrentPage}
+                    totalPages={applicationTotalPages}
+                    totalItems={applications.length}
+                    itemsPerPage={applicationItemsPerPage}
+                    onPageChange={setApplicationCurrentPage}
+                  />
+                </>
               )}
             </CardContent>
           </Card>
       </div>
+
+      {canEdit && (
+        <ClientFormModal
+          isOpen={isEditModalOpen}
+          onClose={() => setIsEditModalOpen(false)}
+          onSubmit={handleEditSubmit}
+          client={client}
+          isLoading={isSubmittingEdit}
+        />
+      )}
     </div>
   );
 }

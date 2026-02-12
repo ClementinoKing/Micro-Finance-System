@@ -44,7 +44,7 @@ import {
   AlertCircle,
   DollarSign,
   Receipt,
-  MoreHorizontal,
+  MoreVertical,
   ExternalLink,
   Eye,
 } from 'lucide-react';
@@ -52,7 +52,11 @@ import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 import { type CollectionItem } from '@/data/mockCollectionsData';
-import { fetchCollections } from '@/lib/collections';
+import {
+  fetchCollections,
+  markCollectionCaseResolved,
+  recordCollectionReminderSent,
+} from '@/lib/collections';
 import { RepaymentScheduleModal } from '@/components/RepaymentScheduleModal';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
@@ -76,7 +80,19 @@ function formatDate(dateString: string | null | undefined): string {
   }).format(date);
 }
 
-function getStatusBadgeColor(status: string, daysOverdue: number = 0): string {
+function formatDateTime(dateString: string | null | undefined): string {
+  if (!dateString) return 'Never';
+  const date = new Date(dateString);
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function getStatusBadgeColor(status: string, isPersistedResolved: boolean = false): string {
   switch (status) {
     case 'overdue':
       return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
@@ -87,16 +103,15 @@ function getStatusBadgeColor(status: string, daysOverdue: number = 0): string {
     case 'collected':
       return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
     case 'resolved':
-      // If resolved but days_overdue is 0, it's actually upcoming
-      return daysOverdue === 0 
-        ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
-        : 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+      return isPersistedResolved
+        ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+        : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
     default:
       return 'bg-gray-100 text-gray-800';
   }
 }
 
-function getStatusLabel(status: string): string {
+function getStatusLabel(status: string, isPersistedResolved: boolean = false): string {
   switch (status) {
     case 'overdue':
       return 'Overdue';
@@ -107,7 +122,7 @@ function getStatusLabel(status: string): string {
     case 'collected':
       return 'Collected';
     case 'resolved':
-      return 'Upcoming';
+      return isPersistedResolved ? 'Resolved' : 'Upcoming';
     default:
       return status;
   }
@@ -180,6 +195,8 @@ export default function Collections() {
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
   const [selectedLoanNumber, setSelectedLoanNumber] = useState<string>('');
+  const [sendingReminderByLoan, setSendingReminderByLoan] = useState<Record<string, boolean>>({});
+  const [resolvingByLoan, setResolvingByLoan] = useState<Record<string, boolean>>({});
 
   // Generate month options (last 12 months + current + next 3 months)
   const monthOptions = useMemo(() => {
@@ -374,13 +391,61 @@ export default function Collections() {
     exportToCSV(exportData, `collections-${new Date().toISOString().split('T')[0]}.csv`);
   };
 
-  const handleSendReminder = (item: CollectionItem) => {
-    toast.info(`Reminder sent to ${item.client_name} for loan ${item.loan_number}`);
+  const handleSendReminder = async (item: CollectionItem) => {
+    if (sendingReminderByLoan[item.loan_id]) return;
+
+    setSendingReminderByLoan((prev) => ({ ...prev, [item.loan_id]: true }));
+    try {
+      const { data, error } = await recordCollectionReminderSent(
+        item.loan_id,
+        selectedMonth,
+        'email',
+        `Manual reminder from collections table for ${item.loan_number}`
+      );
+
+      if (error) {
+        toast.error(error.message || `Failed to send reminder for ${item.loan_number}`);
+        return;
+      }
+
+      const count = Array.isArray(data) ? data[0]?.reminders_sent_count : undefined;
+      if (typeof count === 'number') {
+        toast.success(`Reminder logged for ${item.loan_number} (total reminders: ${count})`);
+      } else {
+        toast.success(`Reminder logged for ${item.loan_number}`);
+      }
+
+      await loadData();
+    } catch (error: any) {
+      toast.error(error.message || `Failed to send reminder for ${item.loan_number}`);
+    } finally {
+      setSendingReminderByLoan((prev) => ({ ...prev, [item.loan_id]: false }));
+    }
   };
 
-  const handleMarkResolved = (item: CollectionItem) => {
-    toast.success(`Collection case for ${item.loan_number} marked as resolved`);
-    loadData();
+  const handleMarkResolved = async (item: CollectionItem) => {
+    if (resolvingByLoan[item.loan_id]) return;
+
+    setResolvingByLoan((prev) => ({ ...prev, [item.loan_id]: true }));
+    try {
+      const { error } = await markCollectionCaseResolved(
+        item.loan_id,
+        selectedMonth,
+        undefined
+      );
+
+      if (error) {
+        toast.error(error.message || `Failed to resolve ${item.loan_number}`);
+        return;
+      }
+
+      toast.success(`Collection case for ${item.loan_number} marked as resolved`);
+      await loadData();
+    } catch (error: any) {
+      toast.error(error.message || `Failed to resolve ${item.loan_number}`);
+    } finally {
+      setResolvingByLoan((prev) => ({ ...prev, [item.loan_id]: false }));
+    }
   };
 
   const handleViewSchedule = (item: CollectionItem) => {
@@ -657,6 +722,8 @@ export default function Collections() {
                         <ArrowUpDown className="ml-2 h-3 w-3" />
                       </Button>
                     </TableHead>
+                    <TableHead className="whitespace-nowrap">Reminders</TableHead>
+                    <TableHead className="whitespace-nowrap">Last Reminder</TableHead>
                     <TableHead className="text-right w-[56px]">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -746,10 +813,10 @@ export default function Collections() {
                           <span
                             className={cn(
                               'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium w-fit',
-                              getStatusBadgeColor(item.status, item.days_overdue)
+                              getStatusBadgeColor(item.status, !!item.is_persisted_resolved)
                             )}
                           >
-                            {getStatusLabel(item.status)}
+                            {getStatusLabel(item.status, item.is_persisted_resolved)}
                           </span>
                           <span
                             className={cn(
@@ -761,6 +828,12 @@ export default function Collections() {
                           </span>
                         </div>
                       </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <span className="font-medium">{item.reminders_sent_count ?? 0}</span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                        {formatDateTime(item.last_reminder_sent_at)}
+                      </TableCell>
                       <TableCell className="text-right">
                         <Popover>
                           <PopoverTrigger asChild>
@@ -771,7 +844,7 @@ export default function Collections() {
                               className="h-8 w-8"
                               title="More actions"
                             >
-                              <MoreHorizontal className="h-4 w-4" />
+                              <MoreVertical className="h-4 w-4" />
                             </Button>
                           </PopoverTrigger>
                           <PopoverContent align="end" className="w-52 p-1">
@@ -813,26 +886,28 @@ export default function Collections() {
                                 <Button
                                   variant="ghost"
                                   className="justify-start text-blue-600 hover:text-blue-700"
+                                  disabled={!!sendingReminderByLoan[item.loan_id]}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleSendReminder(item);
                                   }}
                                 >
                                   <Mail className="h-4 w-4 mr-2" />
-                                  Send Reminder
+                                  {sendingReminderByLoan[item.loan_id] ? 'Sending...' : 'Send Reminder'}
                                 </Button>
                               )}
                               {item.status !== 'resolved' && item.status !== 'collected' && (
                                 <Button
                                   variant="ghost"
                                   className="justify-start text-green-600 hover:text-green-700"
+                                  disabled={!!resolvingByLoan[item.loan_id]}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleMarkResolved(item);
                                   }}
                                 >
                                   <CheckCircle className="h-4 w-4 mr-2" />
-                                  Mark as Resolved
+                                  {resolvingByLoan[item.loan_id] ? 'Resolving...' : 'Mark as Resolved'}
                                 </Button>
                               )}
                             </div>

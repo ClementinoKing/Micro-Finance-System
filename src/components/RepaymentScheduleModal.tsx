@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -20,6 +20,7 @@ import { X, Calendar, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fetchRepaymentSchedules, type RepaymentScheduleWithRelations } from '@/lib/repayments';
 import { PageLoader } from '@/components/ui/PageLoader';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 interface RepaymentScheduleModalProps {
   isOpen: boolean;
@@ -98,10 +99,20 @@ export function RepaymentScheduleModal({
   const [schedules, setSchedules] = useState<RepaymentScheduleWithRelations[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [overdueCurrentPage, setOverdueCurrentPage] = useState(1);
+  const [allCurrentPage, setAllCurrentPage] = useState(1);
+  const tableItemsPerPage = 10;
 
   useEffect(() => {
     if (isOpen && loanId) {
       loadSchedules();
+    }
+  }, [isOpen, loanId]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setOverdueCurrentPage(1);
+      setAllCurrentPage(1);
     }
   }, [isOpen, loanId]);
 
@@ -159,9 +170,21 @@ export function RepaymentScheduleModal({
            schedule.status === 'partial';
   });
 
-  const allSchedules = schedules.sort((a, b) => 
+  const allSchedules = [...schedules].sort((a, b) => 
     new Date(a.due_date).getTime() - new Date(b.due_date).getTime()
   );
+
+  const overdueTotalPages = Math.ceil(overdueSchedules.length / tableItemsPerPage);
+  const paginatedOverdueSchedules = useMemo(() => {
+    const start = (overdueCurrentPage - 1) * tableItemsPerPage;
+    return overdueSchedules.slice(start, start + tableItemsPerPage);
+  }, [overdueSchedules, overdueCurrentPage]);
+
+  const allTotalPages = Math.ceil(allSchedules.length / tableItemsPerPage);
+  const paginatedAllSchedules = useMemo(() => {
+    const start = (allCurrentPage - 1) * tableItemsPerPage;
+    return allSchedules.slice(start, start + tableItemsPerPage);
+  }, [allSchedules, allCurrentPage]);
 
   return createPortal(
     <div
@@ -227,7 +250,7 @@ export function RepaymentScheduleModal({
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {overdueSchedules.map((schedule) => {
+                      {paginatedOverdueSchedules.map((schedule) => {
                         const daysOverdue = calculateDaysOverdue(schedule.due_date);
                         return (
                           <TableRow key={schedule.id}>
@@ -278,6 +301,13 @@ export function RepaymentScheduleModal({
                       })}
                     </TableBody>
                   </Table>
+                  <TablePagination
+                    currentPage={overdueCurrentPage}
+                    totalPages={overdueTotalPages}
+                    totalItems={overdueSchedules.length}
+                    itemsPerPage={tableItemsPerPage}
+                    onPageChange={setOverdueCurrentPage}
+                  />
                 </div>
               )}
 
@@ -297,7 +327,7 @@ export function RepaymentScheduleModal({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {allSchedules.map((schedule) => (
+                    {paginatedAllSchedules.map((schedule) => (
                       <TableRow key={schedule.id}>
                         <TableCell className="font-medium">
                           {schedule.payment_number}
@@ -336,6 +366,13 @@ export function RepaymentScheduleModal({
                     ))}
                   </TableBody>
                 </Table>
+                <TablePagination
+                  currentPage={allCurrentPage}
+                  totalPages={allTotalPages}
+                  totalItems={allSchedules.length}
+                  itemsPerPage={tableItemsPerPage}
+                  onPageChange={setAllCurrentPage}
+                />
               </div>
             </div>
           )}

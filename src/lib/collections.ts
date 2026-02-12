@@ -4,6 +4,71 @@ import type { RepaymentSchedule } from './repaymentSchedules';
 import type { Loan } from './loans';
 import type { Client } from './clients';
 
+interface CollectionCaseState {
+  loan_id: string;
+  collection_month: string;
+  status: 'open' | 'resolved';
+  reminders_sent_count: number;
+  last_reminder_sent_at: string | null;
+}
+
+/**
+ * Normalize a month filter (YYYY-MM) to the first day of month (YYYY-MM-01)
+ */
+export function toCollectionMonthDate(monthYear?: string): string {
+  if (monthYear) {
+    const [yearRaw, monthRaw] = monthYear.split('-');
+    const year = Number(yearRaw);
+    const month = Number(monthRaw);
+    if (Number.isFinite(year) && Number.isFinite(month) && month >= 1 && month <= 12) {
+      return `${year}-${String(month).padStart(2, '0')}-01`;
+    }
+  }
+
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
+export async function recordCollectionReminderSent(
+  loanId: string,
+  monthYear?: string,
+  channel: string = 'email',
+  notes?: string
+): Promise<{ data: any[] | null; error: any }> {
+  try {
+    const collectionMonth = toCollectionMonthDate(monthYear);
+    const { data, error } = await supabase.rpc('record_collection_reminder_sent', {
+      p_loan_id: loanId,
+      p_collection_month: collectionMonth,
+      p_channel: channel,
+      p_notes: notes ?? null,
+    });
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+export async function markCollectionCaseResolved(
+  loanId: string,
+  monthYear?: string,
+  notes?: string
+): Promise<{ data: any[] | null; error: any }> {
+  try {
+    const collectionMonth = toCollectionMonthDate(monthYear);
+    const { data, error } = await supabase.rpc('mark_collection_case_resolved', {
+      p_loan_id: loanId,
+      p_collection_month: collectionMonth,
+      p_resolution_notes: notes ?? null,
+    });
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
 /**
  * Calculate collection priority based on days overdue and outstanding amount
  */
@@ -52,6 +117,7 @@ export async function fetchCollections(monthYear?: string): Promise<{
   try {
     const today = new Date();
     let targetDate = today;
+    const collectionMonth = toCollectionMonthDate(monthYear);
     
     // Parse monthYear if provided (format: "YYYY-MM")
     if (monthYear) {
@@ -330,6 +396,39 @@ export async function fetchCollections(monthYear?: string): Promise<{
     }
 
     // Sort collections by next_payment_date (ascending), then by days_overdue (descending)
+    if (collections.length > 0) {
+      const loanIds = [...new Set(collections.map((item) => item.loan_id))];
+      const { data: statesData, error: statesError } = await supabase
+        .from('collection_case_states')
+        .select('loan_id, collection_month, status, reminders_sent_count, last_reminder_sent_at')
+        .eq('collection_month', collectionMonth)
+        .in('loan_id', loanIds);
+
+      if (statesError) {
+        return { data: null, error: statesError };
+      }
+
+      const stateByLoanId = new Map<string, CollectionCaseState>();
+      (statesData || []).forEach((state) => {
+        stateByLoanId.set(state.loan_id, state as CollectionCaseState);
+      });
+
+      collections.forEach((item) => {
+        const state = stateByLoanId.get(item.loan_id);
+        if (!state) return;
+
+        item.reminders_sent_count = state.reminders_sent_count ?? 0;
+        item.last_reminder_sent_at = state.last_reminder_sent_at ?? null;
+
+        if (state.status === 'resolved') {
+          item.status = 'resolved';
+          item.collection_priority = 'low';
+          item.is_persisted_resolved = true;
+        }
+      });
+    }
+
+    // Sort collections by next_payment_date (ascending), then by days_overdue (descending)
     collections.sort((a, b) => {
       // Handle null dates
       if (!a.next_payment_date && !b.next_payment_date) {
@@ -472,4 +571,3 @@ export async function fetchClientCommunications(
     return { data: null, error };
   }
 }
-

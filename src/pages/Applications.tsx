@@ -42,6 +42,8 @@ import {
   ArrowUpDown,
   X,
   Trash2,
+  MoreVertical,
+  Ban,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -64,6 +66,7 @@ import { AssignReviewerModal } from '@/components/AssignReviewerModal';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 type FilterStatus = 'all' | 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
 
@@ -745,6 +748,7 @@ export default function Applications() {
                     const canDelete = canPerformActions && app.status === 'draft';
                     const canSubmit = canPerformActions && app.status === 'draft';
                     const canAssignReviewer = canPerformActions && app.status === 'submitted';
+                    const canCancel = canPerformActions && app.status !== 'approved' && app.status !== 'cancelled' && app.status !== 'rejected';
                     
                     return (
                       <TableRow
@@ -816,61 +820,101 @@ export default function Applications() {
                             ? formatDate(app.submitted_at)
                             : 'Not submitted'}
                         </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-2">
-                            {canEdit && (
+                        <TableCell className="text-right">
+                          <Popover>
+                            <PopoverTrigger asChild>
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => handleEdit(app)}
-                                title="Edit"
-                                className="text-green-600 hover:text-green-700 hover:bg-green-50"
+                                onClick={(e) => e.stopPropagation()}
+                                className="h-8 w-8"
+                                title="More actions"
                               >
-                                <Edit className="h-4 w-4" />
+                                <MoreVertical className="h-4 w-4" />
                               </Button>
-                            )}
-                            {canSubmit && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => handleSubmit(app.id)}
-                                title="Submit"
-                                className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
-                              >
-                                <Send className="h-4 w-4" />
-                              </Button>
-                            )}
-                            {canAssignReviewer && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => openAssignReviewerModal(app.id)}
-                                title="Assign Reviewer"
-                                className="text-purple-600 hover:text-purple-700 hover:bg-purple-50"
-                              >
-                                <UserCheck className="h-4 w-4" />
-                              </Button>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleView(app.id)}
-                              title="View Details"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                            {canDelete && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => handleDelete(app.id)}
-                                title="Delete"
-                                className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
-                            )}
-                          </div>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-52 p-1">
+                              <div className="flex flex-col">
+                                <Button
+                                  variant="ghost"
+                                  className="justify-start"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleView(app.id);
+                                  }}
+                                >
+                                  <Eye className="h-4 w-4 mr-2" />
+                                  View Details
+                                </Button>
+                                {canEdit && (
+                                  <Button
+                                    variant="ghost"
+                                    className="justify-start text-green-600 hover:text-green-700 hover:bg-green-50"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleEdit(app);
+                                    }}
+                                  >
+                                    <Edit className="h-4 w-4 mr-2" />
+                                    Edit
+                                  </Button>
+                                )}
+                                {canSubmit && (
+                                  <Button
+                                    variant="ghost"
+                                    className="justify-start text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleSubmit(app.id);
+                                    }}
+                                  >
+                                    <Send className="h-4 w-4 mr-2" />
+                                    Submit
+                                  </Button>
+                                )}
+                                {canAssignReviewer && (
+                                  <Button
+                                    variant="ghost"
+                                    className="justify-start text-purple-600 hover:text-purple-700 hover:bg-purple-50"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openAssignReviewerModal(app.id);
+                                    }}
+                                  >
+                                    <UserCheck className="h-4 w-4 mr-2" />
+                                    Assign Reviewer
+                                  </Button>
+                                )}
+                                {canCancel && (
+                                  <Button
+                                    variant="ghost"
+                                    className="justify-start"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCancellingApplicationId(app.id);
+                                      setIsCancelModalOpen(true);
+                                    }}
+                                  >
+                                    <Ban className="h-4 w-4 mr-2" />
+                                    Cancel Application
+                                  </Button>
+                                )}
+                                {canDelete && (
+                                  <Button
+                                    variant="ghost"
+                                    className="justify-start text-red-600 hover:text-red-700 hover:bg-red-50"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDelete(app.id);
+                                    }}
+                                  >
+                                    <Trash2 className="h-4 w-4 mr-2" />
+                                    Delete
+                                  </Button>
+                                )}
+                              </div>
+                            </PopoverContent>
+                          </Popover>
                         </TableCell>
                       </TableRow>
                     );
@@ -984,4 +1028,3 @@ export default function Applications() {
     </div>
   );
 }
-

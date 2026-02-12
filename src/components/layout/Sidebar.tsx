@@ -22,6 +22,7 @@ import {
   HelpCircle,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   LogOut,
   Sun,
   Moon,
@@ -36,26 +37,39 @@ interface NavItem {
   label: string;
   path: string;
   icon: React.ComponentType<{ className?: string }>;
+  group: 'top' | 'portfolio' | 'operations' | 'finance';
+}
+
+interface NavGroup {
+  id: 'portfolio' | 'operations' | 'finance';
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 const navItems: NavItem[] = [
-  { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
-  { label: 'Clients', path: '/clients', icon: Users },
-  { label: 'Applications', path: '/applications', icon: FileText },
-  { label: 'My Reviews', path: '/my-reviews', icon: ClipboardCheck },
-  { label: 'Loans', path: '/loans', icon: CreditCard },
-  { label: 'Repayments', path: '/repayments', icon: Receipt },
-  { label: 'Products', path: '/products', icon: Package },
-  { label: 'Collections', path: '/collections', icon: FolderKanban },
-  { label: 'Accounting', path: '/accounting', icon: BookOpen },
-  { label: 'Reconciliation', path: '/reconciliation', icon: RefreshCw },
-  { label: 'Reports', path: '/reports', icon: FileBarChart },
-  { label: 'Documents', path: '/documents', icon: File },
-  { label: 'Communications', path: '/communications', icon: MessageSquare },
-  { label: 'Settings', path: '/settings', icon: Settings },
-  { label: 'Users', path: '/admin', icon: UserCog },
-  { label: 'Audit Log', path: '/audit-log', icon: History },
-  { label: 'Help', path: '/help', icon: HelpCircle },
+  { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, group: 'top' },
+  { label: 'Clients', path: '/clients', icon: Users, group: 'portfolio' },
+  { label: 'Applications', path: '/applications', icon: FileText, group: 'portfolio' },
+  { label: 'My Reviews', path: '/my-reviews', icon: ClipboardCheck, group: 'portfolio' },
+  { label: 'Loans', path: '/loans', icon: CreditCard, group: 'portfolio' },
+  { label: 'Repayments', path: '/repayments', icon: Receipt, group: 'portfolio' },
+  { label: 'Collections', path: '/collections', icon: FolderKanban, group: 'portfolio' },
+  { label: 'Products', path: '/products', icon: Package, group: 'operations' },
+  { label: 'Documents', path: '/documents', icon: File, group: 'operations' },
+  { label: 'Communications', path: '/communications', icon: MessageSquare, group: 'operations' },
+  { label: 'Accounting', path: '/accounting', icon: BookOpen, group: 'finance' },
+  { label: 'Reconciliation', path: '/reconciliation', icon: RefreshCw, group: 'finance' },
+  { label: 'Reports', path: '/reports', icon: FileBarChart, group: 'finance' },
+  { label: 'Audit Log', path: '/audit-log', icon: History, group: 'finance' },
+  { label: 'Users', path: '/admin', icon: UserCog, group: 'top' },
+  { label: 'Settings', path: '/settings', icon: Settings, group: 'top' },
+  { label: 'Help', path: '/help', icon: HelpCircle, group: 'top' },
+];
+
+const navGroups: NavGroup[] = [
+  { id: 'portfolio', label: 'Loan Portfolio', icon: FolderKanban },
+  { id: 'operations', label: 'Operations', icon: Package },
+  { id: 'finance', label: 'Finance & Risk', icon: BookOpen },
 ];
 
 interface SidebarProps {
@@ -71,6 +85,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   const { user, userProfile, signOut } = useAuth();
   const [isDark, setIsDark] = useState(false);
   const [unreviewedCount, setUnreviewedCount] = useState<number>(0);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   // Filter navigation items based on user role
   const accessibleNavItems = useMemo(() => {
@@ -78,6 +93,63 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
     const accessibleRoutes = getAccessibleNavItems(userRole);
     return navItems.filter((item) => accessibleRoutes.includes(item.path));
   }, [userProfile?.role]);
+
+  const groupedNavItems = useMemo(() => {
+    return navGroups
+      .map((group) => ({
+        ...group,
+        items: accessibleNavItems.filter((item) => item.group === group.id),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [accessibleNavItems]);
+
+  const topNavItems = useMemo(
+    () => accessibleNavItems.filter((item) => item.group === 'top'),
+    [accessibleNavItems]
+  );
+  const primaryTopNavItems = useMemo(
+    () => topNavItems.filter((item) => item.path === '/dashboard'),
+    [topNavItems]
+  );
+  const secondaryTopNavItems = useMemo(
+    () => topNavItems.filter((item) => item.path !== '/dashboard'),
+    [topNavItems]
+  );
+
+  const isRouteActive = (path: string) =>
+    location.pathname === path || location.pathname.startsWith(`${path}/`);
+
+  const activeGroupId = useMemo<Exclude<NavItem['group'], 'top'> | undefined>(() => {
+    const activeItem = accessibleNavItems.find((item) => isRouteActive(item.path));
+    if (!activeItem || activeItem.group === 'top') return undefined;
+    return activeItem.group;
+  }, [accessibleNavItems, location.pathname]);
+
+  useEffect(() => {
+    setOpenGroups((prev) => {
+      const next = { ...prev };
+      groupedNavItems.forEach((group, index) => {
+        if (next[group.id] === undefined) {
+          next[group.id] = index <= 1;
+        }
+      });
+      return next;
+    });
+  }, [groupedNavItems]);
+
+  useEffect(() => {
+    if (!activeGroupId) return;
+    setOpenGroups((prev) =>
+      prev[activeGroupId] ? prev : { ...prev, [activeGroupId]: true }
+    );
+  }, [activeGroupId]);
+
+  const toggleGroup = (groupId: string) => {
+    setOpenGroups((prev) => ({
+      ...prev,
+      [groupId]: !prev[groupId],
+    }));
+  };
 
   useEffect(() => {
     // Check for saved theme preference or default to light mode
@@ -134,6 +206,10 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
     navigate('/');
   };
 
+  const groupsToRender = (isCollapsed && !isMobile)
+    ? [{ id: 'collapsed', label: 'Navigation', icon: LayoutDashboard, items: groupedNavItems.flatMap((g) => g.items) }]
+    : groupedNavItems;
+
   return (
     <div
       className={cn(
@@ -177,12 +253,10 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto p-2">
-        <ul className="space-y-1">
-          {accessibleNavItems.map((item) => {
+        <ul className="space-y-2">
+          {primaryTopNavItems.map((item) => {
             const Icon = item.icon;
-            const isActive = location.pathname === item.path;
-            const showBadge = item.path === '/my-reviews' && unreviewedCount > 0;
-
+            const isActive = isRouteActive(item.path);
             return (
               <li key={item.path}>
                 <Link
@@ -198,24 +272,105 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
                   )}
                   title={isCollapsed && !isMobile ? item.label : undefined}
                 >
-                  <div className="relative">
-                    <Icon className="h-5 w-5 shrink-0" />
-                    {showBadge && (isCollapsed && !isMobile) && (
-                      <span className="absolute -top-1 -right-1 flex items-center justify-center h-4 w-4 rounded-full text-[10px] font-bold bg-red-500 text-white">
-                        {unreviewedCount > 99 ? '99+' : unreviewedCount}
-                      </span>
-                    )}
-                  </div>
-                  {(!isCollapsed || isMobile) && (
-                    <span className="flex items-center gap-2 flex-1">
-                      {item.label}
-                      {showBadge && (
-                        <span className="flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold">
-                          {unreviewedCount > 99 ? '99+' : unreviewedCount}
-                        </span>
-                      )}
-                    </span>
+                  <Icon className="h-5 w-5 shrink-0" />
+                  {(!isCollapsed || isMobile) && <span className="flex-1">{item.label}</span>}
+                </Link>
+              </li>
+            );
+          })}
+          {groupsToRender.map((group) => (
+            <li key={group.id}>
+              {(!isCollapsed || isMobile) && (
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.id)}
+                  className={cn(
+                    'w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                    'hover:bg-primary-foreground/10 hover:text-primary-foreground',
+                    activeGroupId === group.id
+                      ? 'bg-primary-foreground/20 text-primary-foreground'
+                      : 'text-primary-foreground/80'
                   )}
+                >
+                  <group.icon className="h-5 w-5 shrink-0" />
+                  <span className="flex-1 text-left">{group.label}</span>
+                  <ChevronDown
+                    className={cn(
+                      'h-4 w-4 transition-transform',
+                      openGroups[group.id] ? 'rotate-0' : '-rotate-90'
+                    )}
+                  />
+                </button>
+              )}
+              {(isCollapsed && !isMobile ? true : openGroups[group.id]) && (
+                <ul className="space-y-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = isRouteActive(item.path);
+                    const showBadge = item.path === '/my-reviews' && unreviewedCount > 0;
+
+                    return (
+                      <li key={item.path}>
+                        <Link
+                          to={item.path}
+                          onClick={onClose}
+                          className={cn(
+                            'flex items-center gap-3 py-2 rounded-md text-sm font-medium transition-colors',
+                            isCollapsed && !isMobile ? 'px-3' : 'pl-8 pr-3',
+                            'hover:bg-primary-foreground/10 hover:text-primary-foreground',
+                            isActive
+                              ? 'bg-primary-foreground/20 text-primary-foreground'
+                              : 'text-primary-foreground/70',
+                            isCollapsed && !isMobile && 'justify-center'
+                          )}
+                          title={isCollapsed && !isMobile ? item.label : undefined}
+                        >
+                          <div className="relative">
+                            <Icon className="h-5 w-5 shrink-0" />
+                            {showBadge && (isCollapsed && !isMobile) && (
+                              <span className="absolute -top-1 -right-1 flex items-center justify-center h-4 w-4 rounded-full text-[10px] font-bold bg-red-500 text-white">
+                                {unreviewedCount > 99 ? '99+' : unreviewedCount}
+                              </span>
+                            )}
+                          </div>
+                          {(!isCollapsed || isMobile) && (
+                            <span className="flex items-center gap-2 flex-1">
+                              {item.label}
+                              {showBadge && (
+                                <span className="flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold">
+                                  {unreviewedCount > 99 ? '99+' : unreviewedCount}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </li>
+          ))}
+          {secondaryTopNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = isRouteActive(item.path);
+            return (
+              <li key={item.path}>
+                <Link
+                  to={item.path}
+                  onClick={onClose}
+                  className={cn(
+                    'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                    'hover:bg-primary-foreground/10 hover:text-primary-foreground',
+                    isActive
+                      ? 'bg-primary-foreground/20 text-primary-foreground'
+                      : 'text-primary-foreground/70',
+                    isCollapsed && !isMobile && 'justify-center'
+                  )}
+                  title={isCollapsed && !isMobile ? item.label : undefined}
+                >
+                  <Icon className="h-5 w-5 shrink-0" />
+                  {(!isCollapsed || isMobile) && <span className="flex-1">{item.label}</span>}
                 </Link>
               </li>
             );
@@ -284,4 +439,3 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
     </div>
   );
 }
-
