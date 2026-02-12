@@ -31,10 +31,6 @@ import {
 } from '@/lib/utils';
 import {
   Download,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   ArrowUpDown,
   X,
   Mail,
@@ -59,6 +55,7 @@ import {
 } from '@/lib/collections';
 import { RepaymentScheduleModal } from '@/components/RepaymentScheduleModal';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 type FilterStatus = 'all' | 'overdue' | 'delinquent' | 'in_collections' | 'resolved' | 'upcoming' | 'collected';
 
@@ -189,7 +186,7 @@ export default function Collections() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [itemsPerPage] = useState(10);
 
   // Repayment schedule modal state
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -346,29 +343,10 @@ export default function Collections() {
 
   // Pagination
   const totalPages = Math.ceil(sortedCollections.length / itemsPerPage);
-  const startItemIndex = sortedCollections.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
-  const endItemIndex = Math.min(currentPage * itemsPerPage, sortedCollections.length);
   const paginatedCollections = useMemo(() => {
     const startIndex = (currentPage - 1) * itemsPerPage;
     return sortedCollections.slice(startIndex, startIndex + itemsPerPage);
   }, [sortedCollections, currentPage, itemsPerPage]);
-
-  const visiblePageNumbers = useMemo(() => {
-    const maxVisible = 5;
-    if (totalPages <= maxVisible) {
-      return Array.from({ length: totalPages }, (_, i) => i + 1);
-    }
-
-    const half = Math.floor(maxVisible / 2);
-    let start = Math.max(1, currentPage - half);
-    let end = Math.min(totalPages, start + maxVisible - 1);
-
-    if (end - start < maxVisible - 1) {
-      start = Math.max(1, end - maxVisible + 1);
-    }
-
-    return Array.from({ length: end - start + 1 }, (_, i) => start + i);
-  }, [currentPage, totalPages]);
 
   const handleSort = (key: keyof CollectionItem) => {
     const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
@@ -616,33 +594,10 @@ export default function Collections() {
       {/* Collections Table */}
       <Card>
         <CardHeader className="pb-3">
-          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-            <div>
-              <CardTitle>Collection Cases</CardTitle>
-              <CardDescription>
-                {sortedCollections.length} case{sortedCollections.length !== 1 ? 's' : ''} found
-              </CardDescription>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Rows</span>
-              <Select
-                value={String(itemsPerPage)}
-                onValueChange={(value) => {
-                  setItemsPerPage(Number(value));
-                  setCurrentPage(1);
-                }}
-              >
-                <SelectTrigger className="h-8 w-[88px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="10">10</SelectItem>
-                  <SelectItem value="20">20</SelectItem>
-                  <SelectItem value="50">50</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+          <CardTitle>Collection Cases</CardTitle>
+          <CardDescription>
+            {sortedCollections.length} case{sortedCollections.length !== 1 ? 's' : ''} found
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {paginatedCollections.length === 0 ? (
@@ -921,60 +876,14 @@ export default function Collections() {
               </div>
 
               {/* Pagination */}
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mt-4">
-                <div className="text-sm text-muted-foreground">
-                  Showing {startItemIndex} to {endItemIndex} of {sortedCollections.length} cases
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => setCurrentPage(1)}
-                    disabled={currentPage === 1}
-                  >
-                    <ChevronsLeft className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                    disabled={currentPage === 1}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </Button>
-                  {visiblePageNumbers.map((pageNum) => (
-                    <Button
-                      key={pageNum}
-                      variant={pageNum === currentPage ? 'default' : 'outline'}
-                      size="sm"
-                      className="h-8 min-w-8 px-2"
-                      onClick={() => setCurrentPage(pageNum)}
-                    >
-                      {pageNum}
-                    </Button>
-                  ))}
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                    disabled={currentPage === totalPages || totalPages === 0}
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => setCurrentPage(totalPages)}
-                    disabled={currentPage === totalPages || totalPages === 0}
-                  >
-                    <ChevronsRight className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={sortedCollections.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                className="mt-4 flex items-center justify-between"
+              />
             </>
           )}
         </CardContent>

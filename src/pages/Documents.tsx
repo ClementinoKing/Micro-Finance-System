@@ -32,8 +32,6 @@ import {
   Download,
   Trash2,
   Upload,
-  ChevronLeft,
-  ChevronRight,
   ArrowUpDown,
   X,
   File,
@@ -43,6 +41,7 @@ import { toast } from '@/lib/toast';
 import type { Document } from '@/lib/documents';
 import { fetchAllDocuments, deleteDocument, getDocumentUrl } from '@/lib/documents';
 import { ConfirmModal } from '@/components/ConfirmModal';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 type FilterDocumentType = 'all' | Document['document_type'];
 type FilterEntityType = 'all' | Document['entity_type'];
@@ -484,38 +483,14 @@ export default function Documents() {
               </Table>
 
               {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm text-muted-foreground">
-                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
-                    {Math.min(currentPage * itemsPerPage, sortedDocuments.length)} of{' '}
-                    {sortedDocuments.length} documents
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                      disabled={currentPage === 1}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <div className="text-sm">
-                      Page {currentPage} of {totalPages}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                      disabled={currentPage === totalPages}
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={sortedDocuments.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                className="mt-4 flex items-center justify-between"
+              />
             </>
           )}
         </CardContent>
@@ -539,4 +514,3 @@ export default function Documents() {
     </div>
   );
 }
-

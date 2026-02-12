@@ -31,8 +31,6 @@ import {
 import {
   Eye,
   Download,
-  ChevronLeft,
-  ChevronRight,
   ArrowUpDown,
   X,
   Plus,
@@ -53,6 +51,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 type FilterStatus = 'all' | 'pending' | 'confirmed' | 'reversed' | 'failed';
 type FilterPaymentMethod = 'all' | 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque' | 'payroll_deduction';
@@ -159,7 +158,7 @@ export default function Repayments() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [itemsPerPage] = useState(10);
 
   // Modal state
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -667,50 +666,14 @@ export default function Repayments() {
           </div>
 
           {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex flex-col md:flex-row items-center justify-between gap-4 mt-4">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Items per page:</span>
-                <Select
-                  value={itemsPerPage.toString()}
-                  onValueChange={(value) => {
-                    setItemsPerPage(Number(value));
-                    setCurrentPage(1);
-                  }}
-                >
-                  <SelectTrigger className="w-[80px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="10">10</SelectItem>
-                    <SelectItem value="25">25</SelectItem>
-                    <SelectItem value="50">50</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">
-                  Page {currentPage} of {totalPages}
-                </span>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          )}
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={sortedRepayments.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            className="mt-4 flex items-center justify-between"
+          />
         </CardContent>
       </Card>
 
@@ -836,4 +799,3 @@ export default function Repayments() {
     </div>
   );
 }
-

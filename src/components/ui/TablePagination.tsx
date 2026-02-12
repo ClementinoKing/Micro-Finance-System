@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface TablePaginationProps {
   currentPage: number;
@@ -18,13 +19,14 @@ export function TablePagination({
   onPageChange,
   className,
 }: TablePaginationProps) {
-  if (totalItems === 0 || totalPages <= 1) return null;
+  const safeTotalPages = Math.max(1, totalPages);
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), safeTotalPages);
 
-  const from = (currentPage - 1) * itemsPerPage + 1;
-  const to = Math.min(currentPage * itemsPerPage, totalItems);
+  const from = totalItems === 0 ? 0 : (safeCurrentPage - 1) * itemsPerPage + 1;
+  const to = totalItems === 0 ? 0 : Math.min(safeCurrentPage * itemsPerPage, totalItems);
 
   return (
-    <div className={className ?? 'mt-3 flex items-center justify-between gap-3'}>
+    <div className={cn('mt-3 flex items-center justify-between gap-3', className)}>
       <div className="text-xs sm:text-sm text-muted-foreground">
         Showing {from} to {to} of {totalItems}
       </div>
@@ -32,20 +34,20 @@ export function TablePagination({
         <Button
           variant="outline"
           size="sm"
-          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-          disabled={currentPage === 1}
+          onClick={() => onPageChange(Math.max(1, safeCurrentPage - 1))}
+          disabled={safeCurrentPage === 1}
         >
           <ChevronLeft className="h-4 w-4 mr-1" />
           Prev
         </Button>
         <span className="text-xs sm:text-sm">
-          Page {currentPage} of {totalPages}
+          Page {safeCurrentPage} of {safeTotalPages}
         </span>
         <Button
           variant="outline"
           size="sm"
-          onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
-          disabled={currentPage === totalPages}
+          onClick={() => onPageChange(Math.min(safeTotalPages, safeCurrentPage + 1))}
+          disabled={safeCurrentPage === safeTotalPages}
         >
           Next
           <ChevronRight className="h-4 w-4 ml-1" />
