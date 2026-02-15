@@ -7,6 +7,11 @@ function sanitizeFileName(fileName: string): string {
   return fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
+function isAllowedDocumentKey(key: string): boolean {
+  if (!key || key.includes('..')) return false;
+  return /^(applications|clients|loans|documents)\//.test(key);
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -34,6 +39,13 @@ serve(async (req) => {
     const providedKey = (form.get('key') || '').toString().trim();
     const fileName = sanitizeFileName(file.name || 'upload.bin');
     const key = providedKey || `documents/${user.id}/${Date.now()}_${fileName}`;
+
+    if (!isAllowedDocumentKey(key)) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid storage key' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
 
     const fileBytes = new Uint8Array(await file.arrayBuffer());
     const { url, headers } = await signR2PutObject({
@@ -72,4 +84,3 @@ serve(async (req) => {
     );
   }
 });
-

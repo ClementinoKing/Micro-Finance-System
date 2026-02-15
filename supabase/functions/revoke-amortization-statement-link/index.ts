@@ -19,6 +19,22 @@ serve(async (req) => {
   try {
     const requester = await requireAuthenticatedUser(req);
     const adminClient = createServiceClient();
+    const { data: requesterProfile, error: requesterError } = await adminClient
+      .from('users')
+      .select('id, role, status')
+      .eq('id', requester.id)
+      .is('deleted_at', null)
+      .single();
+
+    const allowedRoles = new Set(['admin', 'super_admin', 'credit_officer']);
+    if (
+      requesterError ||
+      !requesterProfile ||
+      requesterProfile.status !== 'active' ||
+      !allowedRoles.has(requesterProfile.role)
+    ) {
+      return jsonResponse({ error: 'Insufficient permissions' }, 403, baseHeaders());
+    }
 
     const body = await req.json().catch(() => ({}));
     const linkId = String(body?.link_id || '').trim();

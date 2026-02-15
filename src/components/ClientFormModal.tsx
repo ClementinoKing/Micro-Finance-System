@@ -21,6 +21,8 @@ import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Client, CreateClientData, UpdateClientData } from '@/lib/clients';
 import { GoogleMapLocationPicker } from '@/components/GoogleMapLocationPicker';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
+import countries from 'world-countries';
 
 interface ClientFormModalProps {
   isOpen: boolean;
@@ -30,14 +32,117 @@ interface ClientFormModalProps {
   isLoading?: boolean;
 }
 
-type StepType = 'personal' | 'employment' | 'emergency' | 'status';
+type StepType = 'personal' | 'dob' | 'banking' | 'employment' | 'emergency' | 'status';
 
 const STEPS: { id: StepType; label: string }[] = [
   { id: 'personal', label: 'Personal Information' },
+  { id: 'dob', label: 'Date of Birth & Identity' },
+  { id: 'banking', label: 'Banking Information' },
   { id: 'employment', label: 'Employment' },
   { id: 'emergency', label: 'Emergency Contact' },
   { id: 'status', label: 'Status' },
 ];
+
+type PhoneFieldName = 'main_phone' | 'home_phone' | 'emergency_contact_phone';
+
+interface CountryCodeOption extends SearchableSelectOption {
+  dialCode: string;
+  iso3: string;
+}
+
+const COUNTRY_CODE_OPTIONS: CountryCodeOption[] = (() => {
+  const options: CountryCodeOption[] = [];
+  const seen = new Set<string>();
+
+  for (const country of countries as any[]) {
+    const root = country?.idd?.root;
+    const suffixes = country?.idd?.suffixes as string[] | undefined;
+    const iso2 = String(country?.cca2 || '').toUpperCase();
+    const iso3 = String(country?.cca3 || '').toUpperCase();
+    const nameCommon = String(country?.name?.common || iso3);
+    const nameOfficial = String(country?.name?.official || '');
+    const flag = String(country?.flag || '');
+
+    if (!root || !suffixes?.length || !iso3) continue;
+
+    if (root === '+1') {
+      const uniqueKey = `${iso3}|${root}`;
+      if (seen.has(uniqueKey)) continue;
+      seen.add(uniqueKey);
+
+      options.push({
+        value: uniqueKey,
+        label: `${flag} ${iso3} (${root})`,
+        searchText: `${iso3} ${iso2} ${nameCommon} ${nameOfficial} ${root}`,
+        dialCode: root,
+        iso3,
+      });
+      continue;
+    }
+
+    for (const suffix of suffixes) {
+      const dialCode = `${root}${suffix}`.replace(/\s+/g, '');
+      if (!dialCode.startsWith('+')) continue;
+
+      const uniqueKey = `${iso3}|${dialCode}`;
+      if (seen.has(uniqueKey)) continue;
+      seen.add(uniqueKey);
+
+      options.push({
+        value: uniqueKey,
+        label: `${flag} ${iso3} (${dialCode})`,
+        searchText: `${iso3} ${iso2} ${nameCommon} ${nameOfficial} ${dialCode}`,
+        dialCode,
+        iso3,
+      });
+    }
+  }
+
+  return options.sort((a, b) => a.iso3.localeCompare(b.iso3) || a.dialCode.localeCompare(b.dialCode));
+})();
+
+const DEFAULT_DIAL_CODE = '+265';
+
+function sanitizeLocalPhoneNumber(input: string): string {
+  return input.replace(/[^\d]/g, '').replace(/^0+/, '');
+}
+
+function getDialCodeFromOptionValue(optionValue: string): string {
+  return COUNTRY_CODE_OPTIONS.find((option) => option.value === optionValue)?.dialCode || DEFAULT_DIAL_CODE;
+}
+
+function getOptionValueByDialCode(dialCode: string): string {
+  const normalizedDial = dialCode.trim();
+  const match = COUNTRY_CODE_OPTIONS.find((option) => option.dialCode === normalizedDial);
+  if (match) return match.value;
+
+  const fallback = COUNTRY_CODE_OPTIONS.find((option) => option.dialCode === DEFAULT_DIAL_CODE);
+  return fallback?.value || COUNTRY_CODE_OPTIONS[0]?.value || '';
+}
+
+function splitPhoneNumber(input: string | null | undefined): { dialCode: string; localNumber: string } {
+  const fallbackDialCode = DEFAULT_DIAL_CODE;
+  const value = (input || '').trim();
+  if (!value) return { dialCode: fallbackDialCode, localNumber: '' };
+
+  const normalized = value.startsWith('+') ? value : `+${value.replace(/[^\d]/g, '')}`;
+  const matchedDialCode = COUNTRY_CODE_OPTIONS
+    .map((item) => item.dialCode)
+    .sort((a, b) => b.length - a.length)
+    .find((dial) => normalized.startsWith(dial));
+
+  if (!matchedDialCode) {
+    return {
+      dialCode: fallbackDialCode,
+      localNumber: sanitizeLocalPhoneNumber(normalized.replace(/^\+/, '')),
+    };
+  }
+
+  return {
+    dialCode: matchedDialCode,
+    localNumber: sanitizeLocalPhoneNumber(normalized.slice(matchedDialCode.length)),
+  };
+}
 
 export function ClientFormModal({
   isOpen,
@@ -80,6 +185,26 @@ export function ClientFormModal({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [mainPhoneCountryCode, setMainPhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
+  const [mainPhoneLocal, setMainPhoneLocal] = useState<string>('');
+  const [homePhoneCountryCode, setHomePhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
+  const [homePhoneLocal, setHomePhoneLocal] = useState<string>('');
+  const [emergencyPhoneCountryCode, setEmergencyPhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
+  const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState<string>('');
+
+  const applyPhoneValue = (
+    field: PhoneFieldName,
+    countryOptionValue: string,
+    localNumber: string,
+  ) => {
+    const dialCode = getDialCodeFromOptionValue(countryOptionValue);
+    const sanitizedLocal = sanitizeLocalPhoneNumber(localNumber);
+    const value = sanitizedLocal ? `${dialCode}${sanitizedLocal}` : '';
+    setFormData((prev) => ({
+      ...prev,
+      [field]: field === 'main_phone' ? value : value || null,
+    }));
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -87,6 +212,10 @@ export function ClientFormModal({
       document.body.style.overflow = 'hidden';
       
       if (client) {
+        const parsedMainPhone = splitPhoneNumber(client.main_phone);
+        const parsedHomePhone = splitPhoneNumber(client.home_phone);
+        const parsedEmergencyPhone = splitPhoneNumber(client.emergency_contact_phone);
+
         setFormData({
           first_name: client.first_name,
           last_name: client.last_name,
@@ -116,6 +245,12 @@ export function ClientFormModal({
           bank_name: client.bank_name ?? null,
           bank_branch: client.bank_branch ?? null,
         });
+        setMainPhoneCountryCode(getOptionValueByDialCode(parsedMainPhone.dialCode));
+        setMainPhoneLocal(parsedMainPhone.localNumber);
+        setHomePhoneCountryCode(getOptionValueByDialCode(parsedHomePhone.dialCode));
+        setHomePhoneLocal(parsedHomePhone.localNumber);
+        setEmergencyPhoneCountryCode(getOptionValueByDialCode(parsedEmergencyPhone.dialCode));
+        setEmergencyPhoneLocal(parsedEmergencyPhone.localNumber);
       } else {
         setFormData({
           first_name: '',
@@ -146,6 +281,12 @@ export function ClientFormModal({
           bank_name: null,
           bank_branch: null,
         });
+        setMainPhoneCountryCode(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
+        setMainPhoneLocal('');
+        setHomePhoneCountryCode(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
+        setHomePhoneLocal('');
+        setEmergencyPhoneCountryCode(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
+        setEmergencyPhoneLocal('');
       }
       setErrors({});
       setCurrentStep(0);
@@ -272,6 +413,8 @@ export function ClientFormModal({
 
   const stepHints: Record<StepType, string> = {
     personal: 'Capture core identity and contact information, including location details.',
+    dob: 'Capture date of birth and identity details used for KYC and profile verification.',
+    banking: 'Capture bank details used for disbursement and account verification.',
     employment: 'Fill in employment records used for risk assessment and repayment planning.',
     emergency: 'Add fallback contact information and preferred communication channel.',
     status: 'Set client lifecycle state for access and eligibility controls.',
@@ -473,15 +616,32 @@ export function ClientFormModal({
                 <div className="grid grid-cols-2 gap-4">
                   <Field>
                     <FieldLabel htmlFor="main_phone">Main Phone *</FieldLabel>
-                    <Input
-                      id="main_phone"
-                      value={formData.main_phone}
-                      onChange={(e) =>
-                        setFormData({ ...formData, main_phone: e.target.value })
-                      }
-                      disabled={isLoading}
-                      className={cn(errors.main_phone && 'border-destructive')}
-                    />
+                    <div className="grid grid-cols-[170px_minmax(0,1fr)] gap-2">
+                      <SearchableSelect
+                        options={COUNTRY_CODE_OPTIONS}
+                        value={mainPhoneCountryCode}
+                        onValueChange={(value) => {
+                          setMainPhoneCountryCode(value);
+                          applyPhoneValue('main_phone', value, mainPhoneLocal);
+                        }}
+                        placeholder="Country code"
+                        searchPlaceholder="Search country or dial code..."
+                        disabled={isLoading}
+                        error={!!errors.main_phone}
+                      />
+                      <Input
+                        id="main_phone"
+                        value={mainPhoneLocal}
+                        onChange={(e) => {
+                          const phone = sanitizeLocalPhoneNumber(e.target.value);
+                          setMainPhoneLocal(phone);
+                          applyPhoneValue('main_phone', mainPhoneCountryCode, phone);
+                        }}
+                        placeholder="Phone number"
+                        disabled={isLoading}
+                        className={cn(errors.main_phone && 'border-destructive')}
+                      />
+                    </div>
                     {errors.main_phone && (
                       <p className="text-sm text-destructive">{errors.main_phone}</p>
                     )}
@@ -489,14 +649,30 @@ export function ClientFormModal({
 
                   <Field>
                     <FieldLabel htmlFor="home_phone">Home Phone</FieldLabel>
-                    <Input
-                      id="home_phone"
-                      value={formData.home_phone || ''}
-                      onChange={(e) =>
-                        setFormData({ ...formData, home_phone: e.target.value || null })
-                      }
-                      disabled={isLoading}
-                    />
+                    <div className="grid grid-cols-[170px_minmax(0,1fr)] gap-2">
+                      <SearchableSelect
+                        options={COUNTRY_CODE_OPTIONS}
+                        value={homePhoneCountryCode}
+                        onValueChange={(value) => {
+                          setHomePhoneCountryCode(value);
+                          applyPhoneValue('home_phone', value, homePhoneLocal);
+                        }}
+                        placeholder="Country code"
+                        searchPlaceholder="Search country or dial code..."
+                        disabled={isLoading}
+                      />
+                      <Input
+                        id="home_phone"
+                        value={homePhoneLocal}
+                        onChange={(e) => {
+                          const phone = sanitizeLocalPhoneNumber(e.target.value);
+                          setHomePhoneLocal(phone);
+                          applyPhoneValue('home_phone', homePhoneCountryCode, phone);
+                        }}
+                        placeholder="Phone number"
+                        disabled={isLoading}
+                      />
+                    </div>
                   </Field>
                 </div>
 
@@ -528,6 +704,12 @@ export function ClientFormModal({
                   />
                 </Field>
 
+              </FieldGroup>
+            )}
+
+            {/* Date of Birth & Identity Step */}
+            {activeStepId === 'dob' && (
+              <FieldGroup>
                 <div className="grid grid-cols-2 gap-4">
                   <Field>
                     <FieldLabel htmlFor="date_of_birth">Date of Birth</FieldLabel>
@@ -639,85 +821,86 @@ export function ClientFormModal({
                     />
                   </Field>
                 </div>
+              </FieldGroup>
+            )}
 
-                {/* Banking Information Section */}
-                <div className="mt-6 pt-6 border-t">
-                  <h3 className="text-lg font-semibold mb-4 text-primary">Banking Information</h3>
+            {/* Banking Information Step */}
+            {activeStepId === 'banking' && (
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="bank_name">Bank Name</FieldLabel>
+                  <Select
+                    key={`bank_name-${client?.id || 'new'}-${formData.bank_name || 'none'}`}
+                    value={formData.bank_name || 'none'}
+                    onValueChange={(value: string) =>
+                      setFormData({
+                        ...formData,
+                        bank_name: value === 'none' ? null : value,
+                      })
+                    }
+                    disabled={isLoading}
+                  >
+                    <SelectTrigger id="bank_name">
+                      <SelectValue placeholder="Select bank" />
+                    </SelectTrigger>
+                    <SelectContent className="z-[10000]">
+                      <SelectItem value="none">None</SelectItem>
+                      <SelectItem value="National Bank of Malawi">National Bank of Malawi</SelectItem>
+                      <SelectItem value="Standard Bank">Standard Bank</SelectItem>
+                      <SelectItem value="First Capital Bank">First Capital Bank</SelectItem>
+                      <SelectItem value="NBS Bank">NBS Bank</SelectItem>
+                      <SelectItem value="FDH Bank">FDH Bank</SelectItem>
+                      <SelectItem value="Ecobank">Ecobank</SelectItem>
+                      <SelectItem value="CDH Investment Bank">CDH Investment Bank</SelectItem>
+                      <SelectItem value="MyBucks Banking Corporation">MyBucks Banking Corporation</SelectItem>
+                      <SelectItem value="Other">Other</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                {formData.bank_name === 'Other' && (
                   <Field>
-                    <FieldLabel htmlFor="bank_name">Bank Name</FieldLabel>
-                    <Select
-                      key={`bank_name-${client?.id || 'new'}-${formData.bank_name || 'none'}`}
-                      value={formData.bank_name || 'none'}
-                      onValueChange={(value: string) =>
-                        setFormData({
-                          ...formData,
-                          bank_name: value === 'none' ? null : value,
-                        })
-                      }
-                      disabled={isLoading}
-                    >
-                      <SelectTrigger id="bank_name">
-                        <SelectValue placeholder="Select bank" />
-                      </SelectTrigger>
-                      <SelectContent className="z-[10000]">
-                        <SelectItem value="none">None</SelectItem>
-                        <SelectItem value="National Bank of Malawi">National Bank of Malawi</SelectItem>
-                        <SelectItem value="Standard Bank">Standard Bank</SelectItem>
-                        <SelectItem value="First Capital Bank">First Capital Bank</SelectItem>
-                        <SelectItem value="NBS Bank">NBS Bank</SelectItem>
-                        <SelectItem value="FDH Bank">FDH Bank</SelectItem>
-                        <SelectItem value="Ecobank">Ecobank</SelectItem>
-                        <SelectItem value="CDH Investment Bank">CDH Investment Bank</SelectItem>
-                        <SelectItem value="MyBucks Banking Corporation">MyBucks Banking Corporation</SelectItem>
-                        <SelectItem value="Other">Other</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-
-                  {formData.bank_name === 'Other' && (
-                    <Field>
-                      <FieldLabel htmlFor="bank_name_custom">Bank Name (Custom)</FieldLabel>
-                      <Input
-                        id="bank_name_custom"
-                        value=""
-                        onChange={(e) =>
-                          setFormData({ ...formData, bank_name: e.target.value || null })
-                        }
-                        disabled={isLoading}
-                        placeholder="Enter bank name"
-                      />
-                    </Field>
-                  )}
-
-                  <Field>
-                    <FieldLabel htmlFor="bank_branch">Bank Branch</FieldLabel>
+                    <FieldLabel htmlFor="bank_name_custom">Bank Name (Custom)</FieldLabel>
                     <Input
-                      id="bank_branch"
-                      value={formData.bank_branch || ''}
+                      id="bank_name_custom"
+                      value=""
                       onChange={(e) =>
-                        setFormData({ ...formData, bank_branch: e.target.value || null })
+                        setFormData({ ...formData, bank_name: e.target.value || null })
                       }
                       disabled={isLoading}
-                      placeholder="Enter branch name"
+                      placeholder="Enter bank name"
                     />
                   </Field>
+                )}
 
-                  <Field>
-                    <FieldLabel htmlFor="bank_account_number">Account Number</FieldLabel>
-                    <Input
-                      id="bank_account_number"
-                      value={formData.bank_account_number || ''}
-                      onChange={(e) =>
-                        setFormData({ ...formData, bank_account_number: e.target.value || null })
-                      }
-                      disabled={isLoading}
-                      placeholder="Enter account number"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Bank account number for loan disbursement
-                    </p>
-                  </Field>
-                </div>
+                <Field>
+                  <FieldLabel htmlFor="bank_branch">Bank Branch</FieldLabel>
+                  <Input
+                    id="bank_branch"
+                    value={formData.bank_branch || ''}
+                    onChange={(e) =>
+                      setFormData({ ...formData, bank_branch: e.target.value || null })
+                    }
+                    disabled={isLoading}
+                    placeholder="Enter branch name"
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="bank_account_number">Account Number</FieldLabel>
+                  <Input
+                    id="bank_account_number"
+                    value={formData.bank_account_number || ''}
+                    onChange={(e) =>
+                      setFormData({ ...formData, bank_account_number: e.target.value || null })
+                    }
+                    disabled={isLoading}
+                    placeholder="Enter account number"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Bank account number for loan disbursement
+                  </p>
+                </Field>
               </FieldGroup>
             )}
 
@@ -807,17 +990,30 @@ export function ClientFormModal({
 
                 <Field>
                   <FieldLabel htmlFor="emergency_contact_phone">Emergency Contact Phone</FieldLabel>
-                  <Input
-                    id="emergency_contact_phone"
-                    value={formData.emergency_contact_phone || ''}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        emergency_contact_phone: e.target.value || null,
-                      })
-                    }
-                    disabled={isLoading}
-                  />
+                  <div className="grid grid-cols-[170px_minmax(0,1fr)] gap-2">
+                    <SearchableSelect
+                      options={COUNTRY_CODE_OPTIONS}
+                      value={emergencyPhoneCountryCode}
+                      onValueChange={(value) => {
+                        setEmergencyPhoneCountryCode(value);
+                        applyPhoneValue('emergency_contact_phone', value, emergencyPhoneLocal);
+                      }}
+                      placeholder="Country code"
+                      searchPlaceholder="Search country or dial code..."
+                      disabled={isLoading}
+                    />
+                    <Input
+                      id="emergency_contact_phone"
+                      value={emergencyPhoneLocal}
+                      onChange={(e) => {
+                        const phone = sanitizeLocalPhoneNumber(e.target.value);
+                        setEmergencyPhoneLocal(phone);
+                        applyPhoneValue('emergency_contact_phone', emergencyPhoneCountryCode, phone);
+                      }}
+                      placeholder="Phone number"
+                      disabled={isLoading}
+                    />
+                  </div>
                 </Field>
 
                 <Field>

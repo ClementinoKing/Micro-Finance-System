@@ -20,15 +20,19 @@ const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {
   try {
-    // Optional: Verify this is called from pg_cron (security check)
-    if (CRON_SECRET) {
-      const authHeader = req.headers.get('Authorization');
-      if (authHeader !== `Bearer ${CRON_SECRET}`) {
-        return new Response(
-          JSON.stringify({ error: 'Unauthorized' }),
-          { status: 401, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
+    if (!CRON_SECRET) {
+      return new Response(
+        JSON.stringify({ error: 'CRON_SECRET is not configured' }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const authHeader = req.headers.get('Authorization');
+    if (authHeader !== `Bearer ${CRON_SECRET}`) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      );
     }
 
     const supabaseClient = createClient(

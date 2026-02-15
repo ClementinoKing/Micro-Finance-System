@@ -36,6 +36,7 @@
     "recharts": "^3.5.1",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.4.0",
+    "world-countries": "^5.1.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

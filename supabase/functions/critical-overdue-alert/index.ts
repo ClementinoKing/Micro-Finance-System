@@ -11,9 +11,25 @@ const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
 const BASE_URL = Deno.env.get('BASE_URL') || 'https://platinumfinancelimited.com';
+const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {
   try {
+    if (!CRON_SECRET) {
+      return new Response(
+        JSON.stringify({ error: 'CRON_SECRET is not configured' }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const authHeader = req.headers.get('Authorization');
+    if (authHeader !== `Bearer ${CRON_SECRET}`) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
     const supabaseClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',

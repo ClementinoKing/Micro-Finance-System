@@ -20,6 +20,9 @@ const WHATSAPP_API_VERSION = Deno.env.get('WHATSAPP_API_VERSION') || 'v24.0';
 const WHATSAPP_DEFAULT_LANGUAGE_CODE = Deno.env.get('WHATSAPP_DEFAULT_LANGUAGE_CODE') || 'en';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
+const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 
 interface CommunicationRequest {
   communication_id?: string;
@@ -103,16 +106,12 @@ serve(async (req) => {
       });
     }
 
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-      {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false,
-        },
-      }
-    );
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
+      return new Response(
+        JSON.stringify({ error: 'Missing Supabase environment configuration' }),
+        { status: 500, headers: corsHeaders }
+      );
+    }
 
     // Verify the request is authenticated
     const authHeader = req.headers.get('Authorization');
@@ -120,6 +119,47 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({ error: 'Missing authorization header' }),
         { status: 401, headers: corsHeaders }
+      );
+    }
+
+    const authClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      global: { headers: { Authorization: authHeader } },
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const { data: authData, error: authError } = await authClient.auth.getUser();
+    if (authError || !authData.user) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: corsHeaders }
+      );
+    }
+
+    const supabaseClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    });
+
+    const { data: requester, error: requesterError } = await supabaseClient
+      .from('users')
+      .select('id, role, status, deleted_at')
+      .eq('id', authData.user.id)
+      .is('deleted_at', null)
+      .single();
+
+    if (requesterError || !requester || requester.status !== 'active') {
+      return new Response(
+        JSON.stringify({ error: 'Forbidden' }),
+        { status: 403, headers: corsHeaders }
+      );
+    }
+
+    const allowedRoles = new Set(['admin', 'super_admin', 'credit_officer']);
+    if (!allowedRoles.has(requester.role)) {
+      return new Response(
+        JSON.stringify({ error: 'Insufficient permissions' }),
+        { status: 403, headers: corsHeaders }
       );
     }
 

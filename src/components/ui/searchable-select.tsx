@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 export interface SearchableSelectOption {
   value: string
   label: string
+  searchText?: string
 }
 
 export interface SearchableSelectProps {
@@ -36,13 +37,31 @@ export function SearchableSelect({
 
   const selectedOption = options.find((option) => option.value === value)
 
+  const normalize = React.useCallback((value: string) => {
+    return value
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+  }, [])
+
   const filteredOptions = React.useMemo(() => {
     if (!searchQuery.trim()) return options
-    const query = searchQuery.toLowerCase()
-    return options.filter((option) =>
-      option.label.toLowerCase().includes(query)
-    )
-  }, [options, searchQuery])
+    const query = normalize(searchQuery)
+    const digitsOnlyQuery = searchQuery.replace(/[^\d]/g, "")
+
+    return options.filter((option) => {
+      const searchable = `${option.label} ${option.searchText || ""}`
+      const normalizedSearchable = normalize(searchable)
+      if (normalizedSearchable.includes(query)) return true
+
+      if (digitsOnlyQuery) {
+        const searchableDigits = searchable.replace(/[^\d]/g, "")
+        return searchableDigits.includes(digitsOnlyQuery)
+      }
+
+      return false
+    })
+  }, [options, searchQuery, normalize])
 
   const handleSelect = (optionValue: string) => {
     onValueChange(optionValue)
@@ -54,6 +73,7 @@ export function SearchableSelect({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          type="button"
           variant="outline"
           role="combobox"
           aria-expanded={open}
@@ -71,7 +91,7 @@ export function SearchableSelect({
           <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+      <PopoverContent className="z-[10050] w-[var(--radix-popover-trigger-width)] p-0" align="start">
         <div className="p-2 border-b">
           <div className="relative">
             <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
