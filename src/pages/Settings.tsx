@@ -69,8 +69,7 @@ export default function Settings() {
   // Initialize theme state
   useEffect(() => {
     const savedTheme = localStorage.getItem('theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const shouldBeDark = savedTheme === 'dark' || (!savedTheme && prefersDark);
+    const shouldBeDark = savedTheme === 'dark';
     setIsDark(shouldBeDark);
   }, []);
 
@@ -284,7 +283,7 @@ export default function Settings() {
       admin: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
       credit_officer: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
     };
-    return colors[role] || 'bg-gray-100 text-gray-800';
+    return colors[role] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   };
 
   const getStatusBadgeColor = (status: string | undefined): string => {
@@ -294,7 +293,7 @@ export default function Settings() {
       inactive: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
       suspended: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
     };
-    return colors[status] || 'bg-gray-100 text-gray-800';
+    return colors[status] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   };
 
   const getRoleLabel = (role: string | undefined): string => {

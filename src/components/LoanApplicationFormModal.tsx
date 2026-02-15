@@ -677,6 +677,18 @@ export function LoanApplicationFormModal({
   const activeStepId = STEPS[currentStep]?.id;
   const isFirstStep = currentStep === 0;
   const isLastStep = currentStep === STEPS.length - 1;
+  const stepProgress = ((currentStep + 1) / STEPS.length) * 100;
+  const totalGroupAmount = groupMembers.reduce((sum, member) => sum + member.amount, 0);
+  const effectiveLoanAmount = selectedProduct?.requires_group ? totalGroupAmount : formData.amount;
+
+  const stepHints: Record<StepType, string> = {
+    product: 'Choose the best-fit product and review its constraints before proceeding.',
+    client: 'Select the borrower profile or build the group members list for group lending.',
+    amount: 'Set amount and term to calculate repayment projections instantly.',
+    collateral: 'Capture all pledged assets and verify required thresholds.',
+    details: 'Complete required compliance, disbursement, and schedule details.',
+    review: 'Validate all information before creating the application record.',
+  };
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget && !isLoading) {
@@ -686,12 +698,12 @@ export function LoanApplicationFormModal({
 
   const modalContent = (
     <div
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50"
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50 overflow-hidden p-3 sm:p-4"
       style={{ margin: 0, padding: 0, position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
       onClick={handleBackdropClick}
     >
-      <Card className="w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <CardHeader>
+      <Card className="w-full max-w-6xl h-[calc(100dvh-1.5rem)] sm:h-[92vh] overflow-hidden grid grid-rows-[auto_minmax(0,1fr)]" onClick={(e) => e.stopPropagation()}>
+        <CardHeader className="border-b bg-muted/20">
           <div className="flex items-center justify-between">
             <div>
               <CardTitle>{isEditMode ? 'Edit Application' : 'Create Loan Application'}</CardTitle>
@@ -704,52 +716,54 @@ export function LoanApplicationFormModal({
             </Button>
           </div>
         </CardHeader>
-        <CardContent className="flex-1 overflow-y-auto">
-          {/* Step Progress Indicator */}
-          <div className="mb-6">
-            <div className="flex items-center justify-between mb-2">
-              {STEPS.map((step, index) => (
-                <div key={step.id} className="flex items-center flex-1">
-                  <div className="flex flex-col items-center flex-1">
-                    <div
-                      className={cn(
-                        'w-10 h-10 rounded-full flex items-center justify-center text-sm font-medium transition-colors',
-                        index < currentStep
-                          ? 'bg-primary text-primary-foreground'
-                          : index === currentStep
-                          ? 'bg-primary text-primary-foreground ring-2 ring-primary ring-offset-2'
-                          : 'bg-muted text-muted-foreground'
-                      )}
-                    >
-                      {index < currentStep ? '✓' : index + 1}
-                    </div>
-                    <span
-                      className={cn(
-                        'mt-2 text-xs text-center',
-                        index <= currentStep ? 'text-foreground' : 'text-muted-foreground'
-                      )}
-                    >
-                      {step.label}
-                    </span>
-                  </div>
-                  {index < STEPS.length - 1 && (
-                    <div
-                      className={cn(
-                        'h-0.5 flex-1 mx-2 transition-colors',
-                        index < currentStep ? 'bg-primary' : 'bg-muted'
-                      )}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
+        <CardContent className="flex-1 min-h-0 overflow-hidden p-0">
           <form
             onSubmit={(e) => {
               e.preventDefault();
             }}
+            className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)_auto]"
           >
+            <div className="px-6 py-4 border-b bg-muted/20">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <p className="text-sm font-medium">
+                  Step {currentStep + 1} of {STEPS.length}: {STEPS[currentStep]?.label}
+                </p>
+                <span className="text-xs text-muted-foreground">{Math.round(stepProgress)}% complete</span>
+              </div>
+              <div className="h-2 rounded-full bg-muted overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-all duration-300 ease-out"
+                  style={{ width: `${stepProgress}%` }}
+                />
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {STEPS.map((step, index) => (
+                  <span
+                    key={step.id}
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium border',
+                      index < currentStep
+                        ? 'bg-primary/10 text-primary border-primary/20'
+                        : index === currentStep
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-background text-muted-foreground border-border'
+                    )}
+                  >
+                    {index < currentStep ? 'Done' : `Step ${index + 1}`} · {step.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5">
+              <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+                <div className="space-y-4">
+                  <Card className="border-dashed">
+                    <CardContent className="pt-6 pb-5">
+                      <p className="text-sm text-muted-foreground">{stepHints[activeStepId]}</p>
+                    </CardContent>
+                  </Card>
+
             {/* Step 1: Product Selection */}
             {activeStepId === 'product' && (
               <FieldGroup>
@@ -2001,8 +2015,60 @@ export function LoanApplicationFormModal({
                 </div>
               </FieldGroup>
             )}
+                </div>
 
-            <div className="flex justify-between gap-2 mt-6 pt-6 border-t">
+                <aside className="hidden lg:block">
+                  <Card className="sticky top-0">
+                    <CardHeader>
+                      <CardTitle className="text-base">Application Snapshot</CardTitle>
+                      <CardDescription>Live summary as you fill the form</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">Product</span>
+                        <span className="font-medium text-right">{selectedProduct?.name || '-'}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">Client/Group</span>
+                        <span className="font-medium text-right">
+                          {selectedProduct?.requires_group
+                            ? `${groupMembers.length} member(s)`
+                            : selectedClient
+                            ? `${selectedClient.first_name} ${selectedClient.last_name}`
+                            : '-'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">Amount</span>
+                        <span className="font-medium">{effectiveLoanAmount > 0 ? effectiveLoanAmount.toLocaleString() : '-'}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">Term</span>
+                        <span className="font-medium">{formData.term > 0 ? `${formData.term} months` : '-'}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">Collateral Items</span>
+                        <span className="font-medium">{collaterals.length}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">Monthly Payment</span>
+                        <span className="font-medium">{formData.monthly_payment > 0 ? formData.monthly_payment.toLocaleString() : '-'}</span>
+                      </div>
+                      <div className="pt-3 border-t">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Status</span>
+                          <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                            {formData.status}
+                          </span>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </aside>
+              </div>
+            </div>
+
+            <div className="shrink-0 flex justify-between gap-2 px-6 py-4 border-t bg-background">
               <div className="flex gap-2">
                 <Button
                   type="button"
@@ -2047,4 +2113,3 @@ export function LoanApplicationFormModal({
 
   return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : null;
 }
-

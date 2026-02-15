@@ -8,12 +8,14 @@ import { PageLoader } from './components/ui/PageLoader'
 // Lazy load pages for code splitting
 const Login = lazy(() => import('./pages/Login'))
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
+const PublicStatement = lazy(() => import('./pages/PublicStatement'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Applications = lazy(() => import('./pages/Applications'))
 const ApplicationDetail = lazy(() => import('./pages/ApplicationDetail'))
 const MyReviews = lazy(() => import('./pages/MyReviews'))
 const LoanReviewDetail = lazy(() => import('./pages/LoanReviewDetail'))
 const Users = lazy(() => import('./pages/Users'))
+const Roles = lazy(() => import('./pages/Roles'))
 const Clients = lazy(() => import('./pages/Clients'))
 const ClientDetail = lazy(() => import('./pages/ClientDetail'))
 const Loans = lazy(() => import('./pages/Loans'))
@@ -36,6 +38,13 @@ function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
 
   useEffect(() => {
+    // Force default theme to light on first load (no system theme fallback).
+    const savedTheme = localStorage.getItem('theme')
+    if (!savedTheme) {
+      localStorage.setItem('theme', 'light')
+      document.documentElement.classList.remove('dark')
+    }
+
     // Check current theme from document
     const checkTheme = () => {
       const isDark = document.documentElement.classList.contains('dark')
@@ -88,6 +97,14 @@ function App() {
               <ForgotPassword />
             </Suspense>
           } 
+        />
+        <Route
+          path="/statement"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <PublicStatement />
+            </Suspense>
+          }
         />
         <Route
           path="/dashboard"
@@ -228,6 +245,18 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Users />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/roles"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <Roles />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>

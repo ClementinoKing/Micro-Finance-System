@@ -1,3 +1,6 @@
+import { useMemo } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
+import { getAccessibleNavItems } from '@/lib/rbac';
 import {
   Card,
   CardContent,
@@ -5,476 +8,289 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import {
   HelpCircle,
+  List,
   BookOpen,
-  Users,
-  Shield,
-  MessageSquare,
-  LayoutDashboard,
-  FileText,
-  UserCog,
-  History,
-  CreditCard,
-  Receipt,
-  Package,
-  BookOpen as BookIcon,
-  CheckCircle,
+  Compass,
+  ShieldCheck,
+  Workflow,
+  Wrench,
+  LifeBuoy,
+  CheckCircle2,
   ArrowRight,
-  Mail,
-  Phone,
-  Info,
+  Clock3,
 } from 'lucide-react';
-import { useAuth } from '@/contexts/AuthContext';
+
+type DocSection = {
+  id: string;
+  title: string;
+  icon: React.ComponentType<{ className?: string }>;
+};
+
+const sections: DocSection[] = [
+  { id: 'overview', title: 'Overview', icon: BookOpen },
+  { id: 'quick-start', title: 'Quick Start', icon: Compass },
+  { id: 'modules', title: 'Modules And Routes', icon: List },
+  { id: 'workflow', title: 'Loan Workflow', icon: Workflow },
+  { id: 'access', title: 'Access And Roles', icon: ShieldCheck },
+  { id: 'runbooks', title: 'Operational Runbooks', icon: CheckCircle2 },
+  { id: 'troubleshooting', title: 'Troubleshooting', icon: Wrench },
+  { id: 'support', title: 'Support', icon: LifeBuoy },
+];
+
+const routeDocs = [
+  { path: '/dashboard', area: 'Portfolio snapshot, assignments, pending actions.' },
+  { path: '/applications', area: 'Create, submit, review, approve, reject loan applications.' },
+  { path: '/my-reviews', area: 'Assigned reviews and underwriting tasks.' },
+  { path: '/clients', area: 'Client records, profile, loan/application relationships.' },
+  { path: '/loans', area: 'Disbursement lifecycle, active loans, status tracking.' },
+  { path: '/repayments', area: 'Payment capture and repayment confirmation flow.' },
+  { path: '/collections', area: 'Delinquency, overdue tracking, collections actions.' },
+  { path: '/products', area: 'Loan product setup (rate, term, status).' },
+  { path: '/documents', area: 'Document generation and export operations.' },
+  { path: '/communications', area: 'Inbound/outbound communications with status tracking.' },
+  { path: '/accounting', area: 'Financial journal entries and posting review.' },
+  { path: '/reconciliation', area: 'Payment matching and reconciliation state management.' },
+  { path: '/reports', area: 'Portfolio and operational reporting views.' },
+  { path: '/admin', area: 'Users management (create, edit, status, role mapping).' },
+  { path: '/roles', area: 'Role definitions and role metadata management.' },
+  { path: '/audit-log', area: 'System event traceability and change audit.' },
+  { path: '/settings', area: 'Profile, credentials, notification, and theme settings.' },
+  { path: '/notifications', area: 'System notifications and updates feed.' },
+];
 
 export default function Help() {
   const { userProfile } = useAuth();
+  const role = userProfile?.role || 'unassigned';
 
-  const features = [
-    {
-      icon: LayoutDashboard,
-      title: 'Dashboard',
-      description: 'View key performance indicators, charts, recent activities, and alerts.',
-      path: '/dashboard',
-    },
-    {
-      icon: FileText,
-      title: 'Applications',
-      description: 'Manage loan applications, track status, assign reviewers, and process submissions.',
-      path: '/applications',
-    },
-    {
-      icon: Users,
-      title: 'Clients',
-      description: 'View and manage client information, contact details, and loan history.',
-      path: '/clients',
-    },
-    {
-      icon: CreditCard,
-      title: 'Loans',
-      description: 'Track active loans, disbursements, and loan portfolio details.',
-      path: '/loans',
-    },
-    {
-      icon: Receipt,
-      title: 'Repayments',
-      description: 'Monitor repayment schedules, track payments, and manage collections.',
-      path: '/repayments',
-    },
-    {
-      icon: Package,
-      title: 'Products',
-      description: 'Manage loan products, interest rates, terms, and product configurations.',
-      path: '/products',
-    },
-    {
-      icon: UserCog,
-      title: 'Users & Roles',
-      description: 'Manage system users, assign roles, and configure permissions (Admin only).',
-      path: '/admin',
-      adminOnly: true,
-    },
-    {
-      icon: History,
-      title: 'Audit Log',
-      description: 'View system activity logs and track changes (Admin only).',
-      path: '/audit-log',
-      adminOnly: true,
-    },
-  ];
+  const accessibleRoutes = useMemo(() => getAccessibleNavItems(userProfile?.role), [userProfile?.role]);
 
-  const roles = [
-    {
-      name: 'Admin',
-      description: 'Full system access with all administrative privileges.',
-      permissions: [
-        'Access all features and modules',
-        'Manage users and roles',
-        'View audit logs',
-        'Configure system settings',
-        'Generate all reports',
-        'Manage loan products',
-      ],
-      icon: Shield,
-      color: 'text-red-600',
-    },
-    {
-      name: 'Credit Officer',
-      description: 'Access to loan processing, review, and management features.',
-      permissions: [
-        'Review and approve loan applications',
-        'Manage loans and disbursements',
-        'View client information',
-        'Track repayments',
-        'Generate reports',
-        'Access accounting and reconciliation',
-      ],
-      icon: CheckCircle,
-      color: 'text-blue-600',
-    },
-  ];
-
-  const commonTasks = [
-    {
-      title: 'Creating a Loan Application',
-      steps: [
-        'Navigate to the Applications page',
-        'Click the "Create Application" button',
-        'Fill in client and loan details',
-        'Select the loan product',
-        'Review and submit the application',
-      ],
-    },
-    {
-      title: 'Reviewing an Application',
-      steps: [
-        'Go to Applications page',
-        'Filter by status (e.g., "Under Review")',
-        'Click on an application to view details',
-        'Review client information and documents',
-        'Approve or reject the application',
-      ],
-    },
-    {
-      title: 'Managing Users (Admin)',
-      steps: [
-        'Navigate to Users & Roles page',
-        'Click "Add User" to create a new user',
-        'Fill in user details and assign a role',
-        'Set loan type restrictions if applicable',
-        'Save the user account',
-      ],
-    },
-    {
-      title: 'Viewing Audit Logs (Admin)',
-      steps: [
-        'Go to Audit Log page',
-        'Use filters to search for specific activities',
-        'View detailed logs of system changes',
-        'Export logs if needed',
-      ],
-    },
-  ];
-
-  const faqs = [
-    {
-      question: 'How do I reset my password?',
-      answer: 'If you forgot your password, click on "Forgot Password" on the login page. You will receive an email with instructions to reset your password.',
-    },
-    {
-      question: 'Why can\'t I see certain features?',
-      answer: 'Your access to features depends on your role. Credit Officers and Admins have different permission levels. Contact your administrator if you need additional access.',
-    },
-    {
-      question: 'How do I export data?',
-      answer: 'Many pages have an "Export CSV" button that allows you to download data in CSV format. Look for the export button in the actions bar or table header.',
-    },
-    {
-      question: 'Can I change my role?',
-      answer: 'No, only system administrators can change user roles. Contact your administrator if you need a role change.',
-    },
-    {
-      question: 'How do I filter applications?',
-      answer: 'Use the filters section on the Applications page. You can filter by status, product, or search by application number, client name, or email.',
-    },
-    {
-      question: 'What should I do if I see an error?',
-      answer: 'Take a screenshot of the error message and contact your system administrator or IT support team. Include details about what you were doing when the error occurred.',
-    },
-  ];
+  const visibleRouteDocs = useMemo(
+    () => routeDocs.filter((doc) => accessibleRoutes.includes(doc.path)),
+    [accessibleRoutes]
+  );
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <div>
         <h1 className="text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
           <HelpCircle className="h-8 w-8 text-primary" />
-          Help & Support
+          System Documentation
         </h1>
         <p className="text-sm md:text-base text-muted-foreground mt-2">
-          Get help with using the Platinum Finance system
+          Practical reference for the current Platinum Finance implementation.
         </p>
       </div>
 
-      {/* Welcome/Overview Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Info className="h-5 w-5 text-primary" />
-            Welcome to Platinum Finance
-          </CardTitle>
-          <CardDescription>
-            Your comprehensive microfinance management system
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground mb-4">
-            Platinum Finance is a powerful system designed to help you manage your microfinance
-            operations efficiently. This help guide will walk you through the key features and
-            how to use them effectively.
-          </p>
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Your current role:</span>
-            <span className="font-medium">
-              {userProfile?.role
-                ? userProfile.role === 'admin'
-                  ? 'Administrator'
-                  : userProfile.role === 'credit_officer'
-                  ? 'Credit Officer'
-                  : 'Unknown'
-                : 'Not assigned'}
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Getting Started Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BookOpen className="h-5 w-5 text-primary" />
-            Getting Started
-          </CardTitle>
-          <CardDescription>Quick start guide for new users</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            <div className="flex gap-3">
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-semibold">
-                1
-              </div>
-              <div>
-                <h4 className="font-semibold mb-1">Navigate the System</h4>
-                <p className="text-sm text-muted-foreground">
-                  Use the sidebar menu on the left to access different sections. The menu can be
-                  collapsed or expanded using the toggle button.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-semibold">
-                2
-              </div>
-              <div>
-                <h4 className="font-semibold mb-1">Understand Your Role</h4>
-                <p className="text-sm text-muted-foreground">
-                  Your role determines which features you can access. Check the Role Permissions
-                  section below to see what you can do.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-semibold">
-                3
-              </div>
-              <div>
-                <h4 className="font-semibold mb-1">Explore Features</h4>
-                <p className="text-sm text-muted-foreground">
-                  Start with the Dashboard to get an overview, then explore other sections based
-                  on your role and responsibilities.
-                </p>
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Features Guide Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <LayoutDashboard className="h-5 w-5 text-primary" />
-            Features Guide
-          </CardTitle>
-          <CardDescription>Overview of main system features</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 md:grid-cols-2">
-            {features
-              .filter(
-                (feature) =>
-                  !feature.adminOnly || userProfile?.role === 'admin'
-              )
-              .map((feature) => {
-                const Icon = feature.icon;
+      <div className="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <aside className="lg:sticky lg:top-20 lg:self-start">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Table Of Contents</CardTitle>
+              <CardDescription>Jump to a section</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {sections.map((section) => {
+                const Icon = section.icon;
                 return (
-                  <div
-                    key={feature.path}
-                    className="flex gap-3 p-4 rounded-lg border border-border bg-muted/30 hover:bg-muted/50 transition-colors"
+                  <a
+                    key={section.id}
+                    href={`#${section.id}`}
+                    className="flex items-center gap-2 rounded-md px-2 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                   >
-                    <div className="flex-shrink-0">
-                      <Icon className="h-6 w-6 text-primary" />
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="font-semibold mb-1">{feature.title}</h4>
-                      <p className="text-sm text-muted-foreground">
-                        {feature.description}
-                      </p>
-                    </div>
-                  </div>
+                    <Icon className="h-4 w-4" />
+                    <span>{section.title}</span>
+                  </a>
                 );
               })}
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
+        </aside>
 
-      {/* Role Permissions Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Shield className="h-5 w-5 text-primary" />
-            Role Permissions
-          </CardTitle>
-          <CardDescription>
-            Understanding user roles and their permissions
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 md:grid-cols-3">
-            {roles.map((role) => {
-              const Icon = role.icon;
-              return (
-                <div
-                  key={role.name}
-                  className="p-4 rounded-lg border border-border bg-muted/30"
-                >
-                  <div className="flex items-center gap-2 mb-3">
-                    <Icon className={`h-5 w-5 ${role.color}`} />
-                    <h4 className="font-semibold">{role.name}</h4>
-                  </div>
-                  <p className="text-sm text-muted-foreground mb-3">
-                    {role.description}
-                  </p>
-                  <ul className="space-y-2">
-                    {role.permissions.map((permission, index) => (
-                      <li key={index} className="flex items-start gap-2 text-sm">
-                        <CheckCircle className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
-                        <span className="text-muted-foreground">{permission}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Common Tasks Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BookIcon className="h-5 w-5 text-primary" />
-            Common Tasks
-          </CardTitle>
-          <CardDescription>Step-by-step guides for frequent operations</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 md:grid-cols-2">
-            {commonTasks.map((task, taskIndex) => (
-              <div
-                key={taskIndex}
-                className="p-4 rounded-lg border border-border bg-muted/30"
-              >
-                <h4 className="font-semibold mb-3 flex items-center gap-2">
-                  <ArrowRight className="h-4 w-4 text-primary" />
-                  {task.title}
-                </h4>
-                <ol className="space-y-2">
-                  {task.steps.map((step, stepIndex) => (
-                    <li key={stepIndex} className="flex gap-2 text-sm">
-                      <span className="flex-shrink-0 w-5 h-5 rounded-full bg-primary/10 text-primary text-xs font-semibold flex items-center justify-center">
-                        {stepIndex + 1}
-                      </span>
-                      <span className="text-muted-foreground">{step}</span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* FAQs Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <MessageSquare className="h-5 w-5 text-primary" />
-            Frequently Asked Questions
-          </CardTitle>
-          <CardDescription>Common questions and answers</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {faqs.map((faq, index) => (
-              <div
-                key={index}
-                className="p-4 rounded-lg border border-border bg-muted/30"
-              >
-                <h4 className="font-semibold mb-2 flex items-start gap-2">
-                  <HelpCircle className="h-4 w-4 text-primary mt-0.5 flex-shrink-0" />
-                  {faq.question}
-                </h4>
-                <p className="text-sm text-muted-foreground ml-6">{faq.answer}</p>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Support Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <MessageSquare className="h-5 w-5 text-primary" />
-            Need More Help?
-          </CardTitle>
-          <CardDescription>Contact support for additional assistance</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              If you need additional help or encounter any issues, please contact your system
-              administrator or IT support team.
-            </p>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="flex items-start gap-3 p-4 rounded-lg border border-border bg-muted/30">
-                <Mail className="h-5 w-5 text-primary mt-0.5 flex-shrink-0" />
-                <div>
-                  <h4 className="font-semibold mb-1">Email Support</h4>
-                  <p className="text-sm text-muted-foreground">
-                    Contact your administrator or IT support team via email for technical
-                    assistance.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3 p-4 rounded-lg border border-border bg-muted/30">
-                <Phone className="h-5 w-5 text-primary mt-0.5 flex-shrink-0" />
-                <div>
-                  <h4 className="font-semibold mb-1">Phone Support</h4>
-                  <p className="text-sm text-muted-foreground">
-                    Reach out to your organization's support hotline for urgent issues or
-                    questions.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="p-4 rounded-lg bg-primary/5 border border-primary/20">
-              <p className="text-sm">
-                <strong>Tip:</strong> When reporting an issue, please include:
+        <div className="space-y-6">
+          <Card id="overview">
+            <CardHeader>
+              <CardTitle>Overview</CardTitle>
+              <CardDescription>What this system currently supports</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Platinum Finance currently covers the full lending cycle from client onboarding to application review,
+                loan management, repayments, collections, communications, accounting, reconciliation, reporting, and
+                administration.
               </p>
-              <ul className="list-disc list-inside mt-2 text-sm text-muted-foreground space-y-1">
-                <li>What you were trying to do</li>
-                <li>What happened (or what didn't happen)</li>
-                <li>Any error messages you saw</li>
-                <li>Screenshots if possible</li>
+              <div className="flex flex-wrap gap-2">
+                <Badge variant="outline">Current Role: {role.replace('_', ' ')}</Badge>
+                <Badge variant="outline">Theme Default: Light</Badge>
+                <Badge variant="outline">Dark Mode: Sidebar Toggle</Badge>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card id="quick-start">
+            <CardHeader>
+              <CardTitle>Quick Start</CardTitle>
+              <CardDescription>Recommended flow for daily usage</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ol className="space-y-3 text-sm">
+                <li className="flex items-start gap-2">
+                  <ArrowRight className="h-4 w-4 mt-0.5 text-primary" />
+                  <span>Start at <strong>Dashboard</strong> to review pending approvals, alerts, and assignment queues.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <ArrowRight className="h-4 w-4 mt-0.5 text-primary" />
+                  <span>Use <strong>Applications</strong> for underwriting decisions and status transitions.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <ArrowRight className="h-4 w-4 mt-0.5 text-primary" />
+                  <span>Move to <strong>Loans</strong>, <strong>Repayments</strong>, and <strong>Collections</strong> for post-approval servicing.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <ArrowRight className="h-4 w-4 mt-0.5 text-primary" />
+                  <span>For control and governance, use <strong>Users</strong>, <strong>Roles</strong>, and <strong>Audit Log</strong> (admin scope).</span>
+                </li>
+              </ol>
+            </CardContent>
+          </Card>
+
+          <Card id="modules">
+            <CardHeader>
+              <CardTitle>Modules And Routes</CardTitle>
+              <CardDescription>Routes available to your current role</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-lg border divide-y">
+                {visibleRouteDocs.map((item) => (
+                  <div key={item.path} className="grid grid-cols-1 md:grid-cols-[180px_minmax(0,1fr)] gap-2 px-4 py-3 text-sm">
+                    <code className="font-mono text-xs text-primary">{item.path}</code>
+                    <p className="text-muted-foreground">{item.area}</p>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card id="workflow">
+            <CardHeader>
+              <CardTitle>Loan Workflow</CardTitle>
+              <CardDescription>Canonical process implemented in the system</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <div className="p-3 rounded-md border bg-muted/30">1. Create application → status `draft`</div>
+              <div className="p-3 rounded-md border bg-muted/30">2. Submit application → status `submitted`</div>
+              <div className="p-3 rounded-md border bg-muted/30">3. Review assignment and decision → `under_review` then `approved`/`rejected`</div>
+              <div className="p-3 rounded-md border bg-muted/30">4. Approved applications progress to loans and disbursement handling</div>
+              <div className="p-3 rounded-md border bg-muted/30">5. Active loans move through repayments and, when needed, collections</div>
+            </CardContent>
+          </Card>
+
+          <Card id="access">
+            <CardHeader>
+              <CardTitle>Access And Roles</CardTitle>
+              <CardDescription>How permissions are enforced right now</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <p className="text-sm">
+                  <strong>Admin / Super Admin</strong>: full access including `/admin`, `/roles`, and `/audit-log`.
+                </p>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <p className="text-sm">
+                  <strong>Credit Officer</strong>: operational modules without admin-only routes.
+                </p>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <p className="text-sm text-muted-foreground">
+                  Role-based route filtering is enforced in the RBAC layer and reflected in the sidebar navigation.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card id="runbooks">
+            <CardHeader>
+              <CardTitle>Operational Runbooks</CardTitle>
+              <CardDescription>High-frequency tasks</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <h4 className="font-semibold mb-2">Create User With Role</h4>
+                <ul className="space-y-2 text-sm text-muted-foreground">
+                  <li>1. Open `/admin` and click <strong>Add User</strong>.</li>
+                  <li>2. Complete step 1 (identity/status), then step 2 (role/permissions).</li>
+                  <li>3. Save on step 2 only.</li>
+                </ul>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <h4 className="font-semibold mb-2">Configure Roles</h4>
+                <ul className="space-y-2 text-sm text-muted-foreground">
+                  <li>1. Open `/roles`.</li>
+                  <li>2. Create or edit role cards.</li>
+                  <li>3. Keep role status active to allow assignment.</li>
+                </ul>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <h4 className="font-semibold mb-2">Repayment Processing</h4>
+                <ul className="space-y-2 text-sm text-muted-foreground">
+                  <li>1. Record payment in `/repayments`.</li>
+                  <li>2. Confirm posted repayment.</li>
+                  <li>3. Validate downstream status in loan detail.</li>
+                </ul>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <h4 className="font-semibold mb-2">Collections Follow-up</h4>
+                <ul className="space-y-2 text-sm text-muted-foreground">
+                  <li>1. Open `/collections` and filter by risk/status.</li>
+                  <li>2. Use detail page for communication and notice tracking.</li>
+                  <li>3. Update resolution status after action is completed.</li>
+                </ul>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card id="troubleshooting">
+            <CardHeader>
+              <CardTitle>Troubleshooting</CardTitle>
+              <CardDescription>Known patterns and what to verify first</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <p><strong>Failed to fetch</strong>: verify Supabase project URL/key, network reachability, and active session.</p>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <p><strong>Missing users/records</strong>: confirm role access and RLS policies, then check `deleted_at` filters.</p>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <p><strong>Permission errors</strong>: verify role assignment in `/admin`, role status in `/roles`, and policy migrations applied.</p>
+              </div>
+              <div className="rounded-lg border p-4 bg-muted/30 flex items-start gap-2">
+                <Clock3 className="h-4 w-4 mt-0.5 text-primary" />
+                <p className="text-muted-foreground">After schema/policy changes, sign out and sign back in to refresh access context.</p>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card id="support">
+            <CardHeader>
+              <CardTitle>Support</CardTitle>
+              <CardDescription>Information to include when reporting issues</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm text-muted-foreground">
+              <p>Provide the following for faster triage:</p>
+              <ul className="space-y-2">
+                <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />Exact page/route (e.g. <code>/admin</code>).</li>
+                <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />Action you performed and expected result.</li>
+                <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />Visible error message and browser console excerpt.</li>
+                <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />User role used during the action.</li>
               </ul>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
     </div>
   );
 }
-

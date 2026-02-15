@@ -6,7 +6,7 @@ export interface UserProfile {
   id: string
   name: string
   email: string
-  role: 'admin' | 'credit_officer'
+  role: 'super_admin' | 'admin' | 'credit_officer'
   credit_officer_loan_type: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null
   status: 'active' | 'inactive' | 'suspended'
 }
@@ -29,9 +29,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const profileFetchInFlight = useRef(false)
+  const lastOfflineAtRef = useRef<number>(0)
 
   // Fetch user profile from users table (single-flight, avoids duplicate requests)
   const fetchUserProfile = async (userId: string) => {
+    // Avoid noisy auth/profile network calls while offline.
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return
+
     if (profileFetchInFlight.current) return
     profileFetchInFlight.current = true
     try {
@@ -87,6 +91,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true
 
+    const suppressOfflineAuthRejection = (event: PromiseRejectionEvent) => {
+      const now = Date.now()
+      const recentlyOffline = now - lastOfflineAtRef.current < 15_000
+      const isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false
+
+      const reason = event.reason as { message?: string; stack?: string } | undefined
+      const message = reason?.message || ''
+      const stack = reason?.stack || ''
+      const isNetworkFetchError = typeof message === 'string' && message.toLowerCase().includes('failed to fetch')
+      const isSupabaseAuthContext =
+        typeof stack === 'string' &&
+        (stack.includes('GoTrueClient') || stack.includes('auth/v1/user'))
+
+      if (isNetworkFetchError && isSupabaseAuthContext && (isOffline || recentlyOffline)) {
+        event.preventDefault()
+      }
+    }
+
+    const handleOffline = () => {
+      lastOfflineAtRef.current = Date.now()
+      supabase.auth.stopAutoRefresh()
+    }
+
+    const handleOnline = () => {
+      supabase.auth.startAutoRefresh()
+    }
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('unhandledrejection', suppressOfflineAuthRejection)
+
     const applySession = (session: AuthSession | null) => {
       if (!mounted) return
       setSession(session)
@@ -117,6 +152,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       mounted = false
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('unhandledrejection', suppressOfflineAuthRejection)
       subscription.unsubscribe()
     }
   }, [])

@@ -224,9 +224,7 @@ export function ClientFormModal({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
+  const handleSubmit = async () => {
     if (!validate()) {
       return;
     }
@@ -270,6 +268,14 @@ export function ClientFormModal({
   const activeStepId = STEPS[currentStep]?.id;
   const isFirstStep = currentStep === 0;
   const isLastStep = currentStep === STEPS.length - 1;
+  const stepProgress = ((currentStep + 1) / STEPS.length) * 100;
+
+  const stepHints: Record<StepType, string> = {
+    personal: 'Capture core identity and contact information, including location details.',
+    employment: 'Fill in employment records used for risk assessment and repayment planning.',
+    emergency: 'Add fallback contact information and preferred communication channel.',
+    status: 'Set client lifecycle state for access and eligibility controls.',
+  };
 
   // Handle click outside to close
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -280,12 +286,12 @@ export function ClientFormModal({
 
   const modalContent = (
     <div 
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50" 
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50 overflow-hidden p-3 sm:p-4"
       style={{ margin: 0, padding: 0, position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
       onClick={handleBackdropClick}
     >
-      <Card className="w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <CardHeader>
+      <Card className="w-full max-w-5xl h-[calc(100dvh-1.5rem)] sm:h-[92vh] overflow-hidden grid grid-rows-[auto_minmax(0,1fr)]" onClick={(e) => e.stopPropagation()}>
+        <CardHeader className="border-b bg-muted/20">
           <div className="flex items-center justify-between">
             <div>
               <CardTitle>{isEditMode ? 'Edit Client' : 'Create Client'}</CardTitle>
@@ -305,53 +311,52 @@ export function ClientFormModal({
             </Button>
           </div>
         </CardHeader>
-        <CardContent className="flex-1 overflow-y-auto">
-          {/* Step Progress Indicator */}
-          <div className="mb-6">
-            <div className="flex items-center justify-between mb-2">
-              {STEPS.map((step, index) => (
-                <div key={step.id} className="flex items-center flex-1">
-                  <div className="flex flex-col items-center flex-1">
-                    <div
-                      className={cn(
-                        'w-10 h-10 rounded-full flex items-center justify-center text-sm font-medium transition-colors',
-                        index < currentStep
-                          ? 'bg-primary text-primary-foreground'
-                          : index === currentStep
-                          ? 'bg-primary text-primary-foreground ring-2 ring-primary ring-offset-2'
-                          : 'bg-muted text-muted-foreground'
-                      )}
-                    >
-                      {index < currentStep ? '✓' : index + 1}
-                    </div>
-                    <span
-                      className={cn(
-                        'mt-2 text-xs text-center',
-                        index <= currentStep ? 'text-foreground' : 'text-muted-foreground'
-                      )}
-                    >
-                      {step.label}
-                    </span>
-                  </div>
-                  {index < STEPS.length - 1 && (
-                    <div
-                      className={cn(
-                        'h-0.5 flex-1 mx-2 transition-colors',
-                        index < currentStep ? 'bg-primary' : 'bg-muted'
-                      )}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <form 
+        <CardContent className="flex-1 min-h-0 overflow-hidden p-0">
+          <form
             onSubmit={(e) => {
               e.preventDefault();
-              // Prevent form submission on Enter key - only allow explicit button click
             }}
+            className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)_auto]"
           >
+            <div className="px-6 py-4 border-b bg-muted/20">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <p className="text-sm font-medium">
+                  Step {currentStep + 1} of {STEPS.length}: {STEPS[currentStep]?.label}
+                </p>
+                <span className="text-xs text-muted-foreground">{Math.round(stepProgress)}% complete</span>
+              </div>
+              <div className="h-2 rounded-full bg-muted overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-all duration-300 ease-out"
+                  style={{ width: `${stepProgress}%` }}
+                />
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {STEPS.map((step, index) => (
+                  <span
+                    key={step.id}
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium border',
+                      index < currentStep
+                        ? 'bg-primary/10 text-primary border-primary/20'
+                        : index === currentStep
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-background text-muted-foreground border-border'
+                    )}
+                  >
+                    {index < currentStep ? 'Done' : `Step ${index + 1}`} · {step.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5">
+              <div className="space-y-4">
+                <Card className="border-dashed">
+                  <CardContent className="pt-6 pb-5">
+                    <p className="text-sm text-muted-foreground">{stepHints[activeStepId]}</p>
+                  </CardContent>
+                </Card>
             {/* Personal Information Step */}
             {activeStepId === 'personal' && (
               <FieldGroup>
@@ -864,7 +869,10 @@ export function ClientFormModal({
               </FieldGroup>
             )}
 
-            <div className="flex justify-between gap-2 mt-6 pt-6 border-t">
+              </div>
+            </div>
+
+            <div className="shrink-0 flex justify-between gap-2 px-6 py-4 border-t bg-background">
               <div className="flex gap-2">
                 <Button
                   type="button"
@@ -897,10 +905,7 @@ export function ClientFormModal({
                 ) : (
                   <Button 
                     type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      handleSubmit(e as any);
-                    }}
+                    onClick={handleSubmit}
                     disabled={isLoading}
                   >
                     {isLoading
@@ -923,4 +928,3 @@ export function ClientFormModal({
     ? createPortal(modalContent, document.body)
     : null;
 }
-

@@ -20,7 +20,7 @@ interface WelcomeEmailProps {
 export const WelcomeEmail = ({
   recipientName,
   recipientEmail,
-  loginUrl = 'https://app.paliponse.com/login',
+  loginUrl = 'https://platinumfinancelimited.com/login',
 }: WelcomeEmailProps) => {
   return (
     <Html>

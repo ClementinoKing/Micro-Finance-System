@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Client } from './clients';
 import type { LoanProduct } from './loanProducts';
 
@@ -267,7 +267,7 @@ export async function fetchMyReviewApplications(): Promise<{
 }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -313,7 +313,7 @@ export async function fetchUnreviewedApplicationsCount(): Promise<{
 }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -351,7 +351,7 @@ export async function createLoanApplication(
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -492,7 +492,7 @@ export async function submitApplication(
   autoAssignReviewer: boolean = false
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -565,7 +565,7 @@ export async function reviewApplication(
   reviewer_id: string
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -610,7 +610,7 @@ export async function approveApplication(
   id: string
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -695,7 +695,7 @@ export async function rejectApplication(
   rejection_reason: string
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -742,7 +742,7 @@ export async function cancelApplication(
   reason?: string
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -785,7 +785,7 @@ export async function markAsReviewed(
   id: string
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {

@@ -111,7 +111,7 @@ function getDirectionBadgeColor(direction: string): string {
     case 'outbound':
       return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
     default:
-      return 'bg-gray-100 text-gray-800';
+      return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   }
 }
 

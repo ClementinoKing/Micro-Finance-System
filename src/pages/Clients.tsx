@@ -47,11 +47,11 @@ function getStatusLabel(status: string): string {
 
 function getStatusBadgeClass(status: string): string {
   const classes: Record<string, string> = {
-    active: 'bg-green-100 text-green-800',
-    inactive: 'bg-gray-100 text-gray-800',
-    blacklisted: 'bg-red-100 text-red-800',
+    active: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+    inactive: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
+    blacklisted: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
   };
-  return classes[status] || 'bg-gray-100 text-gray-800';
+  return classes[status] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
 }
 
 export default function Clients() {

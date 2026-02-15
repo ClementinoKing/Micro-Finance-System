@@ -404,7 +404,7 @@ export default function ApplicationDetail() {
       rejected: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
       cancelled: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
     };
-    return classes[status] || 'bg-gray-100 text-gray-800';
+    return classes[status] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   };
 
   const getStatusLabel = (status: string) => {

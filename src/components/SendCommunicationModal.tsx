@@ -27,6 +27,10 @@ import { createClientCommunication } from '@/lib/clientCommunications';
 import { toast } from '@/lib/toast';
 import { supabase } from '@/lib/supabase';
 import {
+  createAmortizationStatementLink,
+  maskStatementUrlToken,
+} from '@/lib/amortizationStatements';
+import {
   EMAIL_TEMPLATES,
   getAvailableTemplates,
   getTemplate,
@@ -111,6 +115,22 @@ export function SendCommunicationModal({
       amountDue || 'MWK 0',
       loanNumber || 'N/A',
       dueDate || 'N/A',
+    ];
+  };
+
+  const getAmortizationTemplateParams = (expiryDate?: string): [string, string, string] => {
+    const clientName = formData.selectedClient
+      ? `${formData.selectedClient.first_name} ${formData.selectedClient.last_name}`.trim()
+      : '';
+    const loanNumber = selectedLoan?.loan_number || '';
+    const expiry = expiryDate
+      ? formatDate(expiryDate)
+      : 'N/A';
+
+    return [
+      clientName || 'Client',
+      loanNumber || 'N/A',
+      expiry,
     ];
   };
 
@@ -259,6 +279,8 @@ export function SendCommunicationModal({
         : selectedLoan?.next_payment_date
         ? formatDate(selectedLoan.next_payment_date)
         : '{{due_date}}',
+      statement_link: '{{statement_link}}',
+      expiry_date: '{{expiry_date}}',
       days_overdue: nextRepayment && nextRepayment.days_overdue > 0
         ? nextRepayment.days_overdue.toString()
         : selectedLoan?.days_overdue && selectedLoan.days_overdue > 0
@@ -342,6 +364,15 @@ export function SendCommunicationModal({
       newErrors.recipient_phone = 'WhatsApp number is required';
     }
 
+    if (
+      (formData.communication_type === 'whatsapp' || formData.communication_type === 'email') &&
+      formData.direction === 'outbound' &&
+      (formData.template_id === 'whatsapp_amortization_statement' || formData.template_id === 'amortization_statement') &&
+      !formData.loan_id
+    ) {
+      newErrors.loan_id = 'Loan is required for amortization statement template';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -355,21 +386,81 @@ export function SendCommunicationModal({
 
     setIsSubmitting(true);
     try {
+      let messageToStore = formData.message.trim();
+      let whatsappOptions:
+        | {
+            emailMessageOverride?: string;
+            whatsappTemplateName?: string;
+            whatsappLanguageCode?: string;
+            whatsappTemplateBodyParams?: string[];
+            whatsappTemplateButtonUrl?: string;
+          }
+        | undefined;
+
+      if (formData.direction === 'outbound') {
+        const isAmortizationTemplate =
+          formData.template_id === 'whatsapp_amortization_statement' ||
+          formData.template_id === 'amortization_statement';
+
+        if (isAmortizationTemplate) {
+          if (!formData.loan_id) {
+            toast.error('Loan is required for amortization statement template');
+            return;
+          }
+
+          const { data: linkData, error: linkError } = await createAmortizationStatementLink(formData.loan_id, 7);
+          if (linkError || !linkData) {
+            toast.error(linkError?.message || 'Failed to create statement link');
+            return;
+          }
+
+          const maskedUrl = maskStatementUrlToken(linkData.statement_url);
+          const expiryDateLabel = formatDate(linkData.expires_at);
+          const messageWithRealLink = messageToStore
+            .replace(/{{statement_link}}/g, linkData.statement_url)
+            .replace(/{{expiry_date}}/g, expiryDateLabel);
+          messageToStore = `${messageToStore
+            .replace(/{{statement_link}}/g, maskedUrl)
+            .replace(/{{expiry_date}}/g, expiryDateLabel)}\n\nSecure statement link: ${maskedUrl}\nLink expires: ${expiryDateLabel}`;
+
+          if (formData.communication_type === 'whatsapp') {
+            let buttonToken = '';
+            try {
+              const parsedStatementUrl = new URL(linkData.statement_url);
+              buttonToken = parsedStatementUrl.searchParams.get('token')?.trim() || '';
+            } catch {
+              buttonToken = '';
+            }
+
+            whatsappOptions = {
+              whatsappTemplateName: 'amortization_statement',
+              whatsappLanguageCode: 'en',
+              whatsappTemplateBodyParams: getAmortizationTemplateParams(linkData.expires_at),
+              whatsappTemplateButtonUrl: buttonToken,
+            };
+          } else {
+            whatsappOptions = {
+              emailMessageOverride: messageWithRealLink,
+            };
+          }
+        } else if (formData.communication_type === 'whatsapp') {
+          whatsappOptions = {
+            whatsappTemplateName: 'payment_reminder',
+            whatsappLanguageCode: 'en',
+            whatsappTemplateBodyParams: getPaymentReminderTemplateParams(),
+          };
+        }
+      }
+
       const { error } = await createClientCommunication(
         formData.client_id,
         formData.loan_id || null,
         formData.communication_type,
         formData.subject.trim() || null,
-        formData.message.trim(),
+        messageToStore,
         formData.direction,
         formData.communication_type === 'whatsapp' ? formData.recipient_phone.trim() : null,
-        formData.communication_type === 'whatsapp'
-          ? {
-              whatsappTemplateName: 'payment_reminder',
-              whatsappLanguageCode: 'en',
-              whatsappTemplateBodyParams: getPaymentReminderTemplateParams(),
-            }
-          : undefined
+        whatsappOptions
       );
 
       if (error) {
@@ -377,7 +468,15 @@ export function SendCommunicationModal({
         return;
       }
 
-      toast.success('Communication sent successfully');
+      if (
+        (formData.communication_type === 'whatsapp' || formData.communication_type === 'email') &&
+        (formData.template_id === 'whatsapp_amortization_statement' || formData.template_id === 'amortization_statement') &&
+        formData.direction === 'outbound'
+      ) {
+        toast.success('Amortization statement link sent successfully');
+      } else {
+        toast.success('Communication sent successfully');
+      }
       onSuccess?.();
       onClose();
     } catch (err: any) {
@@ -460,6 +559,7 @@ export function SendCommunicationModal({
                   onValueChange={(value) => {
                     const newLoanId = value === '__none__' ? '' : value;
                     setFormData(prev => ({ ...prev, loan_id: newLoanId }));
+                    setErrors(prev => ({ ...prev, loan_id: '' }));
                     // Template will be reapplied automatically via useEffect when loan changes
                   }}
                   disabled={!formData.client_id || loadingLoans || isSubmitting}
@@ -476,6 +576,9 @@ export function SendCommunicationModal({
                     ))}
                   </SelectContent>
                 </Select>
+                {errors.loan_id && (
+                  <p className="text-sm text-destructive mt-1">{errors.loan_id}</p>
+                )}
               </Field>
 
               <div className="grid grid-cols-2 gap-4">
@@ -539,6 +642,7 @@ export function SendCommunicationModal({
                     value={formData.template_id}
                     onValueChange={(value: EmailTemplateId) => {
                       handleTemplateChange(value);
+                      setErrors(prev => ({ ...prev, loan_id: '' }));
                     }}
                     disabled={isSubmitting}
                   >

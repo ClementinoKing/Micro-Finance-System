@@ -20,6 +20,7 @@ import {
   Settings,
   UserCog,
   HelpCircle,
+  ShieldCheck,
   ChevronLeft,
   ChevronRight,
   ChevronDown,
@@ -37,11 +38,11 @@ interface NavItem {
   label: string;
   path: string;
   icon: React.ComponentType<{ className?: string }>;
-  group: 'top' | 'portfolio' | 'operations' | 'finance';
+  group: 'top' | 'portfolio' | 'operations' | 'finance' | 'admin';
 }
 
 interface NavGroup {
-  id: 'portfolio' | 'operations' | 'finance';
+  id: 'portfolio' | 'operations' | 'finance' | 'admin';
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }
@@ -61,7 +62,8 @@ const navItems: NavItem[] = [
   { label: 'Reconciliation', path: '/reconciliation', icon: RefreshCw, group: 'finance' },
   { label: 'Reports', path: '/reports', icon: FileBarChart, group: 'finance' },
   { label: 'Audit Log', path: '/audit-log', icon: History, group: 'finance' },
-  { label: 'Users', path: '/admin', icon: UserCog, group: 'top' },
+  { label: 'Users', path: '/admin', icon: User, group: 'admin' },
+  { label: 'Roles', path: '/roles', icon: ShieldCheck, group: 'admin' },
   { label: 'Settings', path: '/settings', icon: Settings, group: 'top' },
   { label: 'Help', path: '/help', icon: HelpCircle, group: 'top' },
 ];
@@ -70,6 +72,7 @@ const navGroups: NavGroup[] = [
   { id: 'portfolio', label: 'Loan Portfolio', icon: FolderKanban },
   { id: 'operations', label: 'Operations', icon: Package },
   { id: 'finance', label: 'Finance & Risk', icon: BookOpen },
+  { id: 'admin', label: 'User Management', icon: UserCog },
 ];
 
 interface SidebarProps {
@@ -152,16 +155,18 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   };
 
   useEffect(() => {
-    // Check for saved theme preference or default to light mode
+    // Always default to light mode unless an explicit saved preference exists.
     const savedTheme = localStorage.getItem('theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const shouldBeDark = savedTheme === 'dark' || (!savedTheme && prefersDark);
+    const shouldBeDark = savedTheme === 'dark';
     
     setIsDark(shouldBeDark);
     if (shouldBeDark) {
       document.documentElement.classList.add('dark');
     } else {
       document.documentElement.classList.remove('dark');
+      if (!savedTheme) {
+        localStorage.setItem('theme', 'light');
+      }
     }
   }, []);
 
@@ -213,7 +218,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   return (
     <div
       className={cn(
-        'flex flex-col h-screen bg-primary border-r border-primary-foreground/20 transition-all duration-300',
+        'flex flex-col h-screen bg-primary dark:bg-[#0b111b] border-r border-primary-foreground/20 dark:border-white/10 transition-all duration-300',
         isCollapsed && !isMobile ? 'w-16' : 'w-64',
         isMobile && 'w-64'
       )}

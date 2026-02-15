@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Client } from './clients';
 import type { LoanProduct } from './loanProducts';
 import type { LoanApplication } from './loanApplications';
@@ -208,7 +208,7 @@ export async function createLoanFromApplication(
   applicationId: string
 ): Promise<{ data: Loan | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -385,7 +385,7 @@ export async function disburseLoan(
   disbursementReference?: string
 ): Promise<{ data: Loan | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -629,7 +629,7 @@ export async function approveExtension(
   extensionRequestId: string
 ): Promise<{ data: Loan | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }

@@ -134,9 +134,9 @@ export function FloatingActionButton() {
             >
               <button
                 onClick={action.onClick}
-                className="flex items-center justify-between gap-3 bg-white rounded-xl px-4 py-3 shadow-lg hover:shadow-xl transition-all min-w-[180px] hover:scale-105"
+                className="flex items-center justify-between gap-3 bg-white dark:bg-slate-900 rounded-xl px-4 py-3 shadow-lg hover:shadow-xl transition-all min-w-[180px] hover:scale-105 border border-slate-200 dark:border-slate-700"
               >
-                <span className="font-bold text-sm text-gray-900 flex-1 text-left">
+                <span className="font-bold text-sm text-gray-900 dark:text-gray-100 flex-1 text-left">
                   {action.label}
                 </span>
                 <div
@@ -173,4 +173,3 @@ export function FloatingActionButton() {
     </>
   );
 }
-

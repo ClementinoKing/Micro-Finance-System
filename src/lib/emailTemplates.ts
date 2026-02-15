@@ -4,9 +4,11 @@ export type EmailTemplateId =
   | 'loan_update'
   | 'document_request'
   | 'general_notification'
+  | 'amortization_statement'
   | 'whatsapp_payment_reminder'
   | 'whatsapp_overdue_notice'
   | 'whatsapp_general_update'
+  | 'whatsapp_amortization_statement'
   | 'custom';
 
 export type TemplateChannel = 'email' | 'whatsapp';
@@ -130,6 +132,26 @@ Best regards,
 Platinum Finance`,
     variables: ['client_name', 'notification_message'],
   },
+  amortization_statement: {
+    id: 'amortization_statement',
+    name: 'Amortization Statement',
+    description: 'Send secure amortization statement link by email',
+    channel: 'email',
+    subject: 'Your Amortization Statement - Loan {{loan_number}}',
+    message: `Dear {{client_name}},
+
+Your amortization statement for loan {{loan_number}} is ready.
+
+Please use the secure link below to view your latest amortization summary, full schedule, and download your PDF statement.
+
+{{statement_link}}
+
+This secure link expires on {{expiry_date}}.
+
+Best regards,
+Platinum Finance`,
+    variables: ['client_name', 'loan_number', 'statement_link', 'expiry_date'],
+  },
   whatsapp_payment_reminder: {
     id: 'whatsapp_payment_reminder',
     name: 'WhatsApp Payment Reminder',
@@ -156,6 +178,15 @@ Platinum Finance`,
     subject: '',
     message: `Hello {{client_name}}, {{notification_message}} - Platinum Finance.`,
     variables: ['client_name', 'notification_message'],
+  },
+  whatsapp_amortization_statement: {
+    id: 'whatsapp_amortization_statement',
+    name: 'WhatsApp Amortization Statement',
+    description: 'Send secure amortization statement link',
+    channel: 'whatsapp',
+    subject: '',
+    message: `Hello {{client_name}}, your amortization statement for loan {{loan_number}} is ready. Use the secure link button to view and download your latest schedule. This link expires on {{expiry_date}}.`,
+    variables: ['client_name', 'loan_number', 'expiry_date'],
   },
   custom: {
     id: 'custom',

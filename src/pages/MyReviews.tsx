@@ -23,17 +23,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  ChevronLeft,
-  ChevronRight,
-} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   fetchMyReviewApplications,
   type LoanApplicationWithRelations,
 } from '@/lib/loanApplications';
 import { PageLoader } from '@/components/ui/PageLoader';
-import { Button } from '@/components/ui/button';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 type FilterStatus = 'all' | 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
 type ReviewStatusFilter = 'all' | 'reviewed' | 'needs_review';
@@ -70,7 +66,7 @@ function getStatusBadgeColor(status: string): string {
     case 'cancelled':
       return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
     default:
-      return 'bg-gray-100 text-gray-800';
+      return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   }
 }
 
@@ -137,8 +133,8 @@ export default function MyReviews() {
       } else {
         setApplications(appsResult.data || []);
       }
-    } catch (err: any) {
-      setError(err.message || 'An error occurred');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred');
       setApplications([]);
     } finally {
       setLoading(false);
@@ -353,38 +349,14 @@ export default function MyReviews() {
               </div>
 
               {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm text-muted-foreground">
-                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
-                    {Math.min(currentPage * itemsPerPage, filteredApplications.length)} of{' '}
-                    {filteredApplications.length} applications
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                      disabled={currentPage === 1}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <div className="text-sm">
-                      Page {currentPage} of {totalPages}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                      disabled={currentPage === totalPages}
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={filteredApplications.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                className="mt-4 flex items-center justify-between"
+              />
             </>
           )}
         </CardContent>

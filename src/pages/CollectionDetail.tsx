@@ -63,7 +63,7 @@ function getStatusBadgeColor(status: string, isPersistedResolved: boolean = fals
         ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
         : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
     default:
-      return 'bg-gray-100 text-gray-800';
+      return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   }
 }
 
@@ -423,11 +423,11 @@ export default function CollectionDetail() {
                         <span
                           className={cn(
                             'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium',
-                            schedule.status === 'paid' && 'bg-green-100 text-green-700',
-                            schedule.status === 'overdue' && 'bg-red-100 text-red-700',
-                            schedule.status === 'partial' && 'bg-orange-100 text-orange-700',
-                            schedule.status === 'pending' && 'bg-yellow-100 text-yellow-700',
-                            schedule.status === 'skipped' && 'bg-gray-100 text-gray-700'
+                            schedule.status === 'paid' && 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200',
+                            schedule.status === 'overdue' && 'bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-200',
+                            schedule.status === 'partial' && 'bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-200',
+                            schedule.status === 'pending' && 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-200',
+                            schedule.status === 'skipped' && 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200'
                           )}
                         >
                           {schedule.status}

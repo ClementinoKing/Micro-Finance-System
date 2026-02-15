@@ -31,8 +31,6 @@ import {
 import {
   Eye,
   Download,
-  ChevronLeft,
-  ChevronRight,
   ArrowUpDown,
   X,
   RefreshCw,
@@ -48,6 +46,7 @@ import {
   fetchPaymentReconciliations,
   type PaymentReconciliation,
 } from '@/lib/paymentReconciliation';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 type FilterStatus = 'all' | PaymentReconciliation['status'];
 
@@ -82,7 +81,7 @@ function getStatusBadgeColor(status: PaymentReconciliation['status']): string {
     case 'unmatched':
       return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
     default:
-      return 'bg-gray-100 text-gray-800';
+      return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   }
 }
 
@@ -138,8 +137,8 @@ export default function Reconciliation() {
       } else {
         setReconciliations(data || []);
       }
-    } catch (err: any) {
-      setError(err.message || 'An error occurred');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred');
       setReconciliations([]);
     } finally {
       setLoading(false);
@@ -179,8 +178,8 @@ export default function Reconciliation() {
     }
 
     return [...filteredReconciliations].sort((a, b) => {
-      let aValue: any = a[sortConfig.key as keyof PaymentReconciliation];
-      let bValue: any = b[sortConfig.key as keyof PaymentReconciliation];
+      const aValue: unknown = a[sortConfig.key as keyof PaymentReconciliation];
+      const bValue: unknown = b[sortConfig.key as keyof PaymentReconciliation];
 
       if (aValue === null || aValue === undefined) return 1;
       if (bValue === null || bValue === undefined) return -1;
@@ -196,7 +195,10 @@ export default function Reconciliation() {
       }
 
       // Handle dates
-      if (aValue instanceof Date || typeof aValue === 'string') {
+      const isDateLike =
+        (value: unknown): value is string | number | Date =>
+          value instanceof Date || typeof value === 'string' || typeof value === 'number';
+      if (isDateLike(aValue) && isDateLike(bValue)) {
         const aDate = new Date(aValue).getTime();
         const bDate = new Date(bValue).getTime();
         const comparison = aDate - bDate;
@@ -463,38 +465,14 @@ export default function Reconciliation() {
               </Table>
 
               {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm text-muted-foreground">
-                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
-                    {Math.min(currentPage * itemsPerPage, sortedReconciliations.length)} of{' '}
-                    {sortedReconciliations.length} records
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                      disabled={currentPage === 1}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <div className="text-sm">
-                      Page {currentPage} of {totalPages}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                      disabled={currentPage === totalPages}
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={sortedReconciliations.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                className="mt-4 flex items-center justify-between"
+              />
             </>
           )}
         </CardContent>
@@ -622,4 +600,3 @@ export default function Reconciliation() {
     </div>
   );
 }
-

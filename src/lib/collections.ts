@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { CollectionItem } from '@/data/mockCollectionsData';
 import type { RepaymentSchedule } from './repaymentSchedules';
 import type { Loan } from './loans';
@@ -520,7 +520,7 @@ export async function createClientCommunication(
   direction: 'inbound' | 'outbound'
 ): Promise<{ data: any | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }

@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { User } from './users';
 
 export interface LoanNotice {
@@ -106,7 +106,7 @@ export async function createNotice(
   data: CreateNoticeData
 ): Promise<{ data: LoanNotice | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -143,7 +143,7 @@ export async function updateNoticeDelivery(
   data: UpdateNoticeDeliveryData
 ): Promise<{ data: LoanNotice | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {

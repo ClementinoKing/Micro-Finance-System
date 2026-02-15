@@ -1,9 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Card,
   CardContent,
 } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Table,
@@ -13,11 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Search,
-} from 'lucide-react';
+import { Search } from 'lucide-react';
 import {
   fetchAuditLogs,
   formatAuditDate,
@@ -26,6 +21,7 @@ import {
   type AuditLogFilters,
 } from '@/lib/auditLogs';
 import { PageLoader } from '@/components/ui/PageLoader';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 export default function AuditLogs() {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -40,12 +36,7 @@ export default function AuditLogs() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 25;
 
-  // Fetch audit logs
-  useEffect(() => {
-    loadAuditLogs();
-  }, [currentPage, searchQuery]);
-
-  const loadAuditLogs = async () => {
+  const loadAuditLogs = useCallback(async () => {
     setLoading(true);
     setError(null);
 
@@ -73,14 +64,17 @@ export default function AuditLogs() {
       setTotalCount(count || 0);
     }
     setLoading(false);
-  };
+  }, [currentPage, searchQuery]);
+
+  // Fetch audit logs
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      void loadAuditLogs();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [loadAuditLogs]);
 
   const totalPages = Math.ceil(totalCount / itemsPerPage);
-
-  // Reset to first page when search changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery]);
 
   if (loading && auditLogs.length === 0) {
     return (
@@ -118,7 +112,10 @@ export default function AuditLogs() {
         <Input
           placeholder="Search by action..."
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setCurrentPage(1);
+          }}
           className="pl-10"
         />
       </div>
@@ -163,7 +160,7 @@ export default function AuditLogs() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-blue-100 text-blue-800">
+                        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
                           {getActionLabel(log.action)}
                         </span>
                       </TableCell>
@@ -187,38 +184,16 @@ export default function AuditLogs() {
           </div>
 
           {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between gap-4 p-4 border-t">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">
-                  Page {currentPage} of {totalPages} ({totalCount} total)
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() =>
-                    setCurrentPage((p) => Math.min(totalPages, p + 1))
-                  }
-                  disabled={currentPage === totalPages}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          )}
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={totalCount}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            className="p-4 border-t"
+          />
         </CardContent>
       </Card>
     </div>
   );
 }
-

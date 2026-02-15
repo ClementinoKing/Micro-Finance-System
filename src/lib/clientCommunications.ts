@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import { sendCommunicationEmail } from './emailService';
 
 function normalizeErrorValue(value: unknown): string | null {
@@ -126,10 +126,12 @@ export interface ClientCommunicationWithRelations extends ClientCommunication {
   created_by_user_name: string | null;
 }
 
-interface CreateCommunicationOptions {
+export interface CreateCommunicationOptions {
+  emailMessageOverride?: string;
   whatsappTemplateName?: string;
   whatsappLanguageCode?: string;
   whatsappTemplateBodyParams?: string[];
+  whatsappTemplateButtonUrl?: string;
 }
 
 /**
@@ -345,7 +347,7 @@ export async function createClientCommunication(
   options?: CreateCommunicationOptions
 ): Promise<{ data: ClientCommunication | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -419,17 +421,37 @@ export async function createClientCommunication(
                 clientData.email,
                 recipientName,
                 subject || 'Message from Platinum Finance',
-                message,
+                options?.emailMessageOverride || message,
                 loanNumber ?? undefined,
                 loanId ?? undefined,
                 data.id
               );
 
               if (emailError) {
+                const detailedMessage = await extractFunctionErrorMessage(
+                  emailError,
+                  'Failed to send email'
+                );
                 console.error('Failed to send email:', emailError);
+                return {
+                  data: null,
+                  error: {
+                    message: detailedMessage,
+                  },
+                };
               }
             } catch (emailErr) {
               console.error('Error sending email:', emailErr);
+              const detailedMessage = await extractFunctionErrorMessage(
+                emailErr,
+                'Error sending email'
+              );
+              return {
+                data: null,
+                error: {
+                  message: detailedMessage,
+                },
+              };
             }
           } else if (communicationType === 'sms' || communicationType === 'whatsapp') {
             const recipientPhone = recipientPhoneOverride?.trim() || clientData.main_phone;
@@ -463,6 +485,10 @@ export async function createClientCommunication(
                 whatsapp_template_body_params:
                   communicationType === 'whatsapp'
                     ? options?.whatsappTemplateBodyParams
+                    : undefined,
+                whatsapp_template_button_url:
+                  communicationType === 'whatsapp'
+                    ? options?.whatsappTemplateButtonUrl
                     : undefined,
               });
 

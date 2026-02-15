@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 
 export interface Collateral {
   id: string;
@@ -88,7 +88,7 @@ export async function createCollateral(
   data: CreateCollateralData
 ): Promise<{ data: Collateral | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -124,7 +124,7 @@ export async function createCollaterals(
   collaterals: Omit<CreateCollateralData, 'application_id'>[]
 ): Promise<{ data: Collateral[] | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -162,7 +162,7 @@ export async function updateCollateral(
   data: UpdateCollateralData
 ): Promise<{ data: Collateral | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -199,7 +199,7 @@ export async function endorseCollateral(
   endorsementDate?: string
 ): Promise<{ data: Collateral | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -238,7 +238,7 @@ export async function deleteCollateral(
   id: string
 ): Promise<{ error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {

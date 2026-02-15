@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Loan } from './loans';
 import type { User } from './users';
 import { createRepaymentJournal } from './financialJournal';
@@ -245,7 +245,7 @@ export async function createRepayment(
 ): Promise<{ data: Repayment | null; error: any }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {
@@ -287,7 +287,7 @@ export async function processRepayment(
   repaymentData: CreateRepaymentData
 ): Promise<{ data: Repayment | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -415,7 +415,7 @@ export async function confirmRepayment(
 ): Promise<{ data: Repayment | null; error: any }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
       return {

@@ -6,16 +6,14 @@ interface CreateUserPayload {
   name: string;
   email: string;
   password: string;
-  role: 'admin' | 'credit_officer';
-  credit_officer_loan_type?: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null;
+  role_id: string;
   status: 'active' | 'inactive' | 'suspended';
 }
 
 interface UpdateUserPayload {
   id: string;
   name?: string;
-  role?: 'admin' | 'credit_officer';
-  credit_officer_loan_type?: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null;
+  role_id?: string;
   status?: 'active' | 'inactive' | 'suspended';
 }
 
@@ -96,8 +94,19 @@ serve(async (req) => {
 
     if (action === 'create') {
       const payload = body?.payload as CreateUserPayload;
-      if (!payload?.email || !payload?.password || !payload?.name || !payload?.role || !payload?.status) {
+      if (!payload?.email || !payload?.password || !payload?.name || !payload?.role_id || !payload?.status) {
         return jsonResponse({ error: 'Missing required user fields' }, 400);
+      }
+
+      const { data: selectedRole, error: selectedRoleError } = await adminClient
+        .from('roles')
+        .select('id, app_role, loan_type, status')
+        .eq('id', payload.role_id)
+        .is('deleted_at', null)
+        .single();
+
+      if (selectedRoleError || !selectedRole || selectedRole.status !== 'active') {
+        return jsonResponse({ error: 'Invalid role selected' }, 400);
       }
 
       const { data: authUserData, error: createAuthError } = await adminClient.auth.admin.createUser({
@@ -116,8 +125,12 @@ serve(async (req) => {
           id: authUserData.user.id,
           name: payload.name,
           email: payload.email,
-          role: payload.role,
-          credit_officer_loan_type: payload.credit_officer_loan_type || null,
+          role_id: payload.role_id,
+          role: selectedRole.app_role === 'credit_officer' ? 'credit_officer' : 'admin',
+          credit_officer_loan_type:
+            selectedRole.app_role === 'credit_officer'
+              ? selectedRole.loan_type || null
+              : null,
           status: payload.status,
         })
         .select()
@@ -137,12 +150,37 @@ serve(async (req) => {
         return jsonResponse({ error: 'User id is required' }, 400);
       }
 
+      let resolvedRoleId: string | undefined;
+      let resolvedRole: 'admin' | 'credit_officer' | undefined;
+      let resolvedLoanType: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null | undefined;
+
+      if (payload.role_id) {
+        const { data: selectedRole, error: selectedRoleError } = await adminClient
+          .from('roles')
+          .select('id, app_role, loan_type, status')
+          .eq('id', payload.role_id)
+          .is('deleted_at', null)
+          .single();
+
+        if (selectedRoleError || !selectedRole || selectedRole.status !== 'active') {
+          return jsonResponse({ error: 'Invalid role selected' }, 400);
+        }
+
+        resolvedRoleId = selectedRole.id;
+        resolvedRole = selectedRole.app_role === 'credit_officer' ? 'credit_officer' : 'admin';
+        resolvedLoanType =
+          selectedRole.app_role === 'credit_officer'
+            ? selectedRole.loan_type || null
+            : null;
+      }
+
       const { data, error } = await adminClient
         .from('users')
         .update({
           name: payload.name,
-          role: payload.role,
-          credit_officer_loan_type: payload.credit_officer_loan_type,
+          role_id: resolvedRoleId,
+          role: resolvedRole,
+          credit_officer_loan_type: resolvedLoanType,
           status: payload.status,
           updated_at: new Date().toISOString(),
         })
@@ -179,4 +217,3 @@ serve(async (req) => {
     return jsonResponse({ error: error?.message || 'Request failed' }, 500);
   }
 });
-

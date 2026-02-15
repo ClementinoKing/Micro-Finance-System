@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import { compressFile, isImageFile, getCompressionStats } from './fileCompression';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -51,7 +51,7 @@ export async function uploadClientDocument(
   applicationId?: string | null
 ): Promise<{ data: Document | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -169,7 +169,7 @@ export async function uploadApplicationDocument(
   expiryDate?: string | null
 ): Promise<{ data: Document | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -266,7 +266,7 @@ export async function uploadLoanDocument(
   applicationId?: string | null
 ): Promise<{ data: Document | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }

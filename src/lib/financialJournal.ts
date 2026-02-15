@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 
 export interface FinancialJournal {
   id: string;
@@ -64,7 +64,7 @@ export async function createDisbursementJournal(
   status: 'draft' | 'posted' = 'draft'
 ): Promise<{ data: FinancialJournal | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -141,7 +141,7 @@ export async function createRepaymentJournal(
   penaltyAmount: number = 0
 ): Promise<{ data: FinancialJournal | null; error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
     }
@@ -231,7 +231,7 @@ export async function postJournal(
   journalId: string
 ): Promise<{ error: any }> {
   try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { error: { message: 'User not authenticated' } };
     }

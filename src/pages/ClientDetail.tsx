@@ -199,7 +199,7 @@ export default function ClientDetail() {
       inactive: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
       blacklisted: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
     };
-    return classes[status] || 'bg-gray-100 text-gray-800';
+    return classes[status] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   };
 
   const getStatusLabel = (status: string) => {
@@ -849,10 +849,10 @@ export default function ClientDetail() {
                           <TableCell>
                             <span className={cn(
                               'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium',
-                              loan.status === 'active' ? 'bg-green-100 text-green-800' :
-                              loan.status === 'completed' ? 'bg-blue-100 text-blue-800' :
-                              loan.status === 'defaulted' ? 'bg-red-100 text-red-800' :
-                              'bg-gray-100 text-gray-800'
+                              loan.status === 'active' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' :
+                              loan.status === 'completed' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200' :
+                              loan.status === 'defaulted' ? 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200' :
+                              'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
                             )}>
                               {loan.status.charAt(0).toUpperCase() + loan.status.slice(1).replace('_', ' ')}
                             </span>
@@ -939,10 +939,10 @@ export default function ClientDetail() {
                           <TableCell>
                             <span className={cn(
                               'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium',
-                              application.status === 'approved' ? 'bg-green-100 text-green-800' :
-                              application.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                              application.status === 'under_review' ? 'bg-yellow-100 text-yellow-800' :
-                              'bg-gray-100 text-gray-800'
+                              application.status === 'approved' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200' :
+                              application.status === 'rejected' ? 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200' :
+                              application.status === 'under_review' ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200' :
+                              'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
                             )}>
                               {application.status.charAt(0).toUpperCase() + application.status.slice(1).replace('_', ' ')}
                             </span>

@@ -59,7 +59,7 @@ function getStatusBadgeColor(status: string): string {
     case 'skipped':
       return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
     default:
-      return 'bg-gray-100 text-gray-800';
+      return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   }
 }
 

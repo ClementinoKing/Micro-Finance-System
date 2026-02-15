@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 
 export interface Client {
   id: string;
@@ -140,7 +140,7 @@ export async function fetchClient(id: string): Promise<{ data: Client | null; er
 export async function createClient(clientData: CreateClientData): Promise<{ data: Client | null; error: any }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     
     if (userError || !user) {
       return {
@@ -181,7 +181,7 @@ export async function updateClient(
 ): Promise<{ data: Client | null; error: any }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     
     if (userError || !user) {
       return {
@@ -270,7 +270,7 @@ export async function updateClient(
 export async function deleteClient(id: string): Promise<{ error: any }> {
   try {
     // Get the current authenticated user
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const { user, error: userError } = await getCurrentUserNetworkAware();
     
     if (userError || !user) {
       return {

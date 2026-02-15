@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'credit_officer';
+export type UserRole = 'super_admin' | 'admin' | 'credit_officer';
 
 /**
  * Check if user has a specific role
@@ -23,14 +23,14 @@ export function canAccessRoute(userRole: UserRole | null | undefined, route: str
   if (!userRole) return false;
 
   // Admin-only routes
-  const adminOnlyRoutes = ['/admin', '/audit-log'];
+  const adminOnlyRoutes = ['/admin', '/roles', '/audit-log'];
   if (adminOnlyRoutes.includes(route)) {
-    return userRole === 'admin';
+    return userRole === 'admin' || userRole === 'super_admin';
   }
 
   // Credit officer and admin can access all routes except admin-only ones
-  if (userRole === 'credit_officer' || userRole === 'admin') {
-    return !adminOnlyRoutes.includes(route) || userRole === 'admin';
+  if (userRole === 'credit_officer' || userRole === 'admin' || userRole === 'super_admin') {
+    return !adminOnlyRoutes.includes(route) || userRole === 'admin' || userRole === 'super_admin';
   }
 
   return false;
@@ -61,13 +61,14 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/communications',
       '/settings',
       '/admin',
+      '/roles',
       '/audit-log',
       '/help',
     ];
   }
 
   // Admin can access all routes
-  if (userRole === 'admin') {
+  if (userRole === 'admin' || userRole === 'super_admin') {
     return [
       '/dashboard',
       '/applications',
@@ -84,6 +85,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/communications',
       '/settings',
       '/admin',
+      '/roles',
       '/audit-log',
       '/help',
     ];
@@ -165,4 +167,3 @@ export function getAccessibleDashboardSections(
     showAlerts: false,
   };
 }
-

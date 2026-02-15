@@ -1,25 +1,17 @@
 import { useState, useMemo, useEffect } from 'react';
-import {
-  Card,
-  CardContent,
-} from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { Badge } from '@/components/ui/badge';
 import {
   Plus,
   Edit,
   Trash2,
-  ChevronLeft,
-  ChevronRight,
   Search,
+  Sparkles,
+  ShieldCheck,
+  Mail,
+  UserCircle2,
 } from 'lucide-react';
 import {
   fetchUsers,
@@ -34,13 +26,53 @@ import { UserFormModal } from '@/components/UserFormModal';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
+import { TablePagination } from '@/components/ui/TablePagination';
+import { upsertRolePermissions } from '@/lib/permissions';
+import { cn } from '@/lib/utils';
 
 function getRoleLabel(role: string): string {
   const labels: Record<string, string> = {
+    super_admin: 'Super Admin',
     admin: 'Admin',
     credit_officer: 'Credit Officer',
   };
   return labels[role] || role;
+}
+
+function getSpecializationLabel(type: User['credit_officer_loan_type']): string {
+  if (!type) return '-';
+  if (type === 'contract') return 'Private';
+  if (type === 'private_employee') return 'Private Employee';
+  return type.charAt(0).toUpperCase() + type.slice(1);
+}
+
+function getRoleTheme(user: User) {
+  const roleType = user.role_info?.app_role || user.role;
+
+  if (roleType === 'super_admin') {
+    return {
+      border: 'border-emerald-200 dark:border-emerald-900',
+      iconBg: 'bg-emerald-100 dark:bg-emerald-900/60',
+      iconColor: 'text-emerald-700 dark:text-emerald-300',
+      chip: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900',
+    };
+  }
+
+  if (roleType === 'admin') {
+    return {
+      border: 'border-blue-200 dark:border-blue-900',
+      iconBg: 'bg-blue-100 dark:bg-blue-900/60',
+      iconColor: 'text-blue-700 dark:text-blue-300',
+      chip: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900',
+    };
+  }
+
+  return {
+    border: 'border-amber-200 dark:border-amber-900',
+    iconBg: 'bg-amber-100 dark:bg-amber-900/60',
+    iconColor: 'text-amber-700 dark:text-amber-300',
+    chip: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900',
+  };
 }
 
 export default function Users() {
@@ -48,21 +80,17 @@ export default function Users() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filter state
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
-  // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
 
-  // Fetch users
   useEffect(() => {
     loadUsers();
   }, []);
@@ -80,25 +108,17 @@ export default function Users() {
     setLoading(false);
   };
 
-  // Filter users
   const filteredUsers = useMemo(() => {
-    // Search query
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
-      return users.filter(
-        (user) =>
-          user.name.toLowerCase().includes(query) ||
-          user.email.toLowerCase().includes(query)
-      );
+      return users.filter((user) => user.name.toLowerCase().includes(query) || user.email.toLowerCase().includes(query));
     }
 
     return users;
   }, [users, searchQuery]);
 
-  // Use filtered users directly (no sorting for now)
   const sortedUsers = filteredUsers;
 
-  // Paginate users
   const paginatedUsers = useMemo(() => {
     const startIndex = (currentPage - 1) * itemsPerPage;
     const endIndex = startIndex + itemsPerPage;
@@ -107,19 +127,16 @@ export default function Users() {
 
   const totalPages = Math.ceil(sortedUsers.length / itemsPerPage);
 
-  // Handle create
   const handleCreate = () => {
     setEditingUser(null);
     setIsModalOpen(true);
   };
 
-  // Handle edit
   const handleEdit = (user: User) => {
     setEditingUser(user);
     setIsModalOpen(true);
   };
 
-  // Handle delete
   const handleDelete = (id: string) => {
     setDeletingUserId(id);
     setIsDeleteModalOpen(true);
@@ -138,10 +155,7 @@ export default function Users() {
     }
   };
 
-  // Handle form submit
-  const handleFormSubmit = async (
-    data: CreateUserData | UpdateUserData
-  ) => {
+  const handleFormSubmit = async (data: CreateUserData | UpdateUserData) => {
     setIsSubmitting(true);
     try {
       if (editingUser) {
@@ -149,26 +163,42 @@ export default function Users() {
         if (error) {
           throw new Error(error.message || 'Failed to update user');
         }
+        if ((data as UpdateUserData).role_id && (data as UpdateUserData).role_permission_ids) {
+          const { error: permissionError } = await upsertRolePermissions(
+            (data as UpdateUserData).role_id as string,
+            (data as UpdateUserData).role_permission_ids || []
+          );
+          if (permissionError) {
+            throw new Error((permissionError as { message?: string })?.message || 'Failed to map role permissions');
+          }
+        }
         toast.success('User updated successfully');
       } else {
         const { error } = await createUser(data as CreateUserData);
         if (error) {
           throw new Error(error.message || 'Failed to create user');
         }
+        if ((data as CreateUserData).role_id && (data as CreateUserData).role_permission_ids) {
+          const { error: permissionError } = await upsertRolePermissions(
+            (data as CreateUserData).role_id,
+            (data as CreateUserData).role_permission_ids || []
+          );
+          if (permissionError) {
+            throw new Error((permissionError as { message?: string })?.message || 'Failed to map role permissions');
+          }
+        }
         toast.success('User created successfully');
       }
       await loadUsers();
       setIsModalOpen(false);
       setEditingUser(null);
-    } catch (err: any) {
-      toast.error(err.message || 'An error occurred');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'An error occurred');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-
-  // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery]);
@@ -183,21 +213,32 @@ export default function Users() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-            Users & Roles
-          </h1>
-          <p className="text-sm md:text-base text-muted-foreground mt-1">
-            Manage system users and their roles
-          </p>
-        </div>
-        <Button onClick={handleCreate}>
-          <Plus className="h-4 w-4 mr-2" />
-          Add User
-        </Button>
-      </div>
+      <Card className="overflow-hidden border-slate-200 dark:border-slate-700">
+        <CardContent className="p-0">
+          <div className="relative">
+            <div className="absolute inset-0 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900" />
+            <div className="absolute right-0 top-0 h-full w-1/2 bg-[radial-gradient(circle_at_top_right,rgba(59,130,246,0.28),transparent_55%)]" />
+            <div className="relative p-6 md:p-7 text-white">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div>
+                  <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Access Directory
+                  </div>
+                  <h1 className="mt-3 text-2xl md:text-3xl font-semibold tracking-tight">Users & Roles</h1>
+                  <p className="mt-2 text-sm text-slate-200 max-w-xl">
+                    Manage user accounts, role assignment, status, and specialization from one workspace.
+                  </p>
+                </div>
+                <Button onClick={handleCreate} className="bg-white text-slate-900 hover:bg-slate-100 shadow-sm dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200">
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add User
+                </Button>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {error && (
         <Card className="border-destructive">
@@ -207,119 +248,125 @@ export default function Users() {
         </Card>
       )}
 
-      {/* Search Bar */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input
-          placeholder="Search users..."
+          placeholder="Search by name or email..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="pl-10"
+          className="pl-10 h-11 border-slate-200 focus-visible:ring-slate-400 dark:border-slate-700 dark:focus-visible:ring-slate-500"
         />
       </div>
 
-      {/* Table */}
       <Card>
-        <CardContent className="p-0">
-          <div className="rounded-md border overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Loan Type</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paginatedUsers.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={5}
-                      className="text-center py-8 text-muted-foreground"
-                    >
-                      No users found
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  paginatedUsers.map((user) => (
-                    <TableRow key={user.id}>
-                      <TableCell className="font-medium">
-                        {user.name}
-                      </TableCell>
-                      <TableCell>{user.email}</TableCell>
-                      <TableCell>
-                        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-800">
-                          {getRoleLabel(user.role)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {user.credit_officer_loan_type || '-'}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-end gap-2">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleEdit(user)}
-                            title="Edit"
-                            className="text-green-600 hover:text-green-700 hover:bg-green-50"
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDelete(user.id)}
-                            title="Delete"
-                            className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
+        <CardContent className="p-4 md:p-5">
+          {paginatedUsers.length === 0 ? (
+            <Card className="border-dashed border-slate-300 dark:border-slate-700">
+              <CardContent className="py-12 text-center">
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800">
+                  <Search className="h-5 w-5 text-slate-500 dark:text-slate-300" />
+                </div>
+                <p className="font-medium">No users found</p>
+                <p className="text-sm text-muted-foreground mt-1">Try another search term or add a new user.</p>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+              {paginatedUsers.map((user) => {
+                const theme = getRoleTheme(user);
+                const roleLabel = user.role_info?.name || getRoleLabel(user.role);
+                const specialization = getSpecializationLabel(user.role_info?.loan_type || user.credit_officer_loan_type);
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between gap-4 p-4 border-t">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">
-                  Page {currentPage} of {totalPages}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() =>
-                    setCurrentPage((p) => Math.min(totalPages, p + 1))
-                  }
-                  disabled={currentPage === totalPages}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
+                return (
+                  <Card key={user.id} className={cn('overflow-hidden transition-shadow hover:shadow-md', theme.border)}>
+                    <CardContent className="p-0">
+                      <div className="border-b bg-slate-50/70 dark:bg-slate-900/40 px-4 py-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className={cn('rounded-lg p-2', theme.iconBg)}>
+                              <UserCircle2 className={cn('h-4 w-4', theme.iconColor)} />
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className="font-semibold text-sm truncate">{user.name}</h3>
+                              <p className="mt-1 text-xs text-muted-foreground flex items-center gap-1.5 truncate">
+                                <Mail className="h-3 w-3 shrink-0" />
+                                <span className="truncate">{user.email}</span>
+                              </p>
+                            </div>
+                          </div>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              user.status === 'active'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900'
+                                : user.status === 'suspended'
+                                  ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                            )}
+                          >
+                            {user.status}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <div className="p-4 space-y-3">
+                        <div className="flex items-center justify-between text-sm gap-2">
+                          <span className="text-muted-foreground">Role</span>
+                          <Badge variant="outline" className={cn('max-w-[65%] truncate', theme.chip)}>
+                            {roleLabel}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center justify-between text-sm gap-2">
+                          <span className="text-muted-foreground">Specialization</span>
+                          <span className="font-medium text-right truncate">{specialization}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-sm gap-2">
+                          <span className="text-muted-foreground inline-flex items-center gap-1">
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            User ID
+                          </span>
+                          <span className="font-mono text-xs text-slate-600 dark:text-slate-300 truncate max-w-[65%]">{user.id.slice(0, 8)}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1.5 border-t bg-slate-50/60 dark:bg-slate-900/30 px-3 py-2.5">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleEdit(user)}
+                          title="Edit"
+                          className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                        >
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleDelete(user.id)}
+                          title="Delete"
+                          className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
             </div>
           )}
+
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={sortedUsers.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            className="p-4 border-t mt-4"
+          />
         </CardContent>
       </Card>
 
-      {/* User Form Modal */}
       <UserFormModal
         isOpen={isModalOpen}
         onClose={() => {
@@ -331,7 +378,6 @@ export default function Users() {
         isLoading={isSubmitting}
       />
 
-      {/* Delete Confirmation Modal */}
       <ConfirmModal
         isOpen={isDeleteModalOpen}
         onClose={() => {
@@ -348,4 +394,3 @@ export default function Users() {
     </div>
   );
 }
-

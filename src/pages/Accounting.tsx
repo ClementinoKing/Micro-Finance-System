@@ -31,8 +31,6 @@ import {
 import {
   Eye,
   Download,
-  ChevronLeft,
-  ChevronRight,
   ArrowUpDown,
   X,
   CheckCircle,
@@ -42,6 +40,7 @@ import {
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { fetchAllJournals, fetchJournalEntries, type FinancialJournal, type FinancialJournalEntry } from '@/lib/financialJournal';
+import { TablePagination } from '@/components/ui/TablePagination';
 
 type FilterJournalType = 'all' | FinancialJournal['journal_type'];
 type FilterPosted = 'all' | 'posted' | 'unposted';
@@ -89,9 +88,9 @@ function getJournalTypeBadgeColor(type: string): string {
     reversal: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
     commission: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
     settlement: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200',
-    other: 'bg-gray-100 text-gray-800',
+    other: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
   };
-  return colors[type] || 'bg-gray-100 text-gray-800';
+  return colors[type] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
 }
 
 export default function Accounting() {
@@ -132,8 +131,8 @@ export default function Accounting() {
       } else {
         setEntries(data || []);
       }
-    } catch (err: any) {
-      setError(err.message || 'An error occurred');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred');
       setEntries([]);
     } finally {
       setLoading(false);
@@ -176,8 +175,8 @@ export default function Accounting() {
     if (!sortConfig) return filteredEntries;
 
     return [...filteredEntries].sort((a, b) => {
-      let aValue: any = a[sortConfig.key as keyof FinancialJournal];
-      let bValue: any = b[sortConfig.key as keyof FinancialJournal];
+      const aValue: unknown = a[sortConfig.key as keyof FinancialJournal];
+      const bValue: unknown = b[sortConfig.key as keyof FinancialJournal];
 
       if (aValue === null || aValue === undefined) return 1;
       if (bValue === null || bValue === undefined) return -1;
@@ -262,7 +261,7 @@ export default function Accounting() {
     if (sortConfig) {
       setCurrentPage(1);
     }
-  }, [sortConfig?.key, sortConfig?.direction]);
+  }, [sortConfig]);
 
   if (loading) {
     return (
@@ -464,38 +463,14 @@ export default function Accounting() {
               </Table>
 
               {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm text-muted-foreground">
-                    Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
-                    {Math.min(currentPage * itemsPerPage, sortedEntries.length)} of{' '}
-                    {sortedEntries.length} entries
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                      disabled={currentPage === 1}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <div className="text-sm">
-                      Page {currentPage} of {totalPages}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                      disabled={currentPage === totalPages}
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={sortedEntries.length}
+                itemsPerPage={itemsPerPage}
+                onPageChange={setCurrentPage}
+                className="mt-4 flex items-center justify-between"
+              />
             </>
           )}
         </CardContent>

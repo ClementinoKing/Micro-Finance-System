@@ -18,7 +18,7 @@ const WHATSAPP_ACCESS_TOKEN = Deno.env.get('WHATSAPP_ACCESS_TOKEN') || '';
 const WHATSAPP_PHONE_NUMBER_ID = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '';
 const WHATSAPP_API_VERSION = Deno.env.get('WHATSAPP_API_VERSION') || 'v24.0';
 const WHATSAPP_DEFAULT_LANGUAGE_CODE = Deno.env.get('WHATSAPP_DEFAULT_LANGUAGE_CODE') || 'en';
-const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@paliponse.com';
+const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
 
 interface CommunicationRequest {
@@ -34,6 +34,7 @@ interface CommunicationRequest {
   whatsapp_template_name?: string;
   whatsapp_language_code?: string;
   whatsapp_template_body_params?: string[];
+  whatsapp_template_button_url?: string;
 }
 
 const corsHeaders = {
@@ -62,6 +63,31 @@ function normalizeWhatsAppRecipient(phone: string): string {
   }
 
   return digits;
+}
+
+function normalizeTemplateButtonParam(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+
+  // For dynamic URL buttons, Meta expects the variable segment (e.g., token), not the full URL.
+  // Support both legacy full URL input and direct token input.
+  if (!trimmed.includes('://')) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const token = parsed.searchParams.get('token')?.trim();
+    return token || trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+function normalizeGraphApiVersion(version: string): string {
+  const cleaned = String(version || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return 'v24.0';
+  return cleaned.startsWith('v') ? cleaned : `v${cleaned}`;
 }
 
 serve(async (req) => {
@@ -251,6 +277,10 @@ serve(async (req) => {
             return normalized.length > 0 ? normalized : 'N/A';
           })
         : [];
+      const buttonUrl = typeof communication.whatsapp_template_button_url === 'string'
+        ? communication.whatsapp_template_button_url.trim()
+        : '';
+      const buttonParam = buttonUrl ? normalizeTemplateButtonParam(buttonUrl) : '';
 
       let whatsappPayload: Record<string, unknown>;
       if (templateName === 'payment_reminder') {
@@ -291,6 +321,52 @@ serve(async (req) => {
             ],
           },
         };
+      } else if (templateName === 'amortization_statement') {
+        // Keep amortization template payload strict and aligned with approved named placeholders.
+        whatsappPayload = {
+          messaging_product: 'whatsapp',
+          to: toPhone,
+          type: 'template',
+          template: {
+            name: 'amortization_statement',
+            language: { code: communication.whatsapp_language_code || 'en' },
+            components: [
+              {
+                type: 'body',
+                parameters: [
+                  {
+                    type: 'text',
+                    parameter_name: 'client_name',
+                    text: templateBodyParams[0] || communication.recipient_name || 'Client',
+                  },
+                  {
+                    type: 'text',
+                    parameter_name: 'loan_number',
+                    text: templateBodyParams[1] || 'N/A',
+                  },
+                  {
+                    type: 'text',
+                    parameter_name: 'expiry_date',
+                    text: templateBodyParams[2] || 'N/A',
+                  },
+                ],
+              },
+              ...(buttonParam
+                ? [{
+                    type: 'button',
+                    sub_type: 'url',
+                    index: '0',
+                    parameters: [
+                      {
+                        type: 'text',
+                        text: buttonParam,
+                      },
+                    ],
+                  }]
+                : []),
+            ],
+          },
+        };
       } else if (templateName) {
         whatsappPayload = {
           messaging_product: 'whatsapp',
@@ -299,16 +375,31 @@ serve(async (req) => {
           template: {
             name: templateName,
             language: { code: communication.whatsapp_language_code || WHATSAPP_DEFAULT_LANGUAGE_CODE },
-            ...(templateBodyParams.length > 0
+            ...((templateBodyParams.length > 0 || buttonParam)
               ? {
                   components: [
-                    {
-                      type: 'body',
-                      parameters: templateBodyParams.map((value) => ({
-                        type: 'text',
-                        text: value,
-                      })),
-                    },
+                    ...(templateBodyParams.length > 0
+                      ? [{
+                          type: 'body',
+                          parameters: templateBodyParams.map((value) => ({
+                            type: 'text',
+                            text: value,
+                          })),
+                        }]
+                      : []),
+                    ...(buttonParam
+                      ? [{
+                          type: 'button',
+                          sub_type: 'url',
+                          index: '0',
+                          parameters: [
+                            {
+                              type: 'text',
+                              text: buttonParam,
+                            },
+                          ],
+                        }]
+                      : []),
                   ],
                 }
               : {}),
@@ -327,8 +418,12 @@ serve(async (req) => {
         };
       }
 
+      const graphApiVersion = normalizeGraphApiVersion(WHATSAPP_API_VERSION);
+      const graphPhoneNumberId = String(WHATSAPP_PHONE_NUMBER_ID).trim();
+      const graphUrl = `https://graph.facebook.com/${graphApiVersion}/${graphPhoneNumberId}/messages`;
+
       const whatsappResponse = await fetch(
-        `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${WHATSAPP_PHONE_NUMBER_ID}/messages`,
+        graphUrl,
         {
           method: 'POST',
           headers: {
@@ -353,6 +448,7 @@ serve(async (req) => {
             error: 'Failed to send WhatsApp message',
             to: toPhone,
             status: whatsappResponse.status,
+            graph_url: graphUrl,
             meta_error: responseData || responseText,
             debug_payload: whatsappPayload,
           }),

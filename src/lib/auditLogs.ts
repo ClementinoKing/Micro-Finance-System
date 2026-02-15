@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { User } from './users';
 
 export type AuditEventType =
@@ -187,7 +187,7 @@ export async function logLoanEvent(
     // If userId not provided, try to get current user
     let finalUserId = userId;
     if (!finalUserId) {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { user } = await getCurrentUserNetworkAware();
       finalUserId = user?.id || null;
     }
 
