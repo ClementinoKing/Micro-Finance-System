@@ -24,6 +24,45 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
+const PROFILE_CACHE_KEY_PREFIX = 'pf_user_profile_cache:'
+
+function profileCacheKey(userId: string): string {
+  return `${PROFILE_CACHE_KEY_PREFIX}${userId}`
+}
+
+function readCachedProfile(userId: string): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(profileCacheKey(userId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as UserProfile
+    if (!parsed?.id || parsed.id !== userId) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function writeCachedProfile(profile: UserProfile): void {
+  try {
+    localStorage.setItem(profileCacheKey(profile.id), JSON.stringify(profile))
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function clearCachedProfile(userId?: string): void {
+  try {
+    if (userId) {
+      localStorage.removeItem(profileCacheKey(userId))
+      return
+    }
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith(PROFILE_CACHE_KEY_PREFIX))
+      .forEach((key) => localStorage.removeItem(key))
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
@@ -45,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession()
       if (sessionError || !currentSession) {
         setUserProfile(null)
+        clearCachedProfile(userId)
         return
       }
 
@@ -60,14 +100,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const { data: { user: authUser }, error: userError } = await supabase.auth.getUser()
           if (!userError && authUser?.user_metadata?.role) {
-            setUserProfile({
+            const fallbackProfile: UserProfile = {
               id: authUser.id,
               name: authUser.user_metadata.name || authUser.email?.split('@')[0] || 'User',
               email: authUser.email || '',
               role: authUser.user_metadata.role,
               credit_officer_loan_type: authUser.user_metadata.credit_officer_loan_type ?? null,
               status: authUser.user_metadata.status || 'active',
-            })
+            }
+            setUserProfile(fallbackProfile)
+            writeCachedProfile(fallbackProfile)
             return
           }
         } catch {
@@ -78,9 +120,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (data) {
-        setUserProfile(data as UserProfile)
+        const profile = data as UserProfile
+        setUserProfile(profile)
+        writeCachedProfile(profile)
       } else {
         setUserProfile(null)
+        clearCachedProfile(userId)
       }
     } catch (_err) {
       setUserProfile(null)
@@ -158,13 +203,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!session?.user) {
         setUserProfile(null)
         setMfaRequired(false)
+        clearCachedProfile()
         lastFetchedUserId.current = null
         return
+      }
+      const uid = session.user.id
+      const cachedProfile = readCachedProfile(uid)
+      if (cachedProfile) {
+        setUserProfile(cachedProfile)
       }
       readMfaRequirement().then((required) => {
         if (mounted) setMfaRequired(required)
       })
-      const uid = session.user.id
       // Only fetch when user id changed (avoids 429 from repeated fetches on token refresh)
       if (lastFetchedUserId.current !== uid) {
         lastFetchedUserId.current = uid
@@ -227,7 +277,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const signOut = async () => {
+    const currentUserId = user?.id
     await supabase.auth.signOut()
+    clearCachedProfile(currentUserId)
     setUserProfile(null)
     setMfaRequired(false)
   }

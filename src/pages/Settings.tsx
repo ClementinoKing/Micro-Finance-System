@@ -23,7 +23,6 @@ import {
   Eye,
   EyeOff,
   Mail,
-  Smartphone,
   Palette,
   KeyRound,
   UserCircle,
@@ -43,6 +42,7 @@ import {
   verifyTotpEnrollment,
   type MfaFactor,
 } from '@/lib/mfa';
+import { WhatsAppIcon } from '@/components/icons/WhatsAppIcon';
 
 export default function Settings() {
   const { user, userProfile, refreshMfaState } = useAuth();
@@ -72,10 +72,15 @@ export default function Settings() {
   });
   const [disableMfaPassword, setDisableMfaPassword] = useState('');
 
+  const PREFERENCES_CACHE_KEY_PREFIX = 'settings_preferences_cache_v2:';
+  const PREFERENCES_CACHE_TTL_MS = 10 * 60 * 1000;
+  const MFA_CACHE_KEY_PREFIX = 'settings_mfa_cache_v1:';
+  const MFA_CACHE_TTL_MS = 5 * 60 * 1000;
+
   // Preferences state
   const [preferences, setPreferences] = useState({
     emailNotifications: true,
-    smsNotifications: false,
+    whatsappNotifications: false,
   });
 
   const [mfaLoading, setMfaLoading] = useState(false);
@@ -88,6 +93,16 @@ export default function Settings() {
   const [backupCodes, setBackupCodes] = useState<string[]>([]);
   const [hasSavedBackupCodes, setHasSavedBackupCodes] = useState(false);
   const [showBackupCodesPanel, setShowBackupCodesPanel] = useState(false);
+
+  const hasSamePreferences = (
+    a: { emailNotifications: boolean; whatsappNotifications: boolean },
+    b: { emailNotifications: boolean; whatsappNotifications: boolean }
+  ) => a.emailNotifications === b.emailNotifications && a.whatsappNotifications === b.whatsappNotifications;
+
+  const hasSameMfaFactors = (a: MfaFactor[], b: MfaFactor[]) => {
+    if (a.length !== b.length) return false;
+    return JSON.stringify(a) === JSON.stringify(b);
+  };
 
   // Initialize theme state
   useEffect(() => {
@@ -275,12 +290,55 @@ export default function Settings() {
   };
 
   // Handle preferences update
-  const handlePreferencesUpdate = async () => {
+  const handlePreferencesUpdate = async (nextPreferences = preferences) => {
     setLoading(prev => ({ ...prev, preferences: true }));
 
     try {
-      localStorage.setItem('preferences', JSON.stringify(preferences));
-      toast.success('Preferences saved successfully');
+      if (!user) {
+        throw new Error('User not authenticated');
+      }
+
+      const { error: rpcError } = await supabase.rpc('upsert_user_preferences', {
+        p_email_notifications: nextPreferences.emailNotifications,
+        p_whatsapp_notifications: nextPreferences.whatsappNotifications,
+      });
+
+      let error = rpcError;
+      if (error) {
+        // Fallback to direct table upsert if RPC is not yet deployed.
+        const { error: tableError } = await supabase
+          .from('user_preferences')
+          .upsert({
+            user_id: user.id,
+            email_notifications: nextPreferences.emailNotifications,
+            whatsapp_notifications: nextPreferences.whatsappNotifications,
+          }, { onConflict: 'user_id' });
+        error = tableError;
+      }
+
+      if (error) {
+        // Keep a local fallback so user preferences are not lost when DB is unavailable.
+        if (user) {
+          localStorage.setItem(
+            `${PREFERENCES_CACHE_KEY_PREFIX}${user.id}`,
+            JSON.stringify({ ...nextPreferences, savedAt: Date.now() })
+          );
+        }
+        if (error.message?.includes('relation') || error.message?.includes('user_preferences')) {
+          throw new Error('Preferences table is not deployed yet. Please run the latest database migration.');
+        }
+        if (error.message?.includes('permission denied') || error.code === '42501') {
+          throw new Error('Permission denied while saving preferences. Please apply latest database policies/migrations.');
+        }
+        throw error;
+      }
+
+      if (user) {
+        localStorage.setItem(
+          `${PREFERENCES_CACHE_KEY_PREFIX}${user.id}`,
+          JSON.stringify({ ...nextPreferences, savedAt: Date.now() })
+        );
+      }
     } catch (error: any) {
       toast.error(error.message || 'Failed to save preferences');
     } finally {
@@ -288,37 +346,135 @@ export default function Settings() {
     }
   };
 
-  // Load preferences from localStorage
+  // Load preferences from database
   useEffect(() => {
-    const savedPreferences = localStorage.getItem('preferences');
-    if (savedPreferences) {
-      try {
-        setPreferences(JSON.parse(savedPreferences));
-      } catch (e) {
-        console.warn('Failed to parse saved preferences');
-      }
-    }
-  }, []);
+    const loadPreferences = async () => {
+      if (!user) return;
 
-  const loadMfaStatus = async () => {
+      const cacheKey = `${PREFERENCES_CACHE_KEY_PREFIX}${user.id}`;
+
+      // Warm up UI from local cache first.
+      const cachedPreferences = localStorage.getItem(cacheKey);
+      if (cachedPreferences) {
+        try {
+          const parsed = JSON.parse(cachedPreferences) as {
+            emailNotifications: boolean;
+            whatsappNotifications: boolean;
+            savedAt?: number;
+          };
+
+          setPreferences({
+            emailNotifications: Boolean(parsed.emailNotifications),
+            whatsappNotifications: Boolean(parsed.whatsappNotifications),
+          });
+        } catch {
+          // Ignore corrupt cache.
+        }
+      }
+
+      // Skip background fetch when cache is still fresh.
+      if (cachedPreferences) {
+        try {
+          const parsed = JSON.parse(cachedPreferences) as { savedAt?: number };
+          if (parsed.savedAt && (Date.now() - parsed.savedAt) < PREFERENCES_CACHE_TTL_MS) {
+            return;
+          }
+        } catch {
+          // Ignore parse issues and continue to DB fetch.
+        }
+      }
+
+      const { data, error } = await supabase
+        .rpc('get_user_preferences');
+
+      let row = data as any;
+      let loadError = error;
+      if (loadError) {
+        // Fallback to direct table read if RPC is not yet deployed.
+        const { data: tableData, error: tableError } = await supabase
+          .from('user_preferences')
+          .select('email_notifications, whatsapp_notifications')
+          .eq('user_id', user.id)
+          .maybeSingle();
+        row = tableData as any;
+        loadError = tableError;
+      }
+
+      if (loadError) {
+        console.warn('Failed to load preferences', loadError);
+        return;
+      }
+
+      if (row) {
+        const loadedPreferences = {
+          emailNotifications: Boolean(row.email_notifications),
+          whatsappNotifications: Boolean(row.whatsapp_notifications),
+        };
+        if (!hasSamePreferences(preferences, loadedPreferences)) {
+          setPreferences(loadedPreferences);
+        }
+        localStorage.setItem(
+          cacheKey,
+          JSON.stringify({ ...loadedPreferences, savedAt: Date.now() })
+        );
+      }
+    };
+
+    loadPreferences();
+  }, [user]);
+
+  const loadMfaStatus = async (options?: { background?: boolean }) => {
     if (!user) {
       setMfaFactors([]);
       return;
     }
 
-    setMfaLoading(true);
+    const background = options?.background === true;
+    const cacheKey = `${MFA_CACHE_KEY_PREFIX}${user.id}`;
+
+    const cached = localStorage.getItem(cacheKey);
+    let hasFreshCache = false;
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached) as { factors: MfaFactor[]; savedAt?: number };
+        if (Array.isArray(parsed.factors)) {
+          if (!hasSameMfaFactors(mfaFactors, parsed.factors)) {
+            setMfaFactors(parsed.factors);
+          }
+          if (parsed.savedAt && (Date.now() - parsed.savedAt) < MFA_CACHE_TTL_MS) {
+            hasFreshCache = true;
+          }
+        }
+      } catch {
+        // Ignore corrupt cache.
+      }
+    }
+
+    if (!background && !hasFreshCache) {
+      setMfaLoading(true);
+    }
+
+    if (hasFreshCache && background) {
+      return;
+    }
+
     try {
       const status = await getMfaStatus();
-      setMfaFactors(status.factors);
+      if (!hasSameMfaFactors(mfaFactors, status.factors)) {
+        setMfaFactors(status.factors);
+      }
+      localStorage.setItem(cacheKey, JSON.stringify({ factors: status.factors, savedAt: Date.now() }));
     } catch (error: any) {
-      toast.error(error?.message || 'Failed to load two-factor authentication status');
+      if (!background) {
+        toast.error(error?.message || 'Failed to load two-factor authentication status');
+      }
     } finally {
       setMfaLoading(false);
     }
   };
 
   useEffect(() => {
-    loadMfaStatus();
+    void loadMfaStatus({ background: true });
   }, [user]);
 
   const resetMfaSetup = () => {
@@ -1074,43 +1230,39 @@ export default function Settings() {
                 </div>
                 <Switch
                   checked={preferences.emailNotifications}
-                  onCheckedChange={(checked) =>
-                    setPreferences({
+                  disabled={loading.preferences}
+                  onCheckedChange={(checked) => {
+                    const nextPreferences = {
                       ...preferences,
                       emailNotifications: checked,
-                    })
-                  }
+                    };
+                    setPreferences(nextPreferences);
+                    void handlePreferencesUpdate(nextPreferences);
+                  }}
                 />
               </div>
 
               <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <Smartphone className="h-4 w-4 text-muted-foreground" />
-                    <Label className="text-sm font-medium">SMS Notifications</Label>
+                    <WhatsAppIcon className="h-4 w-4 text-muted-foreground" />
+                    <Label className="text-sm font-medium">WhatsApp Notifications</Label>
                   </div>
-                  <p className="text-xs text-muted-foreground">Receive updates via SMS</p>
+                  <p className="text-xs text-muted-foreground">Receive updates via WhatsApp</p>
                 </div>
                 <Switch
-                  checked={preferences.smsNotifications}
-                  onCheckedChange={(checked) =>
-                    setPreferences({
+                  checked={preferences.whatsappNotifications}
+                  disabled={loading.preferences}
+                  onCheckedChange={(checked) => {
+                    const nextPreferences = {
                       ...preferences,
-                      smsNotifications: checked,
-                    })
-                  }
+                      whatsappNotifications: checked,
+                    };
+                    setPreferences(nextPreferences);
+                    void handlePreferencesUpdate(nextPreferences);
+                  }}
                 />
               </div>
-
-              <Button
-                onClick={handlePreferencesUpdate}
-                disabled={loading.preferences}
-                variant="outline"
-                className="w-full"
-              >
-                <Save className="mr-2 h-4 w-4" />
-                {loading.preferences ? 'Saving...' : 'Save Preferences'}
-              </Button>
             </CardContent>
           </Card>
 

@@ -43,6 +43,7 @@ import {
 import { cn } from '@/lib/utils';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { TablePagination } from '@/components/ui/TablePagination';
+import { WhatsAppIcon } from '@/components/icons/WhatsAppIcon';
 import {
   fetchClientCommunications,
   type ClientCommunicationWithRelations,
@@ -51,14 +52,6 @@ import { SendCommunicationModal } from '@/components/SendCommunicationModal';
 
 type FilterCommunicationType = 'all' | ClientCommunicationWithRelations['communication_type'];
 type FilterDirection = 'all' | ClientCommunicationWithRelations['direction'];
-
-function WhatsAppIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M13.601 2.326A7.854 7.854 0 0 0 8.034 0C3.668 0 .125 3.542.125 7.906a7.88 7.88 0 0 0 1.07 3.994L0 16l4.203-1.102a7.92 7.92 0 0 0 3.83.975h.002c4.366 0 7.909-3.542 7.909-7.906a7.87 7.87 0 0 0-2.343-5.641ZM8.036 14.54a6.61 6.61 0 0 1-3.37-.923l-.242-.145-2.495.654.666-2.433-.157-.25a6.58 6.58 0 0 1-1.013-3.507c0-3.64 2.965-6.605 6.612-6.605a6.56 6.56 0 0 1 4.676 1.94 6.56 6.56 0 0 1 1.936 4.675c-.001 3.64-2.966 6.594-6.613 6.594Zm3.615-4.934c-.197-.099-1.168-.576-1.35-.642-.181-.066-.313-.099-.445.099-.132.197-.511.642-.627.775-.116.132-.23.148-.428.05-.197-.1-.833-.307-1.587-.981-.586-.522-.982-1.168-1.098-1.366-.115-.197-.012-.303.087-.401.089-.088.197-.23.296-.345.099-.116.132-.198.198-.33.066-.132.033-.247-.017-.346-.05-.099-.445-1.074-.61-1.47-.16-.387-.323-.334-.445-.34l-.379-.006a.73.73 0 0 0-.527.247c-.181.198-.692.676-.692 1.65 0 .972.709 1.911.808 2.043.099.132 1.397 2.135 3.385 2.992.473.204.842.325 1.13.416.475.151.907.129 1.249.078.38-.056 1.168-.477 1.333-.937.165-.461.165-.857.116-.938-.05-.082-.182-.132-.379-.231Z" />
-    </svg>
-  );
-}
 
 // Utility functions
 function formatDate(dateString: string | null | undefined): string {

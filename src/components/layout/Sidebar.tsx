@@ -8,11 +8,15 @@ import {
   LayoutDashboard,
   FileText,
   Users,
+  UsersRound,
   CreditCard,
   Receipt,
   Package,
   FolderKanban,
   BookOpen,
+  BarChart3,
+  Briefcase,
+  Cog,
   RefreshCw,
   FileBarChart,
   File,
@@ -63,7 +67,7 @@ const navItems: NavItem[] = [
   { label: 'Reconciliation', path: '/reconciliation', icon: RefreshCw, group: 'finance' },
   { label: 'Reports', path: '/reports', icon: FileBarChart, group: 'finance' },
   { label: 'Audit Log', path: '/audit-log', icon: History, group: 'finance' },
-  { label: 'Users', path: '/admin', icon: User, group: 'admin' },
+  { label: 'Users', path: '/admin', icon: UsersRound, group: 'admin' },
   { label: 'Roles', path: '/roles', icon: ShieldCheck, group: 'admin' },
   { label: 'Simulation Clock', path: '/simulation-clock', icon: FlaskConical, group: 'admin' },
   { label: 'Settings', path: '/settings', icon: Settings, group: 'top' },
@@ -71,9 +75,9 @@ const navItems: NavItem[] = [
 ];
 
 const navGroups: NavGroup[] = [
-  { id: 'portfolio', label: 'Loan Portfolio', icon: FolderKanban },
-  { id: 'operations', label: 'Operations', icon: Package },
-  { id: 'finance', label: 'Finance & Risk', icon: BookOpen },
+  { id: 'portfolio', label: 'Loan Portfolio', icon: Briefcase },
+  { id: 'operations', label: 'Operations', icon: Cog },
+  { id: 'finance', label: 'Finance & Risk', icon: BarChart3 },
   { id: 'admin', label: 'User Management', icon: UserCog },
 ];
 
@@ -238,12 +242,16 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
       {/* Header */}
       <div className="flex items-center justify-between border-b border-primary-foreground/20 p-3">
         <div className={cn('flex items-center gap-3 min-w-0', !shouldShowText && 'w-full justify-center')}>
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 text-primary-foreground">
-            <LayoutDashboard className="h-5 w-5" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl">
+            <img
+              src="/svg/Platinum_favicon.svg"
+              alt="Platinum Finance LTD"
+              className="h-9 w-9 rounded-xl"
+            />
           </div>
           {shouldShowText && (
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold tracking-wide">Platinum Finance</h1>
+              <h1 className="truncate text-sm font-semibold tracking-wide">Platinum Finance LTD</h1>
               <p className="truncate text-[11px] uppercase text-primary-foreground/65">{roleLabel}</p>
             </div>
           )}
@@ -433,10 +441,10 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
           {shouldShowText && (
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-primary-foreground truncate">
-                {user?.email?.split('@')[0] || 'User'}
+                {userProfile?.name || user?.email?.split('@')[0] || 'User'}
               </p>
               <p className="truncate text-xs text-primary-foreground/70">
-                {userProfile?.role ? userProfile.role.replace('_', ' ') : user?.email || 'No email'}
+                {userProfile?.email || user?.email || 'No email'}
               </p>
             </div>
           )}

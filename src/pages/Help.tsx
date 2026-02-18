@@ -16,11 +16,11 @@ import {
   Compass,
   ShieldCheck,
   Workflow,
-  Wrench,
   LifeBuoy,
   CheckCircle2,
   ArrowRight,
-  Clock3,
+  Mail,
+  Phone,
 } from 'lucide-react';
 
 type DocSection = {
@@ -36,7 +36,6 @@ const sections: DocSection[] = [
   { id: 'workflow', title: 'Loan Workflow', icon: Workflow },
   { id: 'access', title: 'Access And Roles', icon: ShieldCheck },
   { id: 'runbooks', title: 'Operational Runbooks', icon: CheckCircle2 },
-  { id: 'troubleshooting', title: 'Troubleshooting', icon: Wrench },
   { id: 'support', title: 'Support', icon: LifeBuoy },
 ];
 
@@ -134,7 +133,7 @@ export default function Help() {
               <CardTitle>Quick Start</CardTitle>
               <CardDescription>Recommended flow for daily usage</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
               <ol className="space-y-3 text-sm">
                 <li className="flex items-start gap-2">
                   <ArrowRight className="h-4 w-4 mt-0.5 text-primary" />
@@ -153,6 +152,15 @@ export default function Help() {
                   <span>For control and governance, use <strong>Users</strong>, <strong>Roles</strong>, and <strong>Audit Log</strong> (admin scope).</span>
                 </li>
               </ol>
+              <div className="rounded-lg border bg-muted/30 p-4">
+                <h4 className="text-sm font-semibold mb-2">Daily Operations Checklist</h4>
+                <ul className="space-y-2 text-sm text-muted-foreground">
+                  <li>1. Review dashboard alerts and overdue queues before taking new requests.</li>
+                  <li>2. Prioritize approvals/rejections in <strong>Applications</strong> to avoid bottlenecks.</li>
+                  <li>3. Verify all repayments are confirmed and reflected in loan balances.</li>
+                  <li>4. Close the day by checking <strong>Collections</strong>, <strong>Reconciliation</strong>, and <strong>Reports</strong>.</li>
+                </ul>
+              </div>
             </CardContent>
           </Card>
 
@@ -178,12 +186,22 @@ export default function Help() {
               <CardTitle>Loan Workflow</CardTitle>
               <CardDescription>Canonical process implemented in the system</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3 text-sm">
+            <CardContent className="space-y-4 text-sm">
               <div className="p-3 rounded-md border bg-muted/30">1. Create application → status `draft`</div>
               <div className="p-3 rounded-md border bg-muted/30">2. Submit application → status `submitted`</div>
               <div className="p-3 rounded-md border bg-muted/30">3. Review assignment and decision → `under_review` then `approved`/`rejected`</div>
               <div className="p-3 rounded-md border bg-muted/30">4. Approved applications progress to loans and disbursement handling</div>
               <div className="p-3 rounded-md border bg-muted/30">5. Active loans move through repayments and, when needed, collections</div>
+              <div className="rounded-lg border p-4 bg-muted/30">
+                <h4 className="font-semibold mb-2">Status Meanings</h4>
+                <ul className="space-y-2 text-muted-foreground">
+                  <li><strong>draft/submitted:</strong> Application is being prepared or awaiting review.</li>
+                  <li><strong>under_review:</strong> Assigned reviewer is assessing documentation and eligibility.</li>
+                  <li><strong>approved/rejected:</strong> Decision completed.</li>
+                  <li><strong>active/grace_period/penalized/defaulted:</strong> Loan servicing lifecycle states.</li>
+                  <li><strong>completed:</strong> Loan obligations are fully settled.</li>
+                </ul>
+              </div>
             </CardContent>
           </Card>
 
@@ -216,7 +234,8 @@ export default function Help() {
               <CardTitle>Operational Runbooks</CardTitle>
               <CardDescription>High-frequency tasks</CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 md:grid-cols-2">
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 md:grid-cols-2">
               <div className="rounded-lg border p-4 bg-muted/30">
                 <h4 className="font-semibold mb-2">Create User With Role</h4>
                 <ul className="space-y-2 text-sm text-muted-foreground">
@@ -249,27 +268,15 @@ export default function Help() {
                   <li>3. Update resolution status after action is completed.</li>
                 </ul>
               </div>
-            </CardContent>
-          </Card>
-
-          <Card id="troubleshooting">
-            <CardHeader>
-              <CardTitle>Troubleshooting</CardTitle>
-              <CardDescription>Known patterns and what to verify first</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              <div className="rounded-lg border p-4 bg-muted/30">
-                <p><strong>Failed to fetch</strong>: verify Supabase project URL/key, network reachability, and active session.</p>
               </div>
               <div className="rounded-lg border p-4 bg-muted/30">
-                <p><strong>Missing users/records</strong>: confirm role access and RLS policies, then check `deleted_at` filters.</p>
-              </div>
-              <div className="rounded-lg border p-4 bg-muted/30">
-                <p><strong>Permission errors</strong>: verify role assignment in `/admin`, role status in `/roles`, and policy migrations applied.</p>
-              </div>
-              <div className="rounded-lg border p-4 bg-muted/30 flex items-start gap-2">
-                <Clock3 className="h-4 w-4 mt-0.5 text-primary" />
-                <p className="text-muted-foreground">After schema/policy changes, sign out and sign back in to refresh access context.</p>
+                <h4 className="font-semibold mb-2">Data Quality Rules</h4>
+                <ul className="space-y-2 text-sm text-muted-foreground">
+                  <li>1. Keep client names and IDs consistent to avoid duplicate profiles.</li>
+                  <li>2. Confirm repayment date/amount before submission to prevent reconciliation noise.</li>
+                  <li>3. Do not bypass workflow states; always move records through expected statuses.</li>
+                  <li>4. Attach required documents before final approvals where policy requires it.</li>
+                </ul>
               </div>
             </CardContent>
           </Card>
@@ -277,15 +284,27 @@ export default function Help() {
           <Card id="support">
             <CardHeader>
               <CardTitle>Support</CardTitle>
-              <CardDescription>Information to include when reporting issues</CardDescription>
+              <CardDescription>Contact channels and issue reporting format</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-sm text-muted-foreground">
+              <div className="rounded-lg border p-4 bg-muted/30 space-y-2">
+                <p className="text-foreground font-semibold">Paliponse Technologies</p>
+                <a href="mailto:hello@paliponse.com" className="flex items-center gap-2 hover:text-primary">
+                  <Mail className="h-4 w-4" />
+                  <span>hello@paliponse.com</span>
+                </a>
+                <a href="tel:+2659911457064" className="flex items-center gap-2 hover:text-primary">
+                  <Phone className="h-4 w-4" />
+                  <span>+2659911457064</span>
+                </a>
+              </div>
               <p>Provide the following for faster triage:</p>
               <ul className="space-y-2">
                 <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />Exact page/route (e.g. <code>/admin</code>).</li>
                 <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />Action you performed and expected result.</li>
                 <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />Visible error message and browser console excerpt.</li>
                 <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />User role used during the action.</li>
+                <li className="flex items-start gap-2"><ArrowRight className="h-4 w-4 mt-0.5 text-primary" />Time issue occurred and whether it is repeatable.</li>
               </ul>
             </CardContent>
           </Card>
