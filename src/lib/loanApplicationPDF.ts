@@ -38,7 +38,7 @@ function formatDate(date?: string | null) {
 
 function formatCurrency(val?: number | null) {
   if (val === null || val === undefined) return '';
-  return val.toLocaleString('en-US', { maximumFractionDigits: 0 });
+  return val.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
 function calculateAge(dateOfBirth?: string | null): string {

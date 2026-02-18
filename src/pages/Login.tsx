@@ -35,7 +35,7 @@ export default function Login() {
     setIsSubmitting(true)
 
     try {
-      const { error } = await signIn(email, password)
+      const { error, needsMfa } = await signIn(email, password)
 
       if (error) {
         // Provide more specific error messages based on error type
@@ -57,6 +57,8 @@ export default function Login() {
         
         setError(errorMessage)
         setIsSubmitting(false)
+      } else if (needsMfa) {
+        navigate('/mfa-verify')
       } else {
         navigate("/dashboard")
       }

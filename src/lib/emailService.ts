@@ -32,6 +32,18 @@ async function sendEmailViaEdgeFunction(options: SendEmailOptions) {
     },
   });
 
+  if (!error && (data as any)?.skipped) {
+    return {
+      data: null,
+      error: {
+        message:
+          (data as any)?.error ||
+          (data as any)?.message ||
+          'Email sending is disabled by server configuration.',
+      },
+    };
+  }
+
   return { data, error };
 }
 

@@ -1,6 +1,7 @@
 import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Client } from './clients';
 import type { LoanProduct } from './loanProducts';
+import { createLoanFromApplication } from './loans';
 
 export interface LoanApplication {
   id: string;
@@ -611,7 +612,6 @@ export async function approveApplication(
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
     const { user, error: userError } = await getCurrentUserNetworkAware();
-
     if (userError || !user) {
       return {
         data: null,
@@ -619,8 +619,7 @@ export async function approveApplication(
       };
     }
 
-    // Update application status (explicitly select only needed fields to avoid referencing non-existent columns)
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('loan_applications')
       .update({
         status: 'approved',
@@ -629,59 +628,27 @@ export async function approveApplication(
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
-      .is('deleted_at', null)
-      .select(`
-        id,
-        application_number,
-        client_id,
-        product_id,
-        amount,
-        term,
-        interest_rate,
-        processing_fee,
-        monthly_payment,
-        total_interest,
-        total_amount,
-        employee_number,
-        national_id,
-        psm_verified,
-        payroll_deduction,
-        employer_id,
-        disbursement_destination,
-        collateral_type,
-        collateral_value,
-        group_deposit,
-        group_name,
-        status,
-        submitted_at,
-        reviewed_at,
-        approved_at,
-        rejected_at,
-        rejection_reason,
-        submitted_by_user_id,
-        created_by_user_id,
-        reviewed_by_user_id,
-        approved_by_user_id,
-        rejected_by_user_id,
-        reviewed,
-        notes,
-        internal_notes,
-        created_at,
-        updated_at,
-        deleted_at
-      `)
-      .single();
+      .is('deleted_at', null);
 
     if (error) {
       return { data: null, error };
     }
 
-    // Create status history
-    if (data) {
-      await createStatusHistory(data.id, 'approved', user.id, 'Application approved');
+    // Create loan + schedules via the single DB schedule creator flow.
+    const { error: createLoanError } = await createLoanFromApplication(id);
+    if (createLoanError) {
+      return { data: null, error: createLoanError };
     }
 
-    return { data: data as LoanApplication, error: null };
+    await createStatusHistory(id, 'approved', user.id, 'Application approved');
+
+    // Return fresh record with relations for downstream screens.
+    const { data: refreshed, error: refreshError } = await fetchLoanApplication(id);
+    if (refreshError || !refreshed) {
+      return { data: null, error: refreshError || { message: 'Approved application could not be reloaded' } };
+    }
+
+    return { data: refreshed, error: null };
   } catch (error) {
     return { data: null, error };
   }
@@ -897,24 +864,40 @@ export function calculateLoanTerms(
   amount: number,
   term: number,
   interest_rate: number,
-  processing_fee: number
+  _processing_fee: number,
+  interest_method: 'simple_compound' | 'true_compound' | 'reducing_balance' = 'simple_compound'
 ): {
   monthly_payment: number;
   total_interest: number;
   total_amount: number;
 } {
-  // Flat-rate interest calculation:
-  // P = Principal, R = Monthly flat rate (decimal), M = Number of months
-  // monthly_interest = P * R
-  // total_interest = monthly_interest * M
-  // total_repayment = P + total_interest
-  // monthly_payment = total_repayment / M
-  const monthlyFlatRate = interest_rate / 100; // Convert percentage to decimal (e.g., 9.5% = 0.095)
-  const monthly_interest = amount * monthlyFlatRate;
-  const total_interest = monthly_interest * term;
-  const total_repayment = amount + total_interest;
-  const total_amount = total_repayment + processing_fee;
-  const monthly_payment = total_amount / term;
+  if (term <= 0) {
+    return { monthly_payment: 0, total_interest: 0, total_amount: Math.round(amount * 100) / 100 };
+  }
+
+  const monthlyRate = interest_rate / 100;
+  const method = (interest_method || 'simple_compound').toLowerCase();
+
+  let monthly_payment = 0;
+  let total_interest = 0;
+
+  if (method === 'true_compound' || method === 'reducing_balance') {
+    if (monthlyRate <= 0) {
+      monthly_payment = amount / term;
+      total_interest = 0;
+    } else {
+      const factor = Math.pow(1 + monthlyRate, term);
+      monthly_payment = amount * ((monthlyRate * factor) / (factor - 1));
+      total_interest = monthly_payment * term - amount;
+    }
+  } else {
+    // Flat/simple method: interest is charged on original principal every month.
+    const monthly_interest = amount * monthlyRate;
+    total_interest = monthly_interest * term;
+    monthly_payment = (amount + total_interest) / term;
+  }
+
+  const total_amount = amount + total_interest;
 
   return {
     monthly_payment: Math.round(monthly_payment * 100) / 100,
@@ -922,4 +905,3 @@ export function calculateLoanTerms(
     total_amount: Math.round(total_amount * 100) / 100,
   };
 }
-

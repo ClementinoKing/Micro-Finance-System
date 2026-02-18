@@ -25,16 +25,31 @@ import type {
   CreateLoanApplicationData,
   UpdateLoanApplicationData,
 } from '@/lib/loanApplications';
-import { createLoanApplication, calculateLoanTerms } from '@/lib/loanApplications';
+import { calculateLoanTerms } from '@/lib/loanApplications';
 import { fetchClients, type Client } from '@/lib/clients';
 import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
 import { CollateralStep, type CollateralFormData } from './CollateralStep';
-import { createCollaterals } from '@/lib/collaterals';
+
+export interface LoanApplicationSubmitOptions {
+  groupMembers?: Array<{ name: string; national_id: string; amount: number }>;
+  collaterals?: Array<{
+    collateral_type: string;
+    description: string | null;
+    assessed_value: number;
+    location: string | null;
+    registration_number: string | null;
+    endorsed: boolean;
+    endorsement_date: string | null;
+  }>;
+}
 
 interface LoanApplicationFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: CreateLoanApplicationData | UpdateLoanApplicationData) => Promise<void>;
+  onSubmit: (
+    data: CreateLoanApplicationData | UpdateLoanApplicationData,
+    options?: LoanApplicationSubmitOptions
+  ) => Promise<void>;
   application?: LoanApplication | null;
   isLoading?: boolean;
 }
@@ -92,7 +107,7 @@ export function LoanApplicationFormModal({
     psm_verified: null,
     payroll_deduction: null,
     employer_id: null,
-    disbursement_destination: 'cheque',
+    disbursement_destination: null,
     collateral_type: null,
     collateral_value: null,
     group_deposit: null,
@@ -101,7 +116,6 @@ export function LoanApplicationFormModal({
     notes: null,
     internal_notes: null,
     cheque_number: null,
-    administration_fee: null,
     crb_fee: null,
     psm_fee: null,
     disbursement_date: null,
@@ -117,6 +131,10 @@ export function LoanApplicationFormModal({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const visibleSteps: { id: StepType; label: string }[] =
+    selectedProduct?.requires_collateral
+      ? STEPS
+      : STEPS.filter((step) => step.id !== 'collateral');
 
   // Load clients and products
   useEffect(() => {
@@ -153,7 +171,6 @@ export function LoanApplicationFormModal({
         notes: application.notes,
         internal_notes: application.internal_notes,
         cheque_number: application.cheque_number ?? null,
-        administration_fee: application.administration_fee ?? null,
         crb_fee: application.crb_fee ?? null,
         psm_fee: application.psm_fee ?? null,
         disbursement_date: application.disbursement_date ?? null,
@@ -173,10 +190,12 @@ export function LoanApplicationFormModal({
       if (application.client) {
         const client = application.client;
         setSelectedClient(client);
-        // Auto-fill national ID from client
-        if (client.id_number) {
-          setFormData(prev => ({ ...prev, national_id: client.id_number }));
-        }
+        // Auto-fill identifiers from selected client profile
+        setFormData((prev) => ({
+          ...prev,
+          national_id: client.id_number || prev.national_id,
+          employee_number: client.employment_employee_number || prev.employee_number,
+        }));
       }
       if (application.product) {
         setSelectedProduct(application.product);
@@ -198,7 +217,7 @@ export function LoanApplicationFormModal({
         psm_verified: null,
         payroll_deduction: null,
         employer_id: null,
-        disbursement_destination: 'cheque',
+        disbursement_destination: null,
         collateral_type: null,
         collateral_value: null,
         group_deposit: null,
@@ -207,7 +226,6 @@ export function LoanApplicationFormModal({
         notes: null,
         internal_notes: null,
         cheque_number: null,
-        administration_fee: null,
         crb_fee: null,
         psm_fee: null,
         disbursement_date: null,
@@ -254,6 +272,13 @@ export function LoanApplicationFormModal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProduct?.id, selectedProduct?.requires_group]);
+
+  // Keep current step index valid when visible steps change dynamically
+  useEffect(() => {
+    if (currentStep > visibleSteps.length - 1) {
+      setCurrentStep(Math.max(visibleSteps.length - 1, 0));
+    }
+  }, [currentStep, visibleSteps.length]);
 
   // Prevent body scroll when modal is open
   useEffect(() => {
@@ -351,7 +376,8 @@ export function LoanApplicationFormModal({
         formData.amount,
         formData.term,
         selectedProduct.interest_rate,
-        selectedProduct.processing_fee
+        selectedProduct.processing_fee,
+        selectedProduct.interest_method
       );
       setFormData((prev) => ({
         ...prev,
@@ -366,7 +392,7 @@ export function LoanApplicationFormModal({
 
   const validateStep = (step: number): boolean => {
     const newErrors: Record<string, string> = {};
-    const stepId = STEPS[step]?.id;
+    const stepId = visibleSteps[step]?.id;
 
     if (stepId === 'product') {
       if (!formData.product_id) {
@@ -494,7 +520,7 @@ export function LoanApplicationFormModal({
 
   const handleNext = () => {
     if (validateStep(currentStep)) {
-      if (currentStep < STEPS.length - 1) {
+      if (currentStep < visibleSteps.length - 1) {
         setCurrentStep(currentStep + 1);
       }
     }
@@ -518,9 +544,25 @@ export function LoanApplicationFormModal({
         // Editing: single application
         const updateData: UpdateLoanApplicationData = {
           ...formData,
+          cheque_number: null,
+          crb_fee: null,
+          psm_fee: null,
+          disbursement_date: null,
+          disbursement_method: null,
+          financial_statements_frequency: null,
         };
         await onSubmit(updateData);
       } else {
+        const collateralData = collaterals.map((c) => ({
+          collateral_type: c.collateral_type,
+          description: c.description || null,
+          assessed_value: c.assessed_value,
+          location: c.location || null,
+          registration_number: c.registration_number || null,
+          endorsed: c.endorsed || false,
+          endorsement_date: c.endorsement_date || null,
+        }));
+
         // Creating: handle group loans vs single loans
         if (selectedProduct?.requires_group && groupMembers.length > 0) {
           // Create ONE application for group loan
@@ -536,7 +578,8 @@ export function LoanApplicationFormModal({
             totalGroupAmount,
             formData.term,
             selectedProduct.interest_rate,
-            selectedProduct.processing_fee
+            selectedProduct.processing_fee,
+            selectedProduct.interest_method
           );
           
           // Prepare group members data for insertion
@@ -570,13 +613,13 @@ export function LoanApplicationFormModal({
             status: formData.status,
             notes: formData.notes,
             internal_notes: formData.internal_notes,
-            cheque_number: formData.cheque_number,
-            administration_fee: formData.administration_fee,
-            crb_fee: formData.crb_fee,
-            psm_fee: formData.psm_fee,
-            disbursement_date: formData.disbursement_date,
-            disbursement_method: formData.disbursement_method,
-            financial_statements_frequency: formData.financial_statements_frequency,
+            administration_fee: null,
+            cheque_number: null,
+            crb_fee: null,
+            psm_fee: null,
+            disbursement_date: null,
+            disbursement_method: null,
+            financial_statements_frequency: null,
             received_by_user_id: formData.received_by_user_id,
             issued_by_user_id: formData.issued_by_user_id,
             collateral_location: null, // Removed - using collaterals table
@@ -585,68 +628,30 @@ export function LoanApplicationFormModal({
             repayment_start_date: formData.repayment_start_date,
             repayment_end_date: formData.repayment_end_date,
           };
-          
-          // Call createLoanApplication directly with group members
-          const { data: createdApplication, error } = await createLoanApplication(createData, membersToInsert);
-          if (error) {
-            throw new Error(error.message || 'Failed to create group loan application');
-          }
-          
-          // Create collaterals if any were added
-          if (createdApplication && collaterals.length > 0) {
-            const collateralData = collaterals.map((c) => ({
-              collateral_type: c.collateral_type,
-              description: c.description || null,
-              assessed_value: c.assessed_value,
-              location: c.location || null,
-              registration_number: c.registration_number || null,
-              endorsed: c.endorsed || false,
-              endorsement_date: c.endorsement_date || null,
-            }));
-            
-            const { error: collateralError } = await createCollaterals(createdApplication.id, collateralData);
-            if (collateralError) {
-              console.error('Failed to create collaterals:', collateralError);
-              // Don't fail the application creation, but log the error
-            }
-          }
+          await onSubmit(createData, {
+            groupMembers: membersToInsert,
+            collaterals: collateralData,
+          });
         } else {
           // Single application
           const createData: CreateLoanApplicationData = {
             ...formData,
+            administration_fee: null,
+            cheque_number: null,
+            crb_fee: null,
+            psm_fee: null,
+            disbursement_date: null,
+            disbursement_method: null,
+            financial_statements_frequency: null,
             collateral_type: null, // Removed - using collaterals table
             collateral_value: null, // Removed - using collaterals table
             collateral_location: null, // Removed - using collaterals table
             collateral_registration_number: null, // Removed - using collaterals table
           };
-          
-          // Create application first
-          const { data: createdApplication, error: createError } = await createLoanApplication(createData);
-          if (createError) {
-            throw new Error(createError.message || 'Failed to create application');
-          }
-          
-          // Create collaterals if any were added
-          if (createdApplication && collaterals.length > 0) {
-            const collateralData = collaterals.map((c) => ({
-              collateral_type: c.collateral_type,
-              description: c.description || null,
-              assessed_value: c.assessed_value,
-              location: c.location || null,
-              registration_number: c.registration_number || null,
-              endorsed: c.endorsed || false,
-              endorsement_date: c.endorsement_date || null,
-            }));
-            
-            const { error: collateralError } = await createCollaterals(createdApplication.id, collateralData);
-            if (collateralError) {
-              console.error('Failed to create collaterals:', collateralError);
-              // Don't fail the application creation, but log the error
-            }
-          }
-          
-          // Call onSubmit for compatibility (it will handle reloading data)
-          await onSubmit(createData);
+
+          await onSubmit(createData, {
+            collaterals: collateralData,
+          });
         }
       }
       onClose();
@@ -674,19 +679,22 @@ export function LoanApplicationFormModal({
 
   if (!isOpen) return null;
 
-  const activeStepId = STEPS[currentStep]?.id;
+  const activeStepId = visibleSteps[currentStep]?.id;
   const isFirstStep = currentStep === 0;
-  const isLastStep = currentStep === STEPS.length - 1;
-  const stepProgress = ((currentStep + 1) / STEPS.length) * 100;
+  const isLastStep = currentStep === visibleSteps.length - 1;
+  const stepProgress = ((currentStep + 1) / visibleSteps.length) * 100;
   const totalGroupAmount = groupMembers.reduce((sum, member) => sum + member.amount, 0);
   const effectiveLoanAmount = selectedProduct?.requires_group ? totalGroupAmount : formData.amount;
+  const groupMemberNames = groupMembers
+    .map((member) => `${member.client.first_name} ${member.client.last_name}`)
+    .join(', ');
 
   const stepHints: Record<StepType, string> = {
     product: 'Choose the best-fit product and review its constraints before proceeding.',
     client: 'Select the borrower profile or build the group members list for group lending.',
     amount: 'Set amount and term to calculate repayment projections instantly.',
     collateral: 'Capture all pledged assets and verify required thresholds.',
-    details: 'Complete required compliance, disbursement, and schedule details.',
+    details: 'Complete required compliance and repayment-related details.',
     review: 'Validate all information before creating the application record.',
   };
 
@@ -726,7 +734,7 @@ export function LoanApplicationFormModal({
             <div className="px-6 py-4 border-b bg-muted/20">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <p className="text-sm font-medium">
-                  Step {currentStep + 1} of {STEPS.length}: {STEPS[currentStep]?.label}
+                  Step {currentStep + 1} of {visibleSteps.length}: {visibleSteps[currentStep]?.label}
                 </p>
                 <span className="text-xs text-muted-foreground">{Math.round(stepProgress)}% complete</span>
               </div>
@@ -737,7 +745,7 @@ export function LoanApplicationFormModal({
                 />
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
-                {STEPS.map((step, index) => (
+                {visibleSteps.map((step, index) => (
                   <span
                     key={step.id}
                     className={cn(
@@ -922,14 +930,14 @@ export function LoanApplicationFormModal({
                     )}
 
                     {/* Add New Member */}
-                    <div className="border-t pt-4">
+                    <div className="border-t pt-4 space-y-3">
                       <Field>
-                        <FieldLabel htmlFor="group_client_search">Search Client to Add</FieldLabel>
+                        <FieldLabel htmlFor="group_client_search">Filter Clients to Add (Optional)</FieldLabel>
                         <div className="relative">
                           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                           <Input
                             id="group_client_search"
-                            placeholder="Search by name, email, or phone..."
+                            placeholder="Type to filter by name, email, or phone..."
                             value={groupClientSearchQuery}
                             onChange={(e) => setGroupClientSearchQuery(e.target.value)}
                             className="pl-10"
@@ -937,34 +945,34 @@ export function LoanApplicationFormModal({
                         </div>
                       </Field>
 
-                      {groupClientSearchQuery && (
-                        <Field>
-                          <FieldLabel>Select Client to Add</FieldLabel>
-                          <div className="border rounded-md max-h-60 overflow-y-auto">
-                            {filteredGroupClients.length === 0 ? (
-                              <div className="p-4 text-center text-muted-foreground">
-                                No clients found
-                              </div>
-                            ) : (
-                              filteredGroupClients.map((client) => (
-                                <button
-                                  key={client.id}
-                                  type="button"
-                                  onClick={() => addClientToGroup(client)}
-                                  className="w-full text-left p-3 hover:bg-muted transition-colors border-b last:border-b-0"
-                                >
-                                  <div className="font-medium">
+                      <Field>
+                        <FieldLabel>Select Client to Add</FieldLabel>
+                        <div className="border rounded-md max-h-[420px] overflow-y-auto">
+                          {filteredGroupClients.length === 0 ? (
+                            <div className="p-4 text-center text-muted-foreground">
+                              No clients found
+                            </div>
+                          ) : (
+                            filteredGroupClients.map((client) => (
+                              <button
+                                key={client.id}
+                                type="button"
+                                onClick={() => addClientToGroup(client)}
+                                className="w-full text-left px-3 py-2 hover:bg-muted transition-colors border-b last:border-b-0 min-h-[44px]"
+                              >
+                                <div className="flex items-center justify-between gap-3 text-sm leading-tight">
+                                  <span className="font-medium truncate">
                                     {client.first_name} {client.last_name}
-                                  </div>
-                                  <div className="text-sm text-muted-foreground">
-                                    {client.email} • {client.main_phone}
-                                  </div>
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        </Field>
-                      )}
+                                  </span>
+                                  <span className="text-xs text-muted-foreground text-right truncate">
+                                    {client.email}
+                                  </span>
+                                </div>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      </Field>
                     </div>
 
                     {errors.group_members && (
@@ -973,14 +981,14 @@ export function LoanApplicationFormModal({
                   </div>
                 ) : (
                   // Single Client Selection
-                  <>
+                  <div className="space-y-3">
                     <Field>
-                      <FieldLabel htmlFor="client_search">Search Client</FieldLabel>
+                      <FieldLabel htmlFor="client_search">Filter Clients (Optional)</FieldLabel>
                       <div className="relative">
                         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                         <Input
                           id="client_search"
-                          placeholder="Search by name, email, or phone..."
+                          placeholder="Type to filter by name, email, or phone..."
                           value={clientSearchQuery}
                           onChange={(e) => setClientSearchQuery(e.target.value)}
                           className="pl-10"
@@ -990,7 +998,7 @@ export function LoanApplicationFormModal({
 
                     <Field>
                       <FieldLabel>Select Client *</FieldLabel>
-                      <div className="border rounded-md max-h-60 overflow-y-auto">
+                      <div className="border rounded-md max-h-[420px] overflow-y-auto">
                         {filteredClients.length === 0 ? (
                           <div className="p-4 text-center text-muted-foreground">
                             No clients found
@@ -1005,21 +1013,24 @@ export function LoanApplicationFormModal({
                             setFormData({ 
                               ...formData, 
                               client_id: client.id,
-                              // Auto-fill national ID from client
-                              national_id: client.id_number || formData.national_id
+                              // Auto-fill identifiers from client profile
+                              national_id: client.id_number || formData.national_id,
+                              employee_number: client.employment_employee_number || formData.employee_number,
                             });
                             setErrors({ ...errors, client_id: '' });
                           }}
                               className={cn(
-                                'w-full text-left p-3 hover:bg-muted transition-colors border-b last:border-b-0',
+                                'w-full text-left px-3 py-2 hover:bg-muted transition-colors border-b last:border-b-0 min-h-[44px]',
                                 selectedClient?.id === client.id && 'bg-primary/10 border-primary'
                               )}
                             >
-                              <div className="font-medium">
-                                {client.first_name} {client.last_name}
-                              </div>
-                              <div className="text-sm text-muted-foreground">
-                                {client.email} • {client.main_phone}
+                              <div className="flex items-center justify-between gap-3 text-sm leading-tight">
+                                <span className="font-medium truncate">
+                                  {client.first_name} {client.last_name}
+                                </span>
+                                <span className="text-xs text-muted-foreground text-right truncate">
+                                  {client.email}
+                                </span>
                               </div>
                             </button>
                           ))
@@ -1029,7 +1040,7 @@ export function LoanApplicationFormModal({
                         <p className="text-sm text-destructive">{errors.client_id}</p>
                       )}
                     </Field>
-                  </>
+                  </div>
                 )}
               </FieldGroup>
             )}
@@ -1042,7 +1053,8 @@ export function LoanApplicationFormModal({
                     <div><strong>Selected Product:</strong> {selectedProduct.name} ({selectedProduct.code})</div>
                     {selectedProduct.requires_group ? (
                       <div className="mt-1">
-                        <strong>Group Loan:</strong> {groupMembers.length} member(s) added
+                        <strong>Group Loan Members:</strong>{' '}
+                        {groupMemberNames || 'No members added yet'}
                       </div>
                     ) : (
                       <>
@@ -1183,7 +1195,8 @@ export function LoanApplicationFormModal({
                           member.amount,
                           formData.term,
                           selectedProduct.interest_rate,
-                          selectedProduct.processing_fee
+                          selectedProduct.processing_fee,
+                          selectedProduct.interest_method
                         );
                         return (
                           <div key={member.id} className="border-b pb-2 last:border-b-0">
@@ -1218,27 +1231,6 @@ export function LoanApplicationFormModal({
             {/* Step 5: Additional Details - Conditional based on product */}
             {activeStepId === 'details' && (
               <FieldGroup>
-                {selectedProduct && (
-                  <div className="mb-4 p-3 bg-muted rounded-md text-sm">
-                    <div><strong>Product Requirements:</strong></div>
-                    <ul className="list-disc list-inside mt-1 space-y-1">
-                      {selectedProduct.requires_employee_number && <li>Employee Number Required</li>}
-                      {selectedProduct.requires_psm_verification && <li>PSM Verification Required</li>}
-                      {selectedProduct.requires_business_certificate && <li>Business Certificate Required</li>}
-                      {selectedProduct.requires_mou && <li>MOU Required</li>}
-                      {selectedProduct.requires_collateral && (
-                        <li>Collateral Required{selectedProduct.collateral_threshold && ` (Min: ${selectedProduct.collateral_threshold.toLocaleString()})`}</li>
-                      )}
-                      {selectedProduct.requires_group && (
-                        <li>Group Loan: {selectedProduct.min_group_size || 0} - {selectedProduct.max_group_size || 0} members</li>
-                      )}
-                      {selectedProduct.requires_deposit && (
-                        <li>Deposit Required{selectedProduct.deposit_percentage && ` (${selectedProduct.deposit_percentage}% of loan amount)`}</li>
-                      )}
-                    </ul>
-                  </div>
-                )}
-
                 {/* Employee Number - Required if product requires it */}
                 {(selectedProduct?.requires_employee_number || formData.employee_number) && (
                   <Field>
@@ -1376,30 +1368,6 @@ export function LoanApplicationFormModal({
                   </Field>
                 )}
 
-                {/* Disbursement Destination - Always available */}
-                <Field>
-                  <FieldLabel htmlFor="disbursement_destination">Disbursement Destination</FieldLabel>
-                  <Select
-                    value={formData.disbursement_destination || 'cheque'}
-                    onValueChange={(value) =>
-                      setFormData({ ...formData, disbursement_destination: value || 'cheque' })
-                    }
-                    disabled={isLoading}
-                  >
-                    <SelectTrigger id="disbursement_destination">
-                      <SelectValue placeholder="Select disbursement destination" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="bank_account">Bank Account</SelectItem>
-                      <SelectItem value="mobile_money_airtel">Mobile Money - Airtel Money</SelectItem>
-                      <SelectItem value="mobile_money_tnm">Mobile Money - TNM Mpamba</SelectItem>
-                      <SelectItem value="cash">Cash</SelectItem>
-                      <SelectItem value="cheque">Cheque</SelectItem>
-                      <SelectItem value="other">Other</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-
                 {/* Collateral fields removed - now handled in dedicated collateral step */}
 
                 {/* Group Name - Required for group loans */}
@@ -1492,23 +1460,6 @@ export function LoanApplicationFormModal({
                   </Field>
                 )}
 
-                {/* Group Loan Info - Show if product requires group */}
-                {selectedProduct?.requires_group && (
-                  <Field>
-                    <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-sm text-blue-800">
-                      <strong>Group Loan Requirements:</strong>
-                      <ul className="list-disc list-inside mt-1">
-                        <li>Minimum {selectedProduct.min_group_size || 0} members</li>
-                        <li>Maximum {selectedProduct.max_group_size || 0} members</li>
-                        <li>All members must be registered clients</li>
-                      </ul>
-                      <p className="mt-2 text-xs">
-                        Note: This application is for the primary client. Additional group members should be added separately or through group management.
-                      </p>
-                    </div>
-                  </Field>
-                )}
-
                 {/* Notes - Always available */}
                 <Field>
                   <FieldLabel htmlFor="notes">Notes</FieldLabel>
@@ -1535,212 +1486,8 @@ export function LoanApplicationFormModal({
                   />
                 </Field>
 
-                {/* Disbursement & Fees Section */}
-                <div className="mt-6 pt-6 border-t">
-                  <h3 className="text-lg font-semibold mb-4 text-primary">Disbursement & Fees</h3>
-                  
-                  {/* Arrangement Fee - Auto-calculated as 5% of loan amount */}
-                  {formData.amount > 0 && (
-                    <Field>
-                      <FieldLabel htmlFor="arrangement_fee">Arrangement Fee (MK)</FieldLabel>
-                      <Input
-                        id="arrangement_fee"
-                        type="text"
-                        value={(formData.amount * 0.05).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        disabled
-                        className="bg-muted"
-                        readOnly
-                      />
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Automatically calculated as 5% of loan amount ({formData.amount.toLocaleString()} × 5% = {(formData.amount * 0.05).toLocaleString()})
-                      </p>
-                    </Field>
-                  )}
-                  
-                  <Field>
-                    <FieldLabel htmlFor="disbursement_method">Disbursement Method</FieldLabel>
-                    <Select
-                      key={`disbursement_method-${application?.id || 'new'}-${formData.disbursement_method || 'none'}`}
-                      value={formData.disbursement_method || 'none'}
-                      onValueChange={(value: string) =>
-                        setFormData({
-                          ...formData,
-                          disbursement_method: value === 'none' ? null : (value as any),
-                        })
-                      }
-                      disabled={isLoading}
-                    >
-                      <SelectTrigger id="disbursement_method">
-                        <SelectValue placeholder="Select disbursement method" />
-                      </SelectTrigger>
-                      <SelectContent className="z-[10000]">
-                        <SelectItem value="none">None</SelectItem>
-                        <SelectItem value="cheque">Cheque</SelectItem>
-                        <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
-                        <SelectItem value="mobile_money">Mobile Money</SelectItem>
-                        <SelectItem value="cash">Cash</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-
-                  {formData.disbursement_method === 'cheque' && (
-                    <Field>
-                      <FieldLabel htmlFor="cheque_number">Cheque Number</FieldLabel>
-                      <Input
-                        id="cheque_number"
-                        value={formData.cheque_number || ''}
-                        onChange={(e) =>
-                          setFormData({ ...formData, cheque_number: e.target.value || null })
-                        }
-                        disabled={isLoading}
-                        placeholder="Enter cheque number"
-                      />
-                    </Field>
-                  )}
-
-                  <Field>
-                    <FieldLabel htmlFor="disbursement_date">Disbursement Date</FieldLabel>
-                    <Input
-                      id="disbursement_date"
-                      type="date"
-                      value={formData.disbursement_date ? formData.disbursement_date.split('T')[0] : ''}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          disbursement_date: e.target.value ? new Date(e.target.value).toISOString() : null,
-                        })
-                      }
-                      disabled={isLoading}
-                    />
-                  </Field>
-
-                  <div className="grid grid-cols-2 gap-4 mt-4">
-                    <Field>
-                      <FieldLabel htmlFor="administration_fee">Administration Fee (MK)</FieldLabel>
-                      <Input
-                        id="administration_fee"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={formData.administration_fee || ''}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            administration_fee: parseFloat(e.target.value) || null,
-                          })
-                        }
-                        disabled={isLoading}
-                        placeholder="0.00"
-                      />
-                    </Field>
-
-                    <Field>
-                      <FieldLabel htmlFor="crb_fee">CRB Fee (MK)</FieldLabel>
-                      <Input
-                        id="crb_fee"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={formData.crb_fee || ''}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            crb_fee: parseFloat(e.target.value) || null,
-                          })
-                        }
-                        disabled={isLoading}
-                        placeholder="0.00"
-                      />
-                    </Field>
-                  </div>
-
-                  <Field>
-                    <FieldLabel htmlFor="psm_fee">PSM Fee (MK)</FieldLabel>
-                    <Input
-                      id="psm_fee"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={formData.psm_fee || ''}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          psm_fee: parseFloat(e.target.value) || null,
-                        })
-                      }
-                      disabled={isLoading}
-                      placeholder="0.00"
-                    />
-                  </Field>
-
-                  <Field>
-                    <FieldLabel htmlFor="financial_statements_frequency">Financial Statements Frequency (months)</FieldLabel>
-                    <Input
-                      id="financial_statements_frequency"
-                      type="number"
-                      min="1"
-                      value={formData.financial_statements_frequency || ''}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          financial_statements_frequency: parseInt(e.target.value) || null,
-                        })
-                      }
-                      disabled={isLoading}
-                      placeholder="e.g., 3, 6, 12"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Frequency in months for required financial statements
-                    </p>
-                  </Field>
-                </div>
-
                 {/* Collateral details section removed - now handled in dedicated collateral step */}
 
-                {/* Repayment Dates Section */}
-                <div className="mt-6 pt-6 border-t">
-                  <h3 className="text-lg font-semibold mb-4 text-primary">Repayment Schedule</h3>
-                  
-                  <div className="grid grid-cols-2 gap-4">
-                    <Field>
-                      <FieldLabel htmlFor="repayment_start_date">Repayment Start Date</FieldLabel>
-                      <Input
-                        id="repayment_start_date"
-                        type="date"
-                        value={formData.repayment_start_date ? formData.repayment_start_date.split('T')[0] : ''}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            repayment_start_date: e.target.value || null,
-                          })
-                        }
-                        disabled={isLoading}
-                      />
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Usually one month after disbursement
-                      </p>
-                    </Field>
-
-                    <Field>
-                      <FieldLabel htmlFor="repayment_end_date">Repayment End Date</FieldLabel>
-                      <Input
-                        id="repayment_end_date"
-                        type="date"
-                        value={formData.repayment_end_date ? formData.repayment_end_date.split('T')[0] : ''}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            repayment_end_date: e.target.value || null,
-                          })
-                        }
-                        disabled={isLoading}
-                      />
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Start date + loan term
-                      </p>
-                    </Field>
-                  </div>
-                </div>
               </FieldGroup>
             )}
 
@@ -1758,7 +1505,8 @@ export function LoanApplicationFormModal({
                               member.amount,
                               formData.term,
                               selectedProduct.interest_rate,
-                              selectedProduct.processing_fee
+                              selectedProduct.processing_fee,
+                              selectedProduct.interest_method
                             );
                             return (
                               <div key={member.id} className="border-b pb-2 last:border-b-0">
@@ -1923,45 +1671,6 @@ export function LoanApplicationFormModal({
                             )}
                           </div>
                         )}
-                        {formData.disbursement_destination && (
-                          <div>
-                            <strong>Disbursement:</strong> {formData.disbursement_destination}
-                          </div>
-                        )}
-                        {formData.disbursement_method && (
-                          <div>
-                            <strong>Disbursement Method:</strong> {formData.disbursement_method}
-                          </div>
-                        )}
-                        {formData.cheque_number && (
-                          <div>
-                            <strong>Cheque Number:</strong> {formData.cheque_number}
-                          </div>
-                        )}
-                        {formData.disbursement_date && (
-                          <div>
-                            <strong>Disbursement Date:</strong> {new Date(formData.disbursement_date).toLocaleDateString()}
-                          </div>
-                        )}
-                        {(formData.administration_fee || formData.crb_fee || formData.psm_fee) && (
-                          <div className="mt-2 pt-2 border-t">
-                            <strong>Fees:</strong>
-                            {formData.administration_fee && (
-                              <div className="ml-4">Administration: MK {formData.administration_fee.toLocaleString()}</div>
-                            )}
-                            {formData.crb_fee && (
-                              <div className="ml-4">CRB: MK {formData.crb_fee.toLocaleString()}</div>
-                            )}
-                            {formData.psm_fee && (
-                              <div className="ml-4">PSM: MK {formData.psm_fee.toLocaleString()}</div>
-                            )}
-                          </div>
-                        )}
-                        {formData.financial_statements_frequency && (
-                          <div>
-                            <strong>Financial Statements:</strong> Every {formData.financial_statements_frequency} months
-                          </div>
-                        )}
                         {collaterals.length > 0 && !selectedProduct?.requires_collateral && (
                           <div>
                             <strong>Collaterals:</strong> {collaterals.length} item(s)
@@ -2032,7 +1741,7 @@ export function LoanApplicationFormModal({
                         <span className="text-muted-foreground">Client/Group</span>
                         <span className="font-medium text-right">
                           {selectedProduct?.requires_group
-                            ? `${groupMembers.length} member(s)`
+                            ? groupMemberNames || '-'
                             : selectedClient
                             ? `${selectedClient.first_name} ${selectedClient.last_name}`
                             : '-'}

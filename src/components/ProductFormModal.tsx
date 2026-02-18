@@ -78,6 +78,8 @@ export function ProductFormModal({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [collateralThresholdDisplay, setCollateralThresholdDisplay] = useState<string>('');
+  const [interestRateInput, setInterestRateInput] = useState<string>('0');
 
   useEffect(() => {
     if (isOpen) {
@@ -112,6 +114,12 @@ export function ProductFormModal({
           requires_deposit: product.requires_deposit,
           deposit_percentage: product.deposit_percentage,
         });
+        setInterestRateInput(String(product.interest_rate ?? 0));
+        setCollateralThresholdDisplay(
+          product.collateral_threshold != null
+            ? product.collateral_threshold.toLocaleString('en-US')
+            : ''
+        );
       } else {
         setFormData({
           type: 'civil',
@@ -140,6 +148,8 @@ export function ProductFormModal({
           requires_deposit: false,
           deposit_percentage: null,
         });
+        setInterestRateInput('0');
+        setCollateralThresholdDisplay('');
       }
       setErrors({});
       setActiveTab('basic');
@@ -154,73 +164,73 @@ export function ProductFormModal({
     };
   }, [isOpen, product]);
 
-  const validate = (): boolean => {
+  const validate = (candidate: CreateLoanProductData = formData): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.type) {
+    if (!candidate.type) {
       newErrors.type = 'Type is required';
     }
 
-    if (!formData.name.trim()) {
+    if (!candidate.name.trim()) {
       newErrors.name = 'Name is required';
     }
 
-    if (!formData.code.trim()) {
+    if (!candidate.code.trim()) {
       newErrors.code = 'Code is required';
     }
 
-    if (formData.interest_rate < 0 || formData.interest_rate > 100) {
+    if (candidate.interest_rate < 0 || candidate.interest_rate > 100) {
       newErrors.interest_rate = 'Interest rate must be between 0 and 100';
     }
 
-    if (formData.processing_fee < 0) {
+    if (candidate.processing_fee < 0) {
       newErrors.processing_fee = 'Processing fee must be greater than or equal to 0';
     }
 
-    if (!formData.interest_method) {
+    if (!candidate.interest_method) {
       newErrors.interest_method = 'Interest method is required';
     }
 
-    if ((formData.penalty_rate ?? 0) < 0 || (formData.penalty_rate ?? 0) > 100) {
+    if ((candidate.penalty_rate ?? 0) < 0 || (candidate.penalty_rate ?? 0) > 100) {
       newErrors.penalty_rate = 'Penalty rate must be between 0 and 100';
     }
 
-    if ((formData.grace_period_days ?? 0) < 0) {
+    if ((candidate.grace_period_days ?? 0) < 0) {
       newErrors.grace_period_days = 'Grace period days cannot be negative';
     }
 
-    if (formData.min_amount <= 0) {
+    if (candidate.min_amount <= 0) {
       newErrors.min_amount = 'Min amount must be greater than 0';
     }
 
-    if (formData.max_amount <= 0) {
+    if (candidate.max_amount <= 0) {
       newErrors.max_amount = 'Max amount must be greater than 0';
-    } else if (formData.max_amount < formData.min_amount) {
+    } else if (candidate.max_amount < candidate.min_amount) {
       newErrors.max_amount = 'Max amount must be greater than or equal to min amount';
     }
 
-    if (formData.min_term <= 0) {
+    if (candidate.min_term <= 0) {
       newErrors.min_term = 'Min term must be greater than 0';
     }
 
-    if (formData.max_term < formData.min_term) {
+    if (candidate.max_term < candidate.min_term) {
       newErrors.max_term = 'Max term must be greater than or equal to min term';
     }
 
-    if (formData.requires_collateral && (!formData.collateral_threshold || formData.collateral_threshold <= 0)) {
+    if (candidate.requires_collateral && (!candidate.collateral_threshold || candidate.collateral_threshold <= 0)) {
       newErrors.collateral_threshold = 'Collateral threshold is required when collateral is required';
     }
 
-    if (formData.requires_group) {
-      if (!formData.min_group_size || formData.min_group_size <= 0) {
+    if (candidate.requires_group) {
+      if (!candidate.min_group_size || candidate.min_group_size <= 0) {
         newErrors.min_group_size = 'Min group size is required when group is required';
       }
-      if (!formData.max_group_size || formData.max_group_size < (formData.min_group_size || 0)) {
+      if (!candidate.max_group_size || candidate.max_group_size < (candidate.min_group_size || 0)) {
         newErrors.max_group_size = 'Max group size must be greater than or equal to min group size';
       }
     }
 
-    if (formData.requires_deposit && (!formData.deposit_percentage || formData.deposit_percentage < 0 || formData.deposit_percentage > 100)) {
+    if (candidate.requires_deposit && (!candidate.deposit_percentage || candidate.deposit_percentage < 0 || candidate.deposit_percentage > 100)) {
       newErrors.deposit_percentage = 'Deposit percentage must be between 0 and 100 when deposit is required';
     }
 
@@ -230,20 +240,36 @@ export function ProductFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const parsedInterestRate = Number.parseFloat(interestRateInput);
+    const normalizedInterestRate = Number.isFinite(parsedInterestRate) ? parsedInterestRate : 0;
+    const nextFormData = { ...formData, interest_rate: normalizedInterestRate };
+    setFormData(nextFormData);
     
-    if (!validate()) {
+    if (
+      normalizedInterestRate < 0 ||
+      normalizedInterestRate > 100
+    ) {
+      setErrors((prev) => ({
+        ...prev,
+        interest_rate: 'Interest rate must be between 0 and 100',
+      }));
+      return;
+    }
+
+    if (!validate(nextFormData)) {
       return;
     }
 
     try {
       if (isEditMode) {
         const updateData: UpdateLoanProductData = {
-          ...formData,
+          ...nextFormData,
         };
         await onSubmit(updateData);
       } else {
         const createData: CreateLoanProductData = {
-          ...formData,
+          ...nextFormData,
         };
         await onSubmit(createData);
       }
@@ -420,17 +446,31 @@ export function ProductFormModal({
                   <FieldLabel htmlFor="interest_rate">Monthly Flat Interest Rate (%) *</FieldLabel>
                   <Input
                     id="interest_rate"
-                    type="number"
+                    type="text"
+                    inputMode="decimal"
                     step="0.0001"
                     min="0"
                     max="100"
-                    value={formData.interest_rate || ''}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        interest_rate: parseFloat(e.target.value) || 0,
-                      })
-                    }
+                    value={interestRateInput}
+                    onChange={(e) => {
+                      const nextValue = e.target.value.replace(/,/g, '');
+                      if (/^\d*\.?\d*$/.test(nextValue) || nextValue === '') {
+                        setInterestRateInput(nextValue);
+                        if (errors.interest_rate) {
+                          setErrors((prev) => {
+                            const clone = { ...prev };
+                            delete clone.interest_rate;
+                            return clone;
+                          });
+                        }
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Number.parseFloat(interestRateInput);
+                      const normalized = Number.isFinite(parsed) ? parsed : 0;
+                      setFormData((prev) => ({ ...prev, interest_rate: normalized }));
+                      setInterestRateInput(interestRateInput === '' ? '0' : interestRateInput);
+                    }}
                     placeholder="0.0000"
                   />
                   {errors.interest_rate && (
@@ -725,16 +765,35 @@ export function ProductFormModal({
                       <FieldLabel htmlFor="collateral_threshold">Collateral Threshold</FieldLabel>
                       <Input
                         id="collateral_threshold"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={formData.collateral_threshold || ''}
-                        onChange={(e) =>
+                        type="text"
+                        inputMode="decimal"
+                        value={collateralThresholdDisplay}
+                        onChange={(e) => {
+                          const rawValue = e.target.value.replace(/,/g, '').replace(/[^\d.]/g, '');
+                          const parts = rawValue.split('.');
+                          const normalizedValue = parts.length > 2
+                            ? `${parts[0]}.${parts.slice(1).join('')}`
+                            : rawValue;
+
+                          const [intPart, decPart] = normalizedValue.split('.');
+                          const formattedInt = intPart ? parseInt(intPart, 10).toLocaleString('en-US') : '';
+                          const formattedDisplay = decPart !== undefined
+                            ? `${formattedInt}.${decPart}`
+                            : formattedInt;
+
+                          setCollateralThresholdDisplay(normalizedValue === '.' ? '0.' : formattedDisplay);
                           setFormData({
                             ...formData,
-                            collateral_threshold: parseFloat(e.target.value) || null,
-                          })
-                        }
+                            collateral_threshold: parseFloat(normalizedValue) || null,
+                          });
+                        }}
+                        onBlur={() => {
+                          if (formData.collateral_threshold != null) {
+                            setCollateralThresholdDisplay(formData.collateral_threshold.toLocaleString('en-US'));
+                          } else {
+                            setCollateralThresholdDisplay('');
+                          }
+                        }}
                         placeholder="0.00"
                       />
                       {errors.collateral_threshold && (

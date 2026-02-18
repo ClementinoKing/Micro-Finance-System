@@ -23,11 +23,12 @@ import {
   fetchPublicAmortizationStatement,
   type PublicStatementData,
 } from '@/lib/amortizationStatements';
+import NotFound from './NotFound';
 
 function formatCurrency(value: number): string {
   return `MWK ${Number(value || 0).toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   })}`;
 }
 
@@ -50,12 +51,14 @@ function getStatusStyle(status: PublicStatementData['schedule'][number]['status'
 }
 
 export default function PublicStatement() {
+  const invalidLinkCodes = new Set(['missing_token', 'invalid', 'expired', 'revoked']);
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
 
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [statement, setStatement] = useState<PublicStatementData | null>(null);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
 
@@ -65,18 +68,21 @@ export default function PublicStatement() {
     const load = async () => {
       if (!token) {
         setError('Missing statement token');
+        setErrorCode('missing_token');
         setLoading(false);
         return;
       }
 
       setLoading(true);
       setError(null);
+      setErrorCode(null);
 
       const { data, error: fetchError } = await fetchPublicAmortizationStatement(token);
       if (!active) return;
 
       if (fetchError || !data?.statement) {
         setError(fetchError?.message || 'Failed to load statement');
+        setErrorCode(fetchError?.code || null);
         setStatement(null);
       } else {
         setStatement(data.statement);
@@ -104,9 +110,14 @@ export default function PublicStatement() {
     const { error: downloadError } = await downloadPublicAmortizationStatementPdf(token);
     if (downloadError) {
       setError(downloadError.message);
+      setErrorCode(null);
     }
     setDownloading(false);
   };
+
+  if (!loading && error && errorCode && invalidLinkCodes.has(errorCode)) {
+    return <NotFound />;
+  }
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-slate-50">

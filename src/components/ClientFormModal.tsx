@@ -27,12 +27,15 @@ import countries from 'world-countries';
 interface ClientFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: CreateClientData | UpdateClientData) => Promise<void>;
+  onSubmit: (
+    data: CreateClientData | UpdateClientData,
+    options?: { idAttachmentFile?: File | null }
+  ) => Promise<void>;
   client?: Client | null;
   isLoading?: boolean;
 }
 
-type StepType = 'personal' | 'dob' | 'banking' | 'employment' | 'emergency' | 'status';
+type StepType = 'personal' | 'dob' | 'banking' | 'employment' | 'emergency';
 
 const STEPS: { id: StepType; label: string }[] = [
   { id: 'personal', label: 'Personal Information' },
@@ -40,7 +43,6 @@ const STEPS: { id: StepType; label: string }[] = [
   { id: 'banking', label: 'Banking Information' },
   { id: 'employment', label: 'Employment' },
   { id: 'emergency', label: 'Emergency Contact' },
-  { id: 'status', label: 'Status' },
 ];
 
 type PhoneFieldName = 'main_phone' | 'home_phone' | 'emergency_contact_phone';
@@ -101,6 +103,32 @@ const COUNTRY_CODE_OPTIONS: CountryCodeOption[] = (() => {
   return options.sort((a, b) => a.iso3.localeCompare(b.iso3) || a.dialCode.localeCompare(b.dialCode));
 })();
 
+const NATIONALITY_OPTIONS: SearchableSelectOption[] = (() => {
+  const options: SearchableSelectOption[] = [];
+  const seen = new Set<string>();
+
+  for (const country of countries as any[]) {
+    const nameCommon = String(country?.name?.common || '').trim();
+    if (!nameCommon) continue;
+
+    const iso2 = String(country?.cca2 || '').toUpperCase();
+    const iso3 = String(country?.cca3 || '').toUpperCase();
+    const nameOfficial = String(country?.name?.official || '');
+    const flag = String(country?.flag || '');
+    const key = nameCommon.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    options.push({
+      value: nameCommon,
+      label: `${flag} ${nameCommon} (${iso3})`,
+      searchText: `${nameCommon} ${nameOfficial} ${iso2} ${iso3}`,
+    });
+  }
+
+  return options.sort((a, b) => a.value.localeCompare(b.value));
+})();
+
 const DEFAULT_DIAL_CODE = '+265';
 
 function sanitizeLocalPhoneNumber(input: string): string {
@@ -153,6 +181,7 @@ export function ClientFormModal({
 }: ClientFormModalProps) {
   const isEditMode = !!client;
   const [currentStep, setCurrentStep] = useState<number>(0);
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState<string>('');
   
   const [formData, setFormData] = useState<CreateClientData>({
     first_name: '',
@@ -185,6 +214,7 @@ export function ClientFormModal({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [idAttachmentFile, setIdAttachmentFile] = useState<File | null>(null);
   const [mainPhoneCountryCode, setMainPhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
   const [mainPhoneLocal, setMainPhoneLocal] = useState<string>('');
   const [homePhoneCountryCode, setHomePhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
@@ -206,6 +236,37 @@ export function ClientFormModal({
     }));
   };
 
+  const snapshotFormData = (data: CreateClientData): string =>
+    JSON.stringify({
+      first_name: data.first_name || '',
+      last_name: data.last_name || '',
+      email: data.email || '',
+      main_phone: data.main_phone || '',
+      home_phone: data.home_phone || null,
+      address: data.address || null,
+      date_of_birth: data.date_of_birth || null,
+      nationality: data.nationality || '',
+      marital_status: data.marital_status || null,
+      dependents: data.dependents ?? 0,
+      id_type: data.id_type || null,
+      id_number: data.id_number || null,
+      employment_company: data.employment_company || null,
+      employment_position: data.employment_position || null,
+      employment_employee_number: data.employment_employee_number || null,
+      employment_start_date: data.employment_start_date || null,
+      emergency_contact_name: data.emergency_contact_name || null,
+      emergency_contact_phone: data.emergency_contact_phone || null,
+      preferred_contact_method: data.preferred_contact_method || 'email',
+      status: data.status || 'active',
+      latitude: data.latitude ?? null,
+      longitude: data.longitude ?? null,
+      title: data.title || null,
+      gender: data.gender || null,
+      bank_account_number: data.bank_account_number || null,
+      bank_name: data.bank_name || null,
+      bank_branch: data.bank_branch || null,
+    });
+
   useEffect(() => {
     if (isOpen) {
       // Prevent body scroll when modal is open
@@ -216,7 +277,7 @@ export function ClientFormModal({
         const parsedHomePhone = splitPhoneNumber(client.home_phone);
         const parsedEmergencyPhone = splitPhoneNumber(client.emergency_contact_phone);
 
-        setFormData({
+        const seededData: CreateClientData = {
           first_name: client.first_name,
           last_name: client.last_name,
           email: client.email,
@@ -244,7 +305,9 @@ export function ClientFormModal({
           bank_account_number: client.bank_account_number ?? null,
           bank_name: client.bank_name ?? null,
           bank_branch: client.bank_branch ?? null,
-        });
+        };
+        setFormData(seededData);
+        setInitialFormSnapshot(snapshotFormData(seededData));
         setMainPhoneCountryCode(getOptionValueByDialCode(parsedMainPhone.dialCode));
         setMainPhoneLocal(parsedMainPhone.localNumber);
         setHomePhoneCountryCode(getOptionValueByDialCode(parsedHomePhone.dialCode));
@@ -252,7 +315,7 @@ export function ClientFormModal({
         setEmergencyPhoneCountryCode(getOptionValueByDialCode(parsedEmergencyPhone.dialCode));
         setEmergencyPhoneLocal(parsedEmergencyPhone.localNumber);
       } else {
-        setFormData({
+        const seededData: CreateClientData = {
           first_name: '',
           last_name: '',
           email: '',
@@ -280,7 +343,9 @@ export function ClientFormModal({
           bank_account_number: null,
           bank_name: null,
           bank_branch: null,
-        });
+        };
+        setFormData(seededData);
+        setInitialFormSnapshot(snapshotFormData(seededData));
         setMainPhoneCountryCode(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
         setMainPhoneLocal('');
         setHomePhoneCountryCode(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
@@ -289,6 +354,7 @@ export function ClientFormModal({
         setEmergencyPhoneLocal('');
       }
       setErrors({});
+      setIdAttachmentFile(null);
       setCurrentStep(0);
     } else {
       // Restore body scroll when modal is closed
@@ -375,12 +441,13 @@ export function ClientFormModal({
         const updateData: UpdateClientData = {
           ...formData,
         };
-        await onSubmit(updateData);
+        await onSubmit(updateData, { idAttachmentFile });
       } else {
         const createData: CreateClientData = {
           ...formData,
+          status: 'active',
         };
-        await onSubmit(createData);
+        await onSubmit(createData, { idAttachmentFile });
       }
       onClose();
     } catch (error) {
@@ -410,15 +477,9 @@ export function ClientFormModal({
   const isFirstStep = currentStep === 0;
   const isLastStep = currentStep === STEPS.length - 1;
   const stepProgress = ((currentStep + 1) / STEPS.length) * 100;
-
-  const stepHints: Record<StepType, string> = {
-    personal: 'Capture core identity and contact information, including location details.',
-    dob: 'Capture date of birth and identity details used for KYC and profile verification.',
-    banking: 'Capture bank details used for disbursement and account verification.',
-    employment: 'Fill in employment records used for risk assessment and repayment planning.',
-    emergency: 'Add fallback contact information and preferred communication channel.',
-    status: 'Set client lifecycle state for access and eligibility controls.',
-  };
+  const hasChanges = isEditMode && (
+    snapshotFormData(formData) !== initialFormSnapshot || !!idAttachmentFile
+  );
 
   // Handle click outside to close
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -476,10 +537,18 @@ export function ClientFormModal({
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {STEPS.map((step, index) => (
-                  <span
+                  <button
                     key={step.id}
+                    type="button"
+                    onClick={() => {
+                      if (isEditMode) {
+                        setCurrentStep(index);
+                      }
+                    }}
+                    disabled={isLoading || !isEditMode}
                     className={cn(
-                      'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium border',
+                      'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium border transition-colors',
+                      isEditMode ? 'cursor-pointer hover:border-primary/40' : 'cursor-default',
                       index < currentStep
                         ? 'bg-primary/10 text-primary border-primary/20'
                         : index === currentStep
@@ -488,18 +557,13 @@ export function ClientFormModal({
                     )}
                   >
                     {index < currentStep ? 'Done' : `Step ${index + 1}`} · {step.label}
-                  </span>
+                  </button>
                 ))}
               </div>
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5">
               <div className="space-y-4">
-                <Card className="border-dashed">
-                  <CardContent className="pt-6 pb-5">
-                    <p className="text-sm text-muted-foreground">{stepHints[activeStepId]}</p>
-                  </CardContent>
-                </Card>
             {/* Personal Information Step */}
             {activeStepId === 'personal' && (
               <FieldGroup>
@@ -726,12 +790,12 @@ export function ClientFormModal({
 
                   <Field>
                     <FieldLabel htmlFor="nationality">Nationality</FieldLabel>
-                    <Input
-                      id="nationality"
+                    <SearchableSelect
+                      options={NATIONALITY_OPTIONS}
                       value={formData.nationality}
-                      onChange={(e) =>
-                        setFormData({ ...formData, nationality: e.target.value })
-                      }
+                      onValueChange={(value) => setFormData({ ...formData, nationality: value })}
+                      placeholder="Select nationality"
+                      searchPlaceholder="Search nationality..."
                       disabled={isLoading}
                     />
                   </Field>
@@ -821,6 +885,23 @@ export function ClientFormModal({
                     />
                   </Field>
                 </div>
+
+                <Field>
+                  <FieldLabel htmlFor="id_attachment">ID Attachment</FieldLabel>
+                  <Input
+                    id="id_attachment"
+                    type="file"
+                    accept=".pdf,image/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setIdAttachmentFile(file);
+                    }}
+                    disabled={isLoading}
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Attach ID document (PDF or image). Max size depends on storage limits.
+                  </p>
+                </Field>
               </FieldGroup>
             )}
 
@@ -1039,32 +1120,6 @@ export function ClientFormModal({
               </FieldGroup>
             )}
 
-            {/* Status Step */}
-            {activeStepId === 'status' && (
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="status">Status *</FieldLabel>
-                  <Select
-                    key={`status-${client?.id || 'new'}-${formData.status}`}
-                    value={formData.status}
-                    onValueChange={(value: 'active' | 'inactive' | 'blacklisted') =>
-                      setFormData({ ...formData, status: value })
-                    }
-                    disabled={isLoading}
-                  >
-                    <SelectTrigger id="status">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="z-[10000]">
-                      <SelectItem value="active">Active</SelectItem>
-                      <SelectItem value="inactive">Inactive</SelectItem>
-                      <SelectItem value="blacklisted">Blacklisted</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-              </FieldGroup>
-            )}
-
               </div>
             </div>
 
@@ -1098,7 +1153,7 @@ export function ClientFormModal({
                   >
                     Next
                   </Button>
-                ) : (
+                ) : !isEditMode ? (
                   <Button 
                     type="button"
                     onClick={handleSubmit}
@@ -1109,6 +1164,15 @@ export function ClientFormModal({
                       : isEditMode
                       ? 'Update Client'
                       : 'Create Client'}
+                  </Button>
+                ) : null}
+                {isEditMode && (
+                  <Button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={isLoading || !hasChanges}
+                  >
+                    {isLoading ? 'Saving...' : 'Save Changes'}
                   </Button>
                 )}
               </div>

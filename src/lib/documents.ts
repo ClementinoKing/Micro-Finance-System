@@ -75,6 +75,52 @@ export async function uploadClientDocument(
 }
 
 /**
+ * Upload an ID document file for a client.
+ * Handles file storage upload and creates a documents row with document_type='id'.
+ */
+export async function uploadClientIdDocument(
+  clientId: string,
+  file: File,
+  idType?: 'national_id' | 'passport' | 'drivers_license' | null,
+  description?: string
+): Promise<{ data: Document | null; error: any }> {
+  try {
+    // Generate unique file path
+    const timestamp = Date.now();
+    const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+    const filePath = `clients/${clientId}/${timestamp}_${sanitizedFileName}`;
+
+    // Upload file to storage (with compression for images)
+    const { data: uploadData, error: uploadError } = await uploadFileToStorage(
+      file,
+      'documents',
+      filePath,
+      true
+    );
+
+    if (uploadError || !uploadData) {
+      return { data: null, error: uploadError ?? { message: 'Upload failed' } };
+    }
+
+    const finalFileSize = uploadData.compressedSize || file.size;
+
+    return await uploadClientDocument(clientId, {
+      document_type: 'id',
+      name: file.name,
+      file_path: uploadData.path,
+      file_name: file.name,
+      file_size: finalFileSize,
+      mime_type: file.type || null,
+      description: description || null,
+      id_type: idType || null,
+      expiry_date: null,
+    });
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
  * Upload file to Cloudflare R2 through Supabase Edge Function
  * Secrets stay server-side in function environment variables.
  */
@@ -279,6 +325,66 @@ export async function uploadLoanDocument(
         entity_id: loanId,
         application_id: applicationId || null, // Will be auto-populated by trigger if null
         uploaded_by_user_id: user.id,
+      })
+      .select()
+      .single();
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Upload a document file for a loan and create a documents row.
+ */
+export async function uploadLoanDocumentFile(
+  loanId: string,
+  file: File,
+  documentType: Document['document_type'] = 'other',
+  description?: string,
+  idType?: 'national_id' | 'passport' | 'drivers_license' | null,
+  expiryDate?: string | null
+): Promise<{ data: Document | null; error: any }> {
+  try {
+    const { user, error: userError } = await getCurrentUserNetworkAware();
+    if (userError || !user) {
+      return { data: null, error: { message: 'User not authenticated' } };
+    }
+
+    const timestamp = Date.now();
+    const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+    const filePath = `loans/${loanId}/${timestamp}_${sanitizedFileName}`;
+
+    const { data: uploadData, error: uploadError } = await uploadFileToStorage(
+      file,
+      'documents',
+      filePath,
+      true
+    );
+
+    if (uploadError || !uploadData) {
+      return { data: null, error: uploadError ?? { message: 'Upload failed' } };
+    }
+
+    const finalFileSize = uploadData.compressedSize || file.size;
+
+    const { data, error } = await supabase
+      .from('documents')
+      .insert({
+        entity_type: 'loan',
+        entity_id: loanId,
+        application_id: null,
+        document_type: documentType,
+        name: file.name,
+        file_path: uploadData.path,
+        file_name: file.name,
+        file_size: finalFileSize,
+        mime_type: file.type || null,
+        uploaded_by_user_id: user.id,
+        description: description || null,
+        id_type: idType || null,
+        expiry_date: expiryDate || null,
       })
       .select()
       .single();

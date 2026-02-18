@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -47,6 +47,7 @@ export function CollateralStep({
 }: CollateralStepProps) {
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [assessedValueDisplay, setAssessedValueDisplay] = useState('');
   const [formData, setFormData] = useState<CollateralFormData>({
     collateral_type: '',
     description: '',
@@ -69,7 +70,16 @@ export function CollateralStep({
     });
     setShowAddForm(false);
     setEditingIndex(null);
+    setAssessedValueDisplay('');
   };
+
+  useEffect(() => {
+    setAssessedValueDisplay(
+      formData.assessed_value && formData.assessed_value > 0
+        ? formData.assessed_value.toLocaleString('en-US')
+        : ''
+    );
+  }, [formData.assessed_value]);
 
   const handleAdd = () => {
     if (!formData.collateral_type || !formData.assessed_value || formData.assessed_value <= 0) {
@@ -159,7 +169,11 @@ export function CollateralStep({
                 <Select
                   value={formData.collateral_type}
                   onValueChange={(value) =>
-                    setFormData({ ...formData, collateral_type: value })
+                    setFormData({
+                      ...formData,
+                      collateral_type: value,
+                      registration_number: value === 'vehicle' ? formData.registration_number : '',
+                    })
                   }
                 >
                   <SelectTrigger>
@@ -195,17 +209,37 @@ export function CollateralStep({
                   Assessed Value <span className="text-destructive">*</span>
                 </FieldLabel>
                 <Input
-                  type="number"
-                  value={formData.assessed_value || ''}
-                  onChange={(e) =>
+                  type="text"
+                  inputMode="decimal"
+                  value={assessedValueDisplay}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/,/g, '');
+                    if (raw === '') {
+                      setAssessedValueDisplay('');
+                      setFormData({
+                        ...formData,
+                        assessed_value: 0,
+                      });
+                      return;
+                    }
+
+                    if (!/^\d*\.?\d*$/.test(raw)) return;
+
+                    const parsed = Number(raw);
                     setFormData({
                       ...formData,
-                      assessed_value: parseFloat(e.target.value) || 0,
-                    })
-                  }
-                  placeholder="0"
-                  min="0"
-                  step="0.01"
+                      assessed_value: Number.isFinite(parsed) ? parsed : 0,
+                    });
+                    setAssessedValueDisplay(raw);
+                  }}
+                  onBlur={() => {
+                    if (!formData.assessed_value || formData.assessed_value <= 0) {
+                      setAssessedValueDisplay('');
+                      return;
+                    }
+                    setAssessedValueDisplay(formData.assessed_value.toLocaleString('en-US'));
+                  }}
+                  placeholder="0.00"
                 />
                 {errors.assessed_value && (
                   <p className="text-sm text-destructive mt-1">{errors.assessed_value}</p>
@@ -223,16 +257,18 @@ export function CollateralStep({
                 />
               </Field>
 
-              <Field>
-                <FieldLabel>Registration Number</FieldLabel>
-                <Input
-                  value={formData.registration_number}
-                  onChange={(e) =>
-                    setFormData({ ...formData, registration_number: e.target.value })
-                  }
-                  placeholder="Registration or identification number"
-                />
-              </Field>
+              {formData.collateral_type === 'vehicle' && (
+                <Field>
+                  <FieldLabel>Registration Number</FieldLabel>
+                  <Input
+                    value={formData.registration_number}
+                    onChange={(e) =>
+                      setFormData({ ...formData, registration_number: e.target.value })
+                    }
+                    placeholder="Vehicle registration number"
+                  />
+                </Field>
+              )}
 
               <div className="flex items-center space-x-2">
                 <Checkbox
@@ -322,7 +358,7 @@ export function CollateralStep({
                             <span>{collateral.location}</span>
                           </div>
                         )}
-                        {collateral.registration_number && (
+                        {collateral.collateral_type === 'vehicle' && collateral.registration_number && (
                           <div>
                             <span className="text-muted-foreground">Registration: </span>
                             <span>{collateral.registration_number}</span>

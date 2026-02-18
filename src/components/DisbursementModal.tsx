@@ -28,6 +28,7 @@ interface DisbursementModalProps {
     disbursementMethod: 'bank_transfer' | 'cash' | 'cheque';
     disbursementAccount?: string;
     disbursementReference?: string;
+    processingFeePaidUpfront: boolean;
   }) => Promise<void>;
   loan: Loan | null;
   isLoading?: boolean;
@@ -43,6 +44,7 @@ export function DisbursementModal({
   const [disbursementMethod, setDisbursementMethod] = useState<'bank_transfer' | 'cash' | 'cheque'>('bank_transfer');
   const [disbursementAccount, setDisbursementAccount] = useState<string>('');
   const [disbursementReference, setDisbursementReference] = useState<string>('');
+  const [processingFeePaidUpfront, setProcessingFeePaidUpfront] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Generate reference number
@@ -59,6 +61,7 @@ export function DisbursementModal({
       // Reset form when modal opens
       setDisbursementMethod('bank_transfer');
       setDisbursementAccount('');
+      setProcessingFeePaidUpfront(true);
       // Auto-generate reference number
       const refNumber = generateReferenceNumber(loan.loan_number);
       setDisbursementReference(refNumber);
@@ -100,6 +103,7 @@ export function DisbursementModal({
         disbursementMethod,
         disbursementAccount: disbursementAccount || undefined,
         disbursementReference: disbursementReference || undefined,
+        processingFeePaidUpfront,
       });
       onClose();
     } catch (error) {
@@ -167,8 +171,8 @@ export function DisbursementModal({
                 <span className="text-muted-foreground">Principal Amount:</span>
                 <p className="font-medium">
                   {new Intl.NumberFormat('en-US', {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: 0,
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
                   }).format(loan.principal_amount)}
                 </p>
               </div>
@@ -244,6 +248,26 @@ export function DisbursementModal({
                   Auto-generated reference number (can be edited if needed)
                 </p>
               </Field>
+
+              <Field>
+                <FieldLabel htmlFor="processing_fee_handling">Processing Fee Handling</FieldLabel>
+                <Select
+                  value={processingFeePaidUpfront ? 'paid_upfront' : 'include_in_repayment'}
+                  onValueChange={(value) => setProcessingFeePaidUpfront(value === 'paid_upfront')}
+                  disabled={isLoading}
+                >
+                  <SelectTrigger id="processing_fee_handling">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="z-[10000]">
+                    <SelectItem value="paid_upfront">Paid upfront (exclude from repayment)</SelectItem>
+                    <SelectItem value="include_in_repayment">Not paid upfront (include in repayment)</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Choose whether processing fee should be capitalized into loan repayment at disbursement.
+                </p>
+              </Field>
             </FieldGroup>
 
             <div className="flex justify-end gap-2 mt-6 pt-6 border-t">
@@ -270,4 +294,3 @@ export function DisbursementModal({
 
   return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : null;
 }
-

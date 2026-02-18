@@ -51,8 +51,8 @@ type FilterStatus = 'all' | 'pending' | 'active' | 'completed' | 'defaulted' | '
 // Utility functions
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
@@ -92,7 +92,7 @@ function getStatusLabel(status: string): string {
     case 'active':
       return 'Active';
     case 'completed':
-      return 'Completed';
+      return 'Complete';
     case 'defaulted':
       return 'Defaulted';
     case 'written_off':
@@ -328,6 +328,7 @@ export default function Loans() {
     disbursementMethod: 'bank_transfer' | 'cash' | 'cheque';
     disbursementAccount?: string;
     disbursementReference?: string;
+    processingFeePaidUpfront: boolean;
   }) => {
     if (!disbursingLoan) return;
 
@@ -337,7 +338,8 @@ export default function Loans() {
         disbursingLoan.id,
         data.disbursementMethod,
         data.disbursementAccount,
-        data.disbursementReference
+        data.disbursementReference,
+        data.processingFeePaidUpfront
       );
 
       if (error) {
@@ -410,7 +412,7 @@ export default function Loans() {
               <SelectItem value="all">All Statuses</SelectItem>
               <SelectItem value="pending">Pending</SelectItem>
               <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="completed">Completed</SelectItem>
+              <SelectItem value="completed">Complete</SelectItem>
               <SelectItem value="defaulted">Defaulted</SelectItem>
               <SelectItem value="written_off">Written Off</SelectItem>
               <SelectItem value="cancelled">Cancelled</SelectItem>

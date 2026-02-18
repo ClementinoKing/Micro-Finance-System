@@ -6,6 +6,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
@@ -41,9 +42,13 @@ serve(async (req) => {
       }
     );
 
-    const today = new Date().toISOString().split('T')[0];
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const requestBody = await req.json().catch(() => ({}));
+    const effectiveDate = typeof requestBody?.effectiveDate === 'string'
+      ? requestBody.effectiveDate
+      : null;
+    const today = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
+    const thirtyDaysAgo = addDaysIso(today, -30);
+    const sixtyDaysAgo = addDaysIso(today, -60);
 
     console.log(`Processing critical overdue loans alert for ${today}`);
 
@@ -150,6 +155,7 @@ serve(async (req) => {
     // Send email to each admin
     for (const admin of admins) {
       const emailHtml = buildCriticalOverdueEmailHtml({
+        todayDate: today,
         adminName: admin.name,
         overdue30Plus: {
           count: (overdue30Plus || []).length,
@@ -227,6 +233,7 @@ serve(async (req) => {
 });
 
 function buildCriticalOverdueEmailHtml(data: {
+  todayDate: string;
   adminName: string;
   overdue30Plus: { count: number; amount: number; items: any[] };
   overdue60Plus: { count: number; amount: number; items: any[] };
@@ -243,7 +250,7 @@ function buildCriticalOverdueEmailHtml(data: {
 
   const calculateDaysOverdue = (dueDate: string) => {
     const due = new Date(dueDate);
-    const today = new Date();
+    const today = new Date(`${data.todayDate}T00:00:00`);
     today.setHours(0, 0, 0, 0);
     due.setHours(0, 0, 0, 0);
     return Math.floor((today.getTime() - due.getTime()) / (1000 * 60 * 60 * 24));

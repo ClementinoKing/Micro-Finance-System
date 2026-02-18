@@ -3,6 +3,7 @@ import type { CollectionItem } from '@/data/mockCollectionsData';
 import type { RepaymentSchedule } from './repaymentSchedules';
 import type { Loan } from './loans';
 import type { Client } from './clients';
+import { getBusinessDate, getBusinessDateObject } from './businessDate';
 
 interface CollectionCaseState {
   loan_id: string;
@@ -15,7 +16,7 @@ interface CollectionCaseState {
 /**
  * Normalize a month filter (YYYY-MM) to the first day of month (YYYY-MM-01)
  */
-export function toCollectionMonthDate(monthYear?: string): string {
+export function toCollectionMonthDate(monthYear?: string, baseDate?: Date): string {
   if (monthYear) {
     const [yearRaw, monthRaw] = monthYear.split('-');
     const year = Number(yearRaw);
@@ -25,7 +26,7 @@ export function toCollectionMonthDate(monthYear?: string): string {
     }
   }
 
-  const now = new Date();
+  const now = baseDate ?? new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
@@ -36,7 +37,8 @@ export async function recordCollectionReminderSent(
   notes?: string
 ): Promise<{ data: any[] | null; error: any }> {
   try {
-    const collectionMonth = toCollectionMonthDate(monthYear);
+    const businessDate = await getBusinessDateObject();
+    const collectionMonth = toCollectionMonthDate(monthYear, businessDate);
     const { data, error } = await supabase.rpc('record_collection_reminder_sent', {
       p_loan_id: loanId,
       p_collection_month: collectionMonth,
@@ -56,7 +58,8 @@ export async function markCollectionCaseResolved(
   notes?: string
 ): Promise<{ data: any[] | null; error: any }> {
   try {
-    const collectionMonth = toCollectionMonthDate(monthYear);
+    const businessDate = await getBusinessDateObject();
+    const collectionMonth = toCollectionMonthDate(monthYear, businessDate);
     const { data, error } = await supabase.rpc('mark_collection_case_resolved', {
       p_loan_id: loanId,
       p_collection_month: collectionMonth,
@@ -115,9 +118,10 @@ export async function fetchCollections(monthYear?: string): Promise<{
   error: any;
 }> {
   try {
-    const today = new Date();
+    const todayIso = await getBusinessDate();
+    const today = await getBusinessDateObject();
     let targetDate = today;
-    const collectionMonth = toCollectionMonthDate(monthYear);
+    const collectionMonth = toCollectionMonthDate(monthYear, today);
     
     // Parse monthYear if provided (format: "YYYY-MM")
     if (monthYear) {
@@ -125,7 +129,7 @@ export async function fetchCollections(monthYear?: string): Promise<{
       targetDate = new Date(year, month - 1, 1);
     }
     
-    const todayStr = today.toISOString().split('T')[0];
+    const todayStr = todayIso;
     
     // Calculate start and end of target month
     const startOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth(), 1);

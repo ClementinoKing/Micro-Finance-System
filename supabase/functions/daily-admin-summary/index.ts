@@ -6,6 +6,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
@@ -41,7 +42,12 @@ serve(async (req) => {
       }
     );
 
-    const today = new Date().toISOString().split('T')[0];
+    const requestBody = await req.json().catch(() => ({}));
+    const effectiveDate = typeof requestBody?.effectiveDate === 'string'
+      ? requestBody.effectiveDate
+      : null;
+    const today = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
+    const thirtyDaysAgo = addDaysIso(today, -30);
     console.log(`Processing daily admin summary for ${today}`);
 
     // Fetch all active admin users
@@ -129,7 +135,7 @@ serve(async (req) => {
         )
       `)
       .eq('status', 'overdue')
-      .lte('due_date', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0])
+      .lte('due_date', thirtyDaysAgo)
       .is('loan.deleted_at', null)
       .eq('loan.status', 'active')
       .order('due_date', { ascending: true })

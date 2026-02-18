@@ -26,60 +26,33 @@ export interface RepaymentSchedule {
 export async function generateRepaymentSchedules(
   loanId: string,
   principalAmount: number,
-  monthlyPayment: number,
   termMonths: number,
   interestRate: number,
   startDate: string,
-  _interestMethod: 'simple_compound' | 'true_compound' | 'reducing_balance' = 'simple_compound'
+  interestMethod: 'simple_compound' | 'true_compound' | 'reducing_balance' = 'simple_compound',
+  options?: {
+    paymentNumberOffset?: number;
+    replaceUnpaid?: boolean;
+    repaymentStartDelayDays?: number;
+  }
 ): Promise<{ error: any }> {
   try {
-    const schedules: Omit<RepaymentSchedule, 'id' | 'created_at' | 'updated_at'>[] = [];
-    let remainingPrincipal = principalAmount;
-    
-    // Flat-rate interest calculation:
-    // P = Principal, R = Monthly flat rate (decimal), M = Number of months
-    // monthly_interest = P * R
-    // total_interest = monthly_interest * M
-    const monthlyFlatRate = interestRate / 100; // Convert percentage to decimal (e.g., 9.5% = 0.095)
-    const monthlyInterest = principalAmount * monthlyFlatRate;
-    
-    // Calculate principal per payment (equal distribution)
-    const principalPerPayment = principalAmount / termMonths;
-    // Interest amount is the same for all payments (flat-rate)
-    const interestPerPayment = monthlyInterest;
-    // Use the provided monthlyPayment which includes processing fee portion
-    // This ensures consistency with the loan terms calculation
+    const { error: rpcError } = await supabase.rpc('create_repayment_schedule', {
+      p_loan_id: loanId,
+      p_principal: principalAmount,
+      p_interest_rate: interestRate,
+      p_term_months: termMonths,
+      p_first_due_date: startDate,
+      p_interest_method: interestMethod,
+      p_repayment_start_delay_days: options?.repaymentStartDelayDays ?? 0,
+      p_payment_number_offset: options?.paymentNumberOffset ?? 0,
+      p_replace_unpaid: options?.replaceUnpaid ?? false,
+    });
 
-    const start = new Date(startDate);
-    
-    for (let i = 1; i <= termMonths; i++) {
-      const dueDate = new Date(start);
-      dueDate.setMonth(dueDate.getMonth() + i);
-      
-      // Calculate balance after this payment
-      remainingPrincipal -= principalPerPayment;
-      const balanceAfterPayment = Math.max(0, remainingPrincipal);
-
-      schedules.push({
-        loan_id: loanId,
-        payment_number: i,
-        due_date: dueDate.toISOString().split('T')[0],
-        principal_amount: Math.round(principalPerPayment * 100) / 100,
-        interest_amount: Math.round(interestPerPayment * 100) / 100,
-        total_amount: Math.round(monthlyPayment * 100) / 100, // Use provided monthlyPayment to ensure consistency
-        balance_after_payment: Math.round(balanceAfterPayment * 100) / 100,
-        status: 'pending',
-        paid_date: null,
-        paid_amount: 0,
-        penalty_amount: 0,
-      });
+    if (rpcError) {
+      return { error: rpcError };
     }
-
-    const { error } = await supabase
-      .from('repayment_schedules')
-      .insert(schedules);
-
-    return { error };
+    return { error: null };
   } catch (error) {
     return { error };
   }
@@ -132,4 +105,3 @@ export async function updateRepaymentSchedule(
     return { data: null, error };
   }
 }
-

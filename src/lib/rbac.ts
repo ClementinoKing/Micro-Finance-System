@@ -23,7 +23,7 @@ export function canAccessRoute(userRole: UserRole | null | undefined, route: str
   if (!userRole) return false;
 
   // Admin-only routes
-  const adminOnlyRoutes = ['/admin', '/roles', '/audit-log'];
+  const adminOnlyRoutes = ['/admin', '/roles', '/audit-log', '/simulation-clock'];
   if (adminOnlyRoutes.includes(route)) {
     return userRole === 'admin' || userRole === 'super_admin';
   }
@@ -59,6 +59,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/reports',
       '/documents',
       '/communications',
+      '/simulation-clock',
       '/settings',
       '/admin',
       '/roles',
@@ -83,6 +84,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/reports',
       '/documents',
       '/communications',
+      '/simulation-clock',
       '/settings',
       '/admin',
       '/roles',

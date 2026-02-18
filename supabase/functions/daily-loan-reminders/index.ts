@@ -11,6 +11,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { getEffectiveBusinessDate } from '../_shared/businessDate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
@@ -46,7 +47,11 @@ serve(async (req) => {
       }
     );
 
-    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+    const requestBody = await req.json().catch(() => ({}));
+    const effectiveDate = typeof requestBody?.effectiveDate === 'string'
+      ? requestBody.effectiveDate
+      : null;
+    const today = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
     console.log(`Processing daily loan reminders for ${today}`);
 
     // Fetch all active credit officers

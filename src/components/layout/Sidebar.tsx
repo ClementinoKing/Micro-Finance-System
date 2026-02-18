@@ -31,6 +31,7 @@ import {
   X,
   History,
   ClipboardCheck,
+  FlaskConical,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -64,6 +65,7 @@ const navItems: NavItem[] = [
   { label: 'Audit Log', path: '/audit-log', icon: History, group: 'finance' },
   { label: 'Users', path: '/admin', icon: User, group: 'admin' },
   { label: 'Roles', path: '/roles', icon: ShieldCheck, group: 'admin' },
+  { label: 'Simulation Clock', path: '/simulation-clock', icon: FlaskConical, group: 'admin' },
   { label: 'Settings', path: '/settings', icon: Settings, group: 'top' },
   { label: 'Help', path: '/help', icon: HelpCircle, group: 'top' },
 ];
@@ -94,7 +96,15 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   const accessibleNavItems = useMemo(() => {
     const userRole = userProfile?.role;
     const accessibleRoutes = getAccessibleNavItems(userRole);
-    return navItems.filter((item) => accessibleRoutes.includes(item.path));
+    const appEnv = (import.meta.env.VITE_APP_ENV || '').toLowerCase();
+    const isStaging = appEnv === 'staging';
+    const canSeeSimulationClock = isStaging && (userRole === 'admin' || userRole === 'super_admin');
+
+    return navItems.filter((item) => {
+      if (!accessibleRoutes.includes(item.path)) return false;
+      if (item.path === '/simulation-clock' && !canSeeSimulationClock) return false;
+      return true;
+    });
   }, [userProfile?.role]);
 
   const groupedNavItems = useMemo(() => {

@@ -60,20 +60,22 @@ import { PageLoader } from '@/components/ui/PageLoader';
 import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
 import { fetchUsers, type User } from '@/lib/users';
 import { LoanApplicationFormModal } from '@/components/LoanApplicationFormModal';
+import type { LoanApplicationSubmitOptions } from '@/components/LoanApplicationFormModal';
 import { AssignReviewerModal } from '@/components/AssignReviewerModal';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/lib/toast';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TablePagination } from '@/components/ui/TablePagination';
+import { createCollaterals } from '@/lib/collaterals';
 
 type FilterStatus = 'all' | 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
 
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
@@ -510,7 +512,10 @@ export default function Applications() {
 
 
   // Handle form submit
-  const handleFormSubmit = async (data: CreateLoanApplicationData | UpdateLoanApplicationData) => {
+  const handleFormSubmit = async (
+    data: CreateLoanApplicationData | UpdateLoanApplicationData,
+    options?: LoanApplicationSubmitOptions
+  ) => {
     setIsSubmitting(true);
     try {
       if (editingApplication) {
@@ -520,10 +525,21 @@ export default function Applications() {
         }
         toast.success('Application updated successfully');
       } else {
-        const { error } = await createLoanApplication(data as CreateLoanApplicationData);
+        const { data: createdApplication, error } = await createLoanApplication(
+          data as CreateLoanApplicationData,
+          options?.groupMembers
+        );
         if (error) {
           throw new Error(error.message || 'Failed to create application');
         }
+
+        if (createdApplication && options?.collaterals && options.collaterals.length > 0) {
+          const { error: collateralError } = await createCollaterals(createdApplication.id, options.collaterals);
+          if (collateralError) {
+            console.error('Failed to create collaterals:', collateralError);
+          }
+        }
+
         toast.success('Application created successfully');
       }
       await loadData();

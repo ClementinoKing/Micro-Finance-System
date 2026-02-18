@@ -88,6 +88,18 @@ async function invokeSendCommunicationFunction(body: Record<string, unknown>) {
     };
   }
 
+  if (responseData?.skipped) {
+    return {
+      data: null,
+      error: {
+        message:
+          normalizeErrorValue(responseData?.error) ||
+          normalizeErrorValue(responseData?.message) ||
+          'Communication sending was skipped by server configuration.',
+      },
+    };
+  }
+
   return { data: responseData, error: null };
 }
 

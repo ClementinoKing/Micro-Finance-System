@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { Fragment, useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Card,
   CardContent,
@@ -35,12 +35,14 @@ import {
   X,
   Plus,
   Check,
+  ChevronRight,
+  ChevronDown,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   fetchRepayments,
   fetchRepayment,
-  createRepayment,
+  processRepayment,
   confirmRepayment,
   type RepaymentWithRelations,
   type CreateRepaymentData,
@@ -52,6 +54,7 @@ import { useNavigate } from 'react-router-dom';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 import { TablePagination } from '@/components/ui/TablePagination';
+import { uploadLoanDocumentFile } from '@/lib/documents';
 
 type FilterStatus = 'all' | 'pending' | 'confirmed' | 'reversed' | 'failed';
 type FilterPaymentMethod = 'all' | 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque' | 'payroll_deduction';
@@ -59,15 +62,15 @@ type FilterPaymentMethod = 'all' | 'bank_transfer' | 'mobile_money' | 'cash' | '
 // Utility functions
 function formatCurrency(value: number): string {
   return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
@@ -168,6 +171,7 @@ export default function Repayments() {
   const [confirmingRepaymentId, setConfirmingRepaymentId] = useState<string | null>(null);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [repaymentToConfirm, setRepaymentToConfirm] = useState<RepaymentWithRelations | null>(null);
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
 
   // Load data
   useEffect(() => {
@@ -313,6 +317,13 @@ export default function Repayments() {
     }
   };
 
+  const toggleRowExpanded = (repaymentId: string) => {
+    setExpandedRows((prev) => ({
+      ...prev,
+      [repaymentId]: !prev[repaymentId],
+    }));
+  };
+
   // Clear filters
   const clearFilters = () => {
     setStatusFilter('all');
@@ -353,14 +364,51 @@ export default function Repayments() {
   };
 
   // Handle form submit
-  const handleFormSubmit = async (data: CreateRepaymentData) => {
+  const handleFormSubmit = async (data: CreateRepaymentData & { batch_items?: CreateRepaymentData[] }, attachments: File[] = []) => {
     setIsSubmitting(true);
     try {
-      const { error } = await createRepayment(data);
-      if (error) {
-        throw new Error(error.message || 'Failed to create repayment');
+      const inputs = data.batch_items && data.batch_items.length > 0 ? data.batch_items : [data];
+      const createdRepayments: { repayment_number: string }[] = [];
+
+      for (const input of inputs) {
+        const { data: createdRepayment, error } = await processRepayment(input);
+        if (error || !createdRepayment) {
+          throw new Error(error?.message || 'Failed to process repayment');
+        }
+        createdRepayments.push({ repayment_number: createdRepayment.repayment_number });
       }
-      toast.success('Repayment recorded successfully');
+
+      if (attachments.length > 0) {
+        let uploadedCount = 0;
+        const batchLabel =
+          createdRepayments.length > 1
+            ? `${createdRepayments.length} repayments`
+            : createdRepayments[0]?.repayment_number || 'repayment';
+        for (const file of attachments) {
+          const { error: uploadError } = await uploadLoanDocumentFile(
+            data.loan_id,
+            file,
+            'other',
+            `Repayment attachment (${batchLabel})`
+          );
+          if (uploadError) {
+            throw new Error(uploadError.message || `Failed to upload attachment: ${file.name}`);
+          }
+          uploadedCount += 1;
+        }
+        toast.success(
+          createdRepayments.length > 1
+            ? `${createdRepayments.length} repayments recorded as pending and ${uploadedCount} attachment(s) uploaded`
+            : `Repayment recorded as pending and ${uploadedCount} attachment(s) uploaded`
+        );
+      } else {
+        toast.success(
+          createdRepayments.length > 1
+            ? `${createdRepayments.length} repayments recorded as pending admin confirmation`
+            : 'Repayment recorded as pending admin confirmation'
+        );
+      }
+
       await loadData();
       setIsFormModalOpen(false);
     } catch (err: any) {
@@ -499,10 +547,11 @@ export default function Repayments() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border overflow-x-auto">
+          <div className="rounded-md border">
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10" />
                   <TableHead
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => handleSort('repayment_number')}
@@ -548,10 +597,6 @@ export default function Repayments() {
                       <ArrowUpDown className="h-4 w-4" />
                     </div>
                   </TableHead>
-                  <TableHead className="text-right">Principal</TableHead>
-                  <TableHead className="text-right">Interest</TableHead>
-                  <TableHead className="text-right">Penalty</TableHead>
-                  <TableHead>Payment Method</TableHead>
                   <TableHead
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => handleSort('status')}
@@ -561,103 +606,141 @@ export default function Repayments() {
                       <ArrowUpDown className="h-4 w-4" />
                     </div>
                   </TableHead>
-                  <TableHead>Recorded By</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paginatedRepayments.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={12} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                       No repayments found
                     </TableCell>
                   </TableRow>
                 ) : (
                   paginatedRepayments.map((repayment) => {
+                    const isExpanded = !!expandedRows[repayment.id];
                     return (
-                      <TableRow key={repayment.id}>
-                        <TableCell className="font-medium">
-                          <button
-                            className="text-primary hover:underline"
-                            onClick={() => handleView(repayment.id)}
-                          >
-                            {repayment.repayment_number}
-                          </button>
-                        </TableCell>
-                        <TableCell>
-                          <button
-                            className="text-primary hover:underline"
-                            onClick={() => handleLoanClick(repayment.loan_id)}
-                          >
-                            {repayment.loan.loan_number}
-                          </button>
-                        </TableCell>
-                        <TableCell>
-                          <div className="font-medium">
-                            {getClientDisplayName(repayment)}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {formatDate(repayment.payment_date)}
-                        </TableCell>
-                        <TableCell className="text-right font-medium">
-                          {formatNumber(repayment.amount)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {formatNumber(repayment.principal_amount)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {formatNumber(repayment.interest_amount)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {repayment.penalty_amount > 0 ? (
-                            <span className="text-red-600">
-                              {formatNumber(repayment.penalty_amount)}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">0</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {getPaymentMethodLabel(repayment.payment_method)}
-                        </TableCell>
-                        <TableCell>
-                          <span
-                            className={cn(
-                              'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                              getStatusBadgeColor(repayment.status)
-                            )}
-                          >
-                            {getStatusLabel(repayment.status)}
-                          </span>
-                        </TableCell>
-                        <TableCell>
-                          {repayment.recorded_by_user?.name || 'N/A'}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-2">
-                            {userProfile?.role === 'admin' && repayment.status === 'pending' && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => handleConfirmClick(repayment)}
-                                title="Confirm Repayment"
-                                disabled={confirmingRepaymentId === repayment.id}
-                              >
-                                <Check className="h-4 w-4 text-green-600" />
-                              </Button>
-                            )}
+                      <Fragment key={repayment.id}>
+                        <TableRow>
+                          <TableCell>
                             <Button
                               variant="ghost"
                               size="icon"
-                              onClick={() => handleView(repayment.id)}
-                              title="View Details"
+                              className="h-7 w-7"
+                              onClick={() => toggleRowExpanded(repayment.id)}
+                              title={isExpanded ? 'Collapse details' : 'Expand details'}
                             >
-                              <Eye className="h-4 w-4" />
+                              {isExpanded ? (
+                                <ChevronDown className="h-4 w-4" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4" />
+                              )}
                             </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
+                          </TableCell>
+                          <TableCell className="font-medium">
+                            <button
+                              className="text-primary hover:underline"
+                              onClick={() => handleView(repayment.id)}
+                            >
+                              {repayment.repayment_number}
+                            </button>
+                          </TableCell>
+                          <TableCell>
+                            <button
+                              className="text-primary hover:underline"
+                              onClick={() => handleLoanClick(repayment.loan_id)}
+                            >
+                              {repayment.loan.loan_number}
+                            </button>
+                          </TableCell>
+                          <TableCell>
+                            <div className="font-medium">
+                              {getClientDisplayName(repayment)}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            {formatDate(repayment.payment_date)}
+                          </TableCell>
+                          <TableCell className="text-right font-medium">
+                            {formatNumber(repayment.amount)}
+                          </TableCell>
+                          <TableCell>
+                            <span
+                              className={cn(
+                                'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                                getStatusBadgeColor(repayment.status)
+                              )}
+                            >
+                              {getStatusLabel(repayment.status)}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center justify-end gap-2">
+                              {userProfile?.role === 'admin' && repayment.status === 'pending' && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => handleConfirmClick(repayment)}
+                                  title="Confirm Repayment"
+                                  disabled={confirmingRepaymentId === repayment.id}
+                                >
+                                  <Check className="h-4 w-4 text-green-600" />
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => handleView(repayment.id)}
+                                title="View Details"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                        {isExpanded && (
+                          <TableRow className="bg-muted/25">
+                            <TableCell colSpan={8}>
+                              <div className="grid gap-4 p-3 sm:grid-cols-2 lg:grid-cols-4">
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Principal</p>
+                                  <p className="font-medium">{formatNumber(repayment.principal_amount)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Interest</p>
+                                  <p className="font-medium">{formatNumber(repayment.interest_amount)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Penalty</p>
+                                  <p className={cn('font-medium', repayment.penalty_amount > 0 ? 'text-red-600' : 'text-muted-foreground')}>
+                                    {repayment.penalty_amount > 0 ? formatNumber(repayment.penalty_amount) : '0'}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Payment Method</p>
+                                  <p className="font-medium">{getPaymentMethodLabel(repayment.payment_method)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Recorded By</p>
+                                  <p className="font-medium">{repayment.recorded_by_user?.name || 'N/A'}</p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Reference #</p>
+                                  <p className="font-medium">{repayment.reference_number || 'N/A'}</p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Receipt #</p>
+                                  <p className="font-medium">{repayment.receipt_number || 'N/A'}</p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Due Date</p>
+                                  <p className="font-medium">{formatDate(repayment.schedule?.due_date)}</p>
+                                </div>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </Fragment>
                     );
                   })
                 )}

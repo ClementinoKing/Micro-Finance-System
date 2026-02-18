@@ -36,10 +36,17 @@ import {
   Users,
   Shield,
   Banknote,
+  ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Client } from '@/lib/clients';
 import { fetchClient, updateClient, type UpdateClientData } from '@/lib/clients';
+import {
+  uploadClientIdDocument,
+  fetchDocuments,
+  getDocumentUrl,
+  type Document as ClientDocument,
+} from '@/lib/documents';
 import { supabase } from '@/lib/supabase';
 import type { LoanWithRelations } from '@/lib/loans';
 import type { LoanApplicationWithRelations } from '@/lib/loanApplications';
@@ -59,6 +66,8 @@ export default function ClientDetail() {
   const [loading, setLoading] = useState(true);
   const [loadingLoans, setLoadingLoans] = useState(false);
   const [loadingApplications, setLoadingApplications] = useState(false);
+  const [documents, setDocuments] = useState<ClientDocument[]>([]);
+  const [loadingDocuments, setLoadingDocuments] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
   const [loanCurrentPage, setLoanCurrentPage] = useState(1);
@@ -71,6 +80,7 @@ export default function ClientDetail() {
       loadClient();
       loadLoans();
       loadApplications();
+      loadDocuments();
     }
   }, [id]);
 
@@ -169,6 +179,25 @@ export default function ClientDetail() {
     }
   };
 
+  const loadDocuments = async () => {
+    if (!id) return;
+    setLoadingDocuments(true);
+    try {
+      const { data, error } = await fetchDocuments('client', id);
+      if (error) {
+        console.error('Failed to load documents:', error);
+        setDocuments([]);
+        return;
+      }
+      setDocuments(data || []);
+    } catch (error) {
+      console.error('Failed to load documents:', error);
+      setDocuments([]);
+    } finally {
+      setLoadingDocuments(false);
+    }
+  };
+
   // Check if user can edit this client
   const canEdit = userProfile?.role === 'admin' || 
     (userProfile?.role === 'credit_officer' && client?.created_by_user_id === userProfile.id);
@@ -224,8 +253,8 @@ export default function ClientDetail() {
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(value);
   };
 
@@ -236,6 +265,15 @@ export default function ClientDetail() {
       month: 'long',
       day: 'numeric',
     });
+  };
+
+  const openDocument = async (document: ClientDocument) => {
+    const url = await getDocumentUrl(document.file_path);
+    if (!url) {
+      toast.error('Failed to open document');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   // Calculate statistics
@@ -260,7 +298,10 @@ export default function ClientDetail() {
     applicationCurrentPage * applicationItemsPerPage
   );
 
-  const handleEditSubmit = async (data: UpdateClientData) => {
+  const handleEditSubmit = async (
+    data: UpdateClientData,
+    options?: { idAttachmentFile?: File | null }
+  ) => {
     if (!client) return;
     setIsSubmittingEdit(true);
     try {
@@ -268,7 +309,18 @@ export default function ClientDetail() {
       if (error) {
         throw new Error(error.message || 'Failed to update client');
       }
+      if (options?.idAttachmentFile) {
+        const { error: uploadError } = await uploadClientIdDocument(
+          client.id,
+          options.idAttachmentFile,
+          data.id_type || client.id_type || null
+        );
+        if (uploadError) {
+          throw new Error(uploadError.message || 'Failed to upload ID attachment');
+        }
+      }
       await loadClient();
+      await loadDocuments();
       toast.success('Client updated successfully');
     } catch (err: any) {
       toast.error(err.message || 'Failed to update client');
@@ -784,6 +836,67 @@ export default function ClientDetail() {
               </CardContent>
             </Card>
           )}
+
+          {/* Client Documents Card */}
+          <Card className={cn(panelCardClass, 'lg:col-span-12')}>
+            <CardHeader className="border-b">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-indigo-500/10">
+                  <FileText className="h-5 w-5 text-indigo-600" />
+                </div>
+                <CardTitle>Client Documents</CardTitle>
+              </div>
+              <CardDescription>
+                Uploaded files linked directly to this client profile.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="pt-6">
+              {loadingDocuments ? (
+                <div className="text-sm text-muted-foreground">Loading documents...</div>
+              ) : documents.length === 0 ? (
+                <div className="text-center py-10 text-muted-foreground">
+                  <FileText className="h-10 w-10 mx-auto mb-3 opacity-50" />
+                  <p className="text-sm font-medium">No documents uploaded yet</p>
+                </div>
+              ) : (
+                <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-muted/50">
+                        <TableHead className="font-semibold">Document</TableHead>
+                        <TableHead className="font-semibold">Type</TableHead>
+                        <TableHead className="font-semibold">ID Type</TableHead>
+                        <TableHead className="font-semibold">Uploaded</TableHead>
+                        <TableHead className="text-right font-semibold">Action</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {documents.map((document) => (
+                        <TableRow key={document.id} className="hover:bg-muted/50">
+                          <TableCell className="font-medium">{document.name || document.file_name}</TableCell>
+                          <TableCell className="capitalize">{document.document_type.replace(/_/g, ' ')}</TableCell>
+                          <TableCell className="capitalize">
+                            {document.id_type ? document.id_type.replace(/_/g, ' ') : 'N/A'}
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">{formatDate(document.created_at)}</TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openDocument(document)}
+                            >
+                              <ExternalLink className="h-4 w-4 mr-2" />
+                              Open
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           {/* Loans Card */}
           <Card className={cn(panelCardClass, 'lg:col-span-12')}>

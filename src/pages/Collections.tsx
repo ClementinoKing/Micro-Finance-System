@@ -53,6 +53,7 @@ import {
   markCollectionCaseResolved,
   recordCollectionReminderSent,
 } from '@/lib/collections';
+import { getBusinessDateObject } from '@/lib/businessDate';
 import { RepaymentScheduleModal } from '@/components/RepaymentScheduleModal';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TablePagination } from '@/components/ui/TablePagination';
@@ -62,8 +63,8 @@ type FilterStatus = 'all' | 'overdue' | 'delinquent' | 'in_collections' | 'resol
 // Utility functions
 function formatCurrency(value: number): string {
   return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
@@ -125,9 +126,9 @@ function getStatusLabel(status: string, isPersistedResolved: boolean = false): s
   }
 }
 
-function calculateDaysUntilDue(dueDate: string | null): number | null {
+function calculateDaysUntilDue(dueDate: string | null, referenceDate: Date = new Date()): number | null {
   if (!dueDate) return null;
-  const today = new Date();
+  const today = new Date(referenceDate);
   today.setHours(0, 0, 0, 0);
   const due = new Date(dueDate);
   due.setHours(0, 0, 0, 0);
@@ -171,6 +172,7 @@ export default function Collections() {
   const [collections, setCollections] = useState<CollectionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [businessToday, setBusinessToday] = useState<Date>(() => new Date());
 
   // Filter state
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
@@ -198,7 +200,7 @@ export default function Collections() {
   // Generate month options (last 12 months + current + next 3 months)
   const monthOptions = useMemo(() => {
     const options: { value: string; label: string }[] = [];
-    const today = new Date();
+    const today = new Date(businessToday);
     
     // Add past 12 months
     for (let i = 12; i >= 1; i--) {
@@ -222,7 +224,7 @@ export default function Collections() {
     }
     
     return options;
-  }, []);
+  }, [businessToday]);
 
   // Load data
   useEffect(() => {
@@ -233,6 +235,19 @@ export default function Collections() {
     setLoading(true);
     setError(null);
     try {
+      const currentBusinessDate = await getBusinessDateObject({ forceRefresh: true });
+      setBusinessToday(currentBusinessDate);
+
+      // Keep selected month aligned with simulation month while user stays on default selection.
+      const realNow = new Date();
+      const realCurrentMonth = `${realNow.getFullYear()}-${String(realNow.getMonth() + 1).padStart(2, '0')}`;
+      const simulationCurrentMonth = `${currentBusinessDate.getFullYear()}-${String(currentBusinessDate.getMonth() + 1).padStart(2, '0')}`;
+      if (selectedMonth === realCurrentMonth && selectedMonth !== simulationCurrentMonth) {
+        setSelectedMonth(simulationCurrentMonth);
+        setLoading(false);
+        return;
+      }
+
       const { data, error } = await fetchCollections(selectedMonth);
       if (error) {
         setError(error.message || 'Failed to load collections data');
@@ -252,7 +267,7 @@ export default function Collections() {
   const summaryStats = useMemo(() => {
     const overdue = collections.filter(item => item.days_overdue > 0).length;
     const upcoming = collections.filter(item => {
-      const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+      const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessToday);
       return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
     }).length;
     const collected = collections.filter(item => item.status === 'collected').length;
@@ -262,7 +277,7 @@ export default function Collections() {
       .filter(item => item.status === 'collected')
       .reduce((sum, item) => sum + item.monthly_payment, 0);
     return { overdue, upcoming, collected, totalAmount, totalMonthly, collectedAmount };
-  }, [collections]);
+  }, [collections, businessToday]);
 
   // Filter collections
   const filteredCollections = useMemo(() => {
@@ -273,7 +288,7 @@ export default function Collections() {
       if (statusFilter === 'upcoming') {
         // Filter for upcoming payments (not overdue)
         filtered = filtered.filter((item) => {
-          const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+          const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessToday);
           return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
         });
       } else {
@@ -293,7 +308,7 @@ export default function Collections() {
     }
 
     return filtered;
-  }, [collections, statusFilter, searchQuery]);
+  }, [collections, statusFilter, searchQuery, businessToday]);
 
   // Sort collections
   const sortedCollections = useMemo(() => {
@@ -366,7 +381,8 @@ export default function Collections() {
       'Last Payment Date': formatDate(item.last_payment_date),
     }));
 
-    exportToCSV(exportData, `collections-${new Date().toISOString().split('T')[0]}.csv`);
+    const businessDateKey = businessToday.toISOString().split('T')[0];
+    exportToCSV(exportData, `collections-${businessDateKey}.csv`);
   };
 
   const handleSendReminder = async (item: CollectionItem) => {
@@ -440,7 +456,7 @@ export default function Collections() {
     setStatusFilter('all');
     setSearchQuery('');
     // Reset to current month
-    const now = new Date();
+    const now = new Date(businessToday);
     setSelectedMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
   };
 
@@ -575,7 +591,7 @@ export default function Collections() {
             </SelectContent>
           </Select>
           {(() => {
-            const now = new Date();
+            const now = new Date(businessToday);
             const currentMonthValue = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
             const hasFilters = statusFilter !== 'all' || searchQuery || selectedMonth !== currentMonthValue;
             return hasFilters && (
@@ -709,7 +725,7 @@ export default function Collections() {
                             {formatDate(item.next_payment_date)}
                           </span>
                           {(() => {
-                            const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+                            const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessToday);
                             if (daysUntilDue !== null && daysUntilDue <= 7 && item.days_overdue === 0) {
                               return (
                                 <span
@@ -746,7 +762,7 @@ export default function Collections() {
                           </span>
                         ) : (
                           (() => {
-                            const daysUntilDue = calculateDaysUntilDue(item.next_payment_date);
+                            const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessToday);
                             if (daysUntilDue !== null) {
                               return (
                                 <span className={cn(

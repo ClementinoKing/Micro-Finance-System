@@ -2,7 +2,6 @@ import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Loan } from './loans';
 import type { User } from './users';
 import { createRepaymentJournal } from './financialJournal';
-import { updateRepaymentSchedule } from './repaymentSchedules';
 
 export interface RepaymentSchedule {
   id: string;
@@ -276,131 +275,18 @@ export async function createRepayment(
 }
 
 /**
- * Process a repayment (complete workflow)
- * Step 5 of lifecycle: Repayments
- * - Creates repayments row
- * - Updates repayment_schedules status to paid
- * - Updates loans aggregates
- * - Creates financial_journal with corresponding entries
+ * Record a repayment as pending.
+ * Loan lifecycle and balances are updated only on admin confirmation.
  */
 export async function processRepayment(
   repaymentData: CreateRepaymentData
 ): Promise<{ data: Repayment | null; error: any }> {
   try {
-    const { user, error: userError } = await getCurrentUserNetworkAware();
-    if (userError || !user) {
-      return { data: null, error: { message: 'User not authenticated' } };
-    }
-
-    // 1. Create repayment record
-    const repayment_number = await generateRepaymentNumber();
-    const { data: repayment, error: repaymentError } = await supabase
-      .from('repayments')
-      .insert({
-        ...repaymentData,
-        repayment_number,
-        penalty_amount: repaymentData.penalty_amount ?? 0,
-        status: 'confirmed', // Auto-confirm for now
-        recorded_by_user_id: user.id,
-        confirmed_by_user_id: user.id,
-      })
-      .select()
-      .single();
-
-    if (repaymentError || !repayment) {
-      return { data: null, error: repaymentError };
-    }
-
-    // 2. Update repayment_schedules if schedule_id provided
-    if (repaymentData.schedule_id) {
-      await updateRepaymentSchedule(repaymentData.schedule_id, {
-        status: 'paid',
-        paid_date: repaymentData.payment_date,
-        paid_amount: repaymentData.amount,
-      });
-    }
-
-    // 3. Update loan aggregates
-    const { data: loan } = await supabase
-      .from('loans')
-      .select('status, total_paid, principal_paid, interest_paid, outstanding_principal, outstanding_interest, total_outstanding, payments_made, payments_remaining, total_interest, accrued_penalties')
-      .eq('id', repaymentData.loan_id)
-      .single();
-
-    if (loan) {
-      const newTotalPaid = (loan.total_paid || 0) + repaymentData.amount;
-      const newPrincipalPaid = (loan.principal_paid || 0) + repaymentData.principal_amount;
-      const newInterestPaid = (loan.interest_paid || 0) + repaymentData.interest_amount;
-      const penaltyPaid = Math.min(
-        loan.accrued_penalties || 0,
-        repaymentData.penalty_amount || 0
-      );
-      const newOutstandingPrincipal = Math.max(0, (loan.outstanding_principal || 0) - repaymentData.principal_amount);
-      const newPaymentsMade = (loan.payments_made || 0) + 1;
-      const newPaymentsRemaining = Math.max(0, (loan.payments_remaining || 0) - 1);
-
-      // Recalculate outstanding interest
-      const newOutstandingInterest = Math.max(0, (loan.total_interest || 0) - newInterestPaid);
-      const newAccruedPenalties = Math.max(0, (loan.accrued_penalties || 0) - penaltyPaid);
-      const newTotalOutstanding = newOutstandingPrincipal + newOutstandingInterest + newAccruedPenalties;
-
-      // Update next_payment_date if there are remaining payments
-      let nextPaymentDate = null;
-      if (newPaymentsRemaining > 0) {
-        const { data: nextSchedule } = await supabase
-          .from('repayment_schedules')
-          .select('due_date')
-          .eq('loan_id', repaymentData.loan_id)
-          .in('status', ['pending', 'overdue'])
-          .order('due_date', { ascending: true })
-          .limit(1)
-          .single();
-        
-        nextPaymentDate = nextSchedule?.due_date || null;
-      }
-
-      // Update loan status to completed if fully paid
-      let newStatus = loan.status;
-      if (newTotalOutstanding <= 0 && newPaymentsRemaining === 0 && newAccruedPenalties <= 0) {
-        newStatus = 'completed';
-      }
-
-      await supabase
-        .from('loans')
-        .update({
-          total_paid: newTotalPaid,
-          principal_paid: newPrincipalPaid,
-          interest_paid: newInterestPaid,
-          outstanding_principal: newOutstandingPrincipal,
-          outstanding_interest: newOutstandingInterest,
-          accrued_penalties: newAccruedPenalties,
-          total_outstanding: newTotalOutstanding,
-          payments_made: newPaymentsMade,
-          payments_remaining: newPaymentsRemaining,
-          last_payment_date: repaymentData.payment_date,
-          next_payment_date: nextPaymentDate,
-          status: newStatus,
-          days_overdue: 0, // Reset overdue when payment is made
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', repaymentData.loan_id);
-    }
-
-    // 4. Create financial journal entry
-    const { error: journalError } = await createRepaymentJournal(
-      repayment.id,
-      repaymentData.loan_id,
-      repaymentData.principal_amount,
-      repaymentData.interest_amount,
-      repaymentData.penalty_amount ?? 0
-    );
-
-    if (journalError) {
-      console.error('Failed to create repayment journal:', journalError);
-      // Don't fail the repayment, but log the error
-    }
-
-    return { data: repayment, error: null };
+    const { data, error } = await createRepayment({
+      ...repaymentData,
+      status: 'pending',
+    });
+    return { data, error };
   } catch (error) {
     return { data: null, error };
   }
@@ -414,7 +300,6 @@ export async function confirmRepayment(
   repaymentId: string
 ): Promise<{ data: Repayment | null; error: any }> {
   try {
-    // Get the current authenticated user
     const { user, error: userError } = await getCurrentUserNetworkAware();
 
     if (userError || !user) {
@@ -424,23 +309,75 @@ export async function confirmRepayment(
       };
     }
 
-    // Update repayment status to confirmed
-    const { data, error } = await supabase
-      .from('repayments')
-      .update({
-        status: 'confirmed',
-        confirmed_by_user_id: user.id,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', repaymentId)
-      .select()
-      .single();
+    const { data: rpcData, error: rpcError } = await supabase.rpc('confirm_repayment', {
+      p_repayment_id: repaymentId,
+    });
 
-    if (error) {
-      return { data: null, error };
+    let repayment: any = null;
+
+    if (rpcError) {
+      // Backward-compatible fallback for environments where confirm_repayment RPC
+      // has not been deployed yet.
+      const rpcMissing =
+        rpcError.code === 'PGRST202' ||
+        String(rpcError.message || '').toLowerCase().includes('could not find the function') ||
+        String(rpcError.message || '').toLowerCase().includes('not found');
+
+      if (!rpcMissing) {
+        return { data: null, error: rpcError };
+      }
+
+      const { data: updatedRepayment, error: updateError } = await supabase
+        .from('repayments')
+        .update({
+          status: 'confirmed',
+          confirmed_by_user_id: user.id,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', repaymentId)
+        .select()
+        .single();
+
+      if (updateError || !updatedRepayment) {
+        return { data: null, error: updateError || { message: 'Failed to confirm repayment' } };
+      }
+
+      repayment = updatedRepayment;
+    } else if (!rpcData) {
+      return { data: null, error: { message: 'Failed to confirm repayment' } };
+    } else {
+      repayment = Array.isArray(rpcData) ? rpcData[0] : rpcData;
     }
 
-    return { data, error: null };
+    const { data: existingJournal, error: existingJournalError } = await supabase
+      .from('financial_journal')
+      .select('id')
+      .eq('related_entity_type', 'repayment')
+      .eq('related_entity_id', repayment.id)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingJournalError) {
+      return { data: null, error: existingJournalError };
+    }
+
+    if (existingJournal) {
+      return { data: repayment, error: null };
+    }
+
+    const { error: journalError } = await createRepaymentJournal(
+      repayment.id,
+      repayment.loan_id,
+      repayment.principal_amount ?? 0,
+      repayment.interest_amount ?? 0,
+      repayment.penalty_amount ?? 0
+    );
+
+    if (journalError) {
+      console.error('Failed to create repayment journal:', journalError);
+    }
+
+    return { data: repayment, error: null };
   } catch (error) {
     return { data: null, error };
   }

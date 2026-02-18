@@ -8,7 +8,7 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const { user, userProfile, loading } = useAuth()
+  const { user, userProfile, loading, mfaRequired } = useAuth()
   const location = useLocation()
 
   if (loading) {
@@ -21,6 +21,10 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
 
   if (!user) {
     return <Navigate to="/" replace />
+  }
+
+  if (mfaRequired) {
+    return <Navigate to="/mfa-verify" replace />
   }
 
   // Check if user has access to this route based on their role

@@ -77,6 +77,13 @@ function normalizePublicError(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+function normalizePublicErrorCode(payload: unknown): string | undefined {
+  const typedPayload = payload as Record<string, unknown> | null;
+  if (!typedPayload) return undefined;
+  const code = typedPayload.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
 export function maskStatementUrlToken(statementUrl: string): string {
   try {
     const parsed = new URL(statementUrl);
@@ -220,11 +227,12 @@ export async function fetchPublicAmortizationStatement(
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
+      const code = normalizePublicErrorCode(payload);
       return {
         data: null,
         error: {
           message: normalizePublicError(payload, 'Failed to load statement'),
-          code: payload?.code,
+          code,
         },
       };
     }

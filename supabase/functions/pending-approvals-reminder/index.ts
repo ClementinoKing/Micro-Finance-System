@@ -6,6 +6,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { getEffectiveBusinessDate } from '../_shared/businessDate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
@@ -40,6 +41,12 @@ serve(async (req) => {
         },
       }
     );
+
+    const requestBody = await req.json().catch(() => ({}));
+    const effectiveDate = typeof requestBody?.effectiveDate === 'string'
+      ? requestBody.effectiveDate
+      : null;
+    const today = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
 
     console.log('Processing pending approvals reminder');
 
@@ -119,6 +126,7 @@ serve(async (req) => {
     // Send email to each admin
     for (const admin of admins) {
       const emailHtml = buildPendingApprovalsEmailHtml({
+        todayDate: today,
         adminName: admin.name,
         pendingApprovals: {
           count: pendingApprovals.length,
@@ -189,6 +197,7 @@ serve(async (req) => {
 });
 
 function buildPendingApprovalsEmailHtml(data: {
+  todayDate: string;
   adminName: string;
   pendingApprovals: { count: number; amount: number; items: any[] };
   applicationsUrl: string;
@@ -206,7 +215,7 @@ function buildPendingApprovalsEmailHtml(data: {
   const calculateDaysSince = (dateString: string | null) => {
     if (!dateString) return 0;
     const date = new Date(dateString);
-    const today = new Date();
+    const today = new Date(`${data.todayDate}T00:00:00`);
     today.setHours(0, 0, 0, 0);
     date.setHours(0, 0, 0, 0);
     return Math.floor((today.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));

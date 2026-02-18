@@ -16,9 +16,11 @@ interface AuthContextType {
   session: AuthSession | null
   userProfile: UserProfile | null
   loading: boolean
-  signIn: (email: string, password: string) => Promise<{ error: any }>
+  mfaRequired: boolean
+  signIn: (email: string, password: string) => Promise<{ error: any; needsMfa?: boolean }>
   signOut: () => Promise<void>
   resetPassword: (email: string) => Promise<{ error: any }>
+  refreshMfaState: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -27,6 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<AuthSession | null>(null)
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
+  const [mfaRequired, setMfaRequired] = useState(false)
   const [loading, setLoading] = useState(true)
   const profileFetchInFlight = useRef(false)
   const lastOfflineAtRef = useRef<number>(0)
@@ -88,6 +91,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const lastFetchedUserId = useRef<string | null>(null)
 
+  const readMfaRequirement = async (): Promise<boolean> => {
+    try {
+      const [{ data: factorsData, error: factorsError }, { data: aalData, error: aalError }] = await Promise.all([
+        supabase.auth.mfa.listFactors(),
+        supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+      ])
+
+      if (factorsError || aalError) {
+        return false
+      }
+
+      const verifiedTotpCount = (factorsData?.totp ?? []).filter((factor: any) => factor?.status === 'verified').length
+      const currentLevel = aalData?.currentLevel ?? null
+      const nextLevel = aalData?.nextLevel ?? null
+      return verifiedTotpCount > 0 && nextLevel === 'aal2' && currentLevel !== 'aal2'
+    } catch {
+      return false
+    }
+  }
+
+  const refreshMfaState = async () => {
+    const required = await readMfaRequirement()
+    setMfaRequired(required)
+  }
+
   useEffect(() => {
     let mounted = true
 
@@ -129,9 +157,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false)
       if (!session?.user) {
         setUserProfile(null)
+        setMfaRequired(false)
         lastFetchedUserId.current = null
         return
       }
+      readMfaRequirement().then((required) => {
+        if (mounted) setMfaRequired(required)
+      })
       const uid = session.user.id
       // Only fetch when user id changed (avoids 429 from repeated fetches on token refresh)
       if (lastFetchedUserId.current !== uid) {
@@ -174,14 +206,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
       }
       
-      return { error }
+      if (error) {
+        return { error, needsMfa: false }
+      }
+
+      const needsMfa = await readMfaRequirement()
+      setMfaRequired(needsMfa)
+
+      return { error: null, needsMfa }
     } catch (err: any) {
       console.error('Sign in exception:', err)
       return { 
         error: { 
           message: err?.message || 'An unexpected error occurred during sign in',
           status: err?.status || 500
-        } 
+        },
+        needsMfa: false,
       }
     }
   }
@@ -189,6 +229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     await supabase.auth.signOut()
     setUserProfile(null)
+    setMfaRequired(false)
   }
 
   const resetPassword = async (email: string) => {
@@ -222,9 +263,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session,
     userProfile,
     loading,
+    mfaRequired,
     signIn,
     signOut,
     resetPassword,
+    refreshMfaState,
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

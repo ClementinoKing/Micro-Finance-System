@@ -26,7 +26,7 @@ interface DocumentUploadModalProps {
   isOpen: boolean;
   onClose: () => void;
   onUpload: (
-    file: File, 
+    files: File[],
     documentType: Document['document_type'], 
     description?: string,
     idType?: 'national_id' | 'passport' | 'drivers_license' | null,
@@ -59,7 +59,7 @@ export function DocumentUploadModal({
   onUpload,
   isLoading = false,
 }: DocumentUploadModalProps) {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [documentType, setDocumentType] = useState<Document['document_type']>('other');
   const [description, setDescription] = useState('');
   const [idType, setIdType] = useState<'national_id' | 'passport' | 'drivers_license' | null>(null);
@@ -67,18 +67,18 @@ export function DocumentUploadModal({
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileSelect = (file: File) => {
-    if (file.size > 10 * 1024 * 1024) {
-      alert('File size must be less than 10MB');
-      return;
+  const handleFileSelect = (files: File[]) => {
+    const validFiles = files.filter((file) => file.size <= 10 * 1024 * 1024);
+    if (validFiles.length !== files.length) {
+      alert('Some files were skipped because they exceed 10MB');
     }
-    setSelectedFile(file);
+    setSelectedFiles(validFiles);
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      handleFileSelect(file);
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      handleFileSelect(files);
     }
   };
 
@@ -97,14 +97,14 @@ export function DocumentUploadModal({
     e.stopPropagation();
     setDragActive(false);
 
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      handleFileSelect(file);
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length > 0) {
+      handleFileSelect(files);
     }
   };
 
   const handleUpload = async () => {
-    if (!selectedFile) return;
+    if (selectedFiles.length === 0) return;
 
     // Only include idType if document type is 'id'
     const finalIdType = documentType === 'id' ? idType : null;
@@ -115,7 +115,7 @@ export function DocumentUploadModal({
       : null;
 
     await onUpload(
-      selectedFile, 
+      selectedFiles,
       documentType, 
       description || undefined,
       finalIdType || undefined,
@@ -123,7 +123,7 @@ export function DocumentUploadModal({
     );
     
     // Reset form
-    setSelectedFile(null);
+    setSelectedFiles([]);
     setDocumentType('other');
     setDescription('');
     setIdType(null);
@@ -135,7 +135,7 @@ export function DocumentUploadModal({
 
   const handleClose = () => {
     if (!isLoading) {
-      setSelectedFile(null);
+      setSelectedFiles([]);
       setDocumentType('other');
       setDescription('');
       setIdType(null);
@@ -240,23 +240,30 @@ export function DocumentUploadModal({
                 type="file"
                 className="hidden"
                 onChange={handleFileInputChange}
+                multiple
                 accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif"
                 disabled={isLoading}
               />
-              {selectedFile ? (
+              {selectedFiles.length > 0 ? (
                 <div className="space-y-2">
                   <FileText className="h-8 w-8 mx-auto text-blue-600" />
-                  <p className="text-sm font-medium">{selectedFile.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatFileSize(selectedFile.size)}
+                  <p className="text-sm font-medium">
+                    {selectedFiles.length} file{selectedFiles.length > 1 ? 's' : ''} selected
                   </p>
+                  <div className="max-h-24 overflow-y-auto space-y-1">
+                    {selectedFiles.map((file) => (
+                      <p key={`${file.name}-${file.size}`} className="text-xs text-muted-foreground">
+                        {file.name} ({formatFileSize(file.size)})
+                      </p>
+                    ))}
+                  </div>
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedFile(null);
+                      setSelectedFiles([]);
                       if (fileInputRef.current) {
                         fileInputRef.current.value = '';
                       }
@@ -271,7 +278,7 @@ export function DocumentUploadModal({
                 <div className="space-y-2">
                   <Upload className="h-8 w-8 mx-auto text-gray-400" />
                   <p className="text-sm text-gray-600">
-                    Click to upload or drag and drop
+                    Click to upload or drag and drop multiple files
                   </p>
                   <p className="text-xs text-gray-500">
                     PDF, Images, Word, Excel (Max 10MB)
@@ -337,7 +344,7 @@ export function DocumentUploadModal({
             <Button
               onClick={handleUpload}
               disabled={
-                !selectedFile || 
+                selectedFiles.length === 0 ||
                 isLoading || 
                 (documentType === 'id' && !idType) ||
                 (documentType === 'id' && !expiryDate)
@@ -352,7 +359,7 @@ export function DocumentUploadModal({
               ) : (
                 <>
                   <Upload className="h-4 w-4 mr-2" />
-                  Upload
+                  Upload {selectedFiles.length > 1 ? `${selectedFiles.length} Files` : 'File'}
                 </>
               )}
             </Button>

@@ -268,7 +268,7 @@ export default function ApplicationDetail() {
   };
 
   const handleUploadDocument = async (
-    file: File,
+    files: File[],
     documentType: Document['document_type'],
     description?: string,
     idType?: 'national_id' | 'passport' | 'drivers_license' | null,
@@ -277,27 +277,28 @@ export default function ApplicationDetail() {
     if (!application) return;
     setIsUploading(true);
     try {
-      const { error } = await uploadApplicationDocument(
-        application.id,
-        file,
-        documentType,
-        description,
-        idType,
-        expiryDate
-      );
-      if (error) {
-        toast.error(`Failed to upload document: ${error.message || 'Unknown error'}`);
-      } else {
-        // Show compression info for images
-        const isImage = file.type.startsWith('image/');
-        if (isImage) {
-          toast.success('Document uploaded successfully (compressed to save space)');
-        } else {
-          toast.success('Document uploaded successfully');
+      let uploadedCount = 0;
+      for (const file of files) {
+        const { error } = await uploadApplicationDocument(
+          application.id,
+          file,
+          documentType,
+          description,
+          idType,
+          expiryDate
+        );
+        if (error) {
+          throw new Error(error.message || `Failed to upload: ${file.name}`);
         }
-        await loadDocuments();
-        setIsUploadModalOpen(false);
+        uploadedCount += 1;
       }
+      toast.success(
+        uploadedCount > 1
+          ? `${uploadedCount} documents uploaded successfully`
+          : 'Document uploaded successfully'
+      );
+      await loadDocuments();
+      setIsUploadModalOpen(false);
     } catch (error) {
       toast.error('Failed to upload document');
     } finally {
@@ -436,8 +437,8 @@ export default function ApplicationDetail() {
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(value);
   };
 

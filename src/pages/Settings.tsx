@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import {
   Card,
   CardContent,
@@ -27,14 +28,24 @@ import {
   KeyRound,
   UserCircle,
   BadgeCheck,
+  ShieldCheck,
+  Copy,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
+import {
+  disableAllMfaFactors,
+  enrollTotp,
+  getMfaStatus,
+  regenerateBackupCodes,
+  verifyTotpEnrollment,
+  type MfaFactor,
+} from '@/lib/mfa';
 
 export default function Settings() {
-  const { user, userProfile } = useAuth();
+  const { user, userProfile, refreshMfaState } = useAuth();
   const [isDark, setIsDark] = useState(false);
   const [loading, setLoading] = useState({
     profile: false,
@@ -59,12 +70,24 @@ export default function Settings() {
     new: false,
     confirm: false,
   });
+  const [disableMfaPassword, setDisableMfaPassword] = useState('');
 
   // Preferences state
   const [preferences, setPreferences] = useState({
     emailNotifications: true,
     smsNotifications: false,
   });
+
+  const [mfaLoading, setMfaLoading] = useState(false);
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaFactors, setMfaFactors] = useState<MfaFactor[]>([]);
+  const [mfaSetupFactorId, setMfaSetupFactorId] = useState<string | null>(null);
+  const [mfaSetupQrCode, setMfaSetupQrCode] = useState<string | null>(null);
+  const [mfaSetupSecret, setMfaSetupSecret] = useState<string | null>(null);
+  const [mfaTotpCode, setMfaTotpCode] = useState('');
+  const [backupCodes, setBackupCodes] = useState<string[]>([]);
+  const [hasSavedBackupCodes, setHasSavedBackupCodes] = useState(false);
+  const [showBackupCodesPanel, setShowBackupCodesPanel] = useState(false);
 
   // Initialize theme state
   useEffect(() => {
@@ -277,6 +300,154 @@ export default function Settings() {
     }
   }, []);
 
+  const loadMfaStatus = async () => {
+    if (!user) {
+      setMfaFactors([]);
+      return;
+    }
+
+    setMfaLoading(true);
+    try {
+      const status = await getMfaStatus();
+      setMfaFactors(status.factors);
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to load two-factor authentication status');
+    } finally {
+      setMfaLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadMfaStatus();
+  }, [user]);
+
+  const resetMfaSetup = () => {
+    setMfaSetupFactorId(null);
+    setMfaSetupQrCode(null);
+    setMfaSetupSecret(null);
+    setMfaTotpCode('');
+    setHasSavedBackupCodes(false);
+  };
+
+  const handleStartMfaSetup = async () => {
+    setMfaBusy(true);
+    try {
+      const enrollment = await enrollTotp(`${userProfile?.name || 'User'} device`);
+      setMfaSetupFactorId(enrollment.factorId);
+      setMfaSetupQrCode(enrollment.qrCode);
+      setMfaSetupSecret(enrollment.secret);
+      setMfaTotpCode('');
+      toast.success('Authenticator setup started');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to start authenticator setup');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleVerifyMfaSetup = async () => {
+    if (!mfaSetupFactorId) {
+      toast.error('Authenticator setup is not initialized');
+      return;
+    }
+
+    if (!mfaTotpCode.trim()) {
+      toast.error('Enter the 6-digit code from your authenticator app');
+      return;
+    }
+
+    setMfaBusy(true);
+    try {
+      await verifyTotpEnrollment(mfaSetupFactorId, mfaTotpCode.trim());
+      const freshCodes = await regenerateBackupCodes(10);
+      setBackupCodes(freshCodes);
+      setShowBackupCodesPanel(true);
+      setHasSavedBackupCodes(false);
+      await refreshMfaState();
+      await loadMfaStatus();
+      toast.success('Two-factor authentication enabled');
+    } catch (error: any) {
+      toast.error(error?.message || 'Verification failed');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleRegenerateBackupCodes = async () => {
+    setMfaBusy(true);
+    try {
+      const freshCodes = await regenerateBackupCodes(10);
+      setBackupCodes(freshCodes);
+      setShowBackupCodesPanel(true);
+      setHasSavedBackupCodes(false);
+      toast.success('Backup codes regenerated');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to regenerate backup codes');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleDisableMfa = async () => {
+    if (!disableMfaPassword.trim()) {
+      toast.error('Enter your current password to disable two-factor authentication');
+      return;
+    }
+
+    if (!user?.email) {
+      toast.error('User email not found. Please sign out and sign in again.');
+      return;
+    }
+
+    setMfaBusy(true);
+    try {
+      // Validate password using an isolated auth client so we do not replace
+      // the current AAL2 session required for MFA unenroll operations.
+      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+      if (!supabaseUrl || !supabaseAnonKey) {
+        throw new Error('Supabase configuration missing. Check environment variables.');
+      }
+
+      const isolatedAuthClient = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+
+      const { error: signInError } = await isolatedAuthClient.auth.signInWithPassword({
+        email: user.email,
+        password: disableMfaPassword,
+      });
+
+      if (signInError) {
+        throw new Error('Current password is incorrect');
+      }
+
+      await disableAllMfaFactors();
+      await refreshMfaState();
+      await loadMfaStatus();
+      setDisableMfaPassword('');
+      setBackupCodes([]);
+      setShowBackupCodesPanel(false);
+      resetMfaSetup();
+      toast.success('Two-factor authentication disabled');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to disable two-factor authentication');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleCopyBackupCodes = async () => {
+    if (backupCodes.length === 0) return;
+
+    try {
+      await navigator.clipboard.writeText(backupCodes.join('\n'));
+      toast.success('Backup codes copied to clipboard');
+    } catch {
+      toast.error('Could not copy backup codes');
+    }
+  };
+
   const getRoleBadgeColor = (role: string | undefined): string => {
     if (!role) return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
     const colors: Record<string, string> = {
@@ -315,79 +486,124 @@ export default function Settings() {
     return labels[status] || status;
   };
 
+  const passwordStrengthScore = [
+    passwordData.newPassword.length >= 8,
+    /[A-Z]/.test(passwordData.newPassword),
+    /[a-z]/.test(passwordData.newPassword),
+    /\d/.test(passwordData.newPassword),
+    /[^A-Za-z0-9]/.test(passwordData.newPassword),
+  ].filter(Boolean).length;
+
+  const passwordStrengthLabel = ['Very weak', 'Weak', 'Fair', 'Good', 'Strong', 'Excellent'][passwordStrengthScore];
+  const passwordStrengthBarClass = [
+    'w-0',
+    'w-1/5 bg-red-500',
+    'w-2/5 bg-orange-500',
+    'w-3/5 bg-amber-500',
+    'w-4/5 bg-lime-500',
+    'w-full bg-emerald-500',
+  ][passwordStrengthScore];
+  const verifiedTotpFactors = mfaFactors.filter(
+    (factor) => factor.factorType === 'totp' && factor.status === 'verified'
+  );
+  const mfaEnabled = verifiedTotpFactors.length > 0;
+  const mfaSetupInProgress = Boolean(mfaSetupFactorId);
+  const mfaQrIsDataUrl = Boolean(mfaSetupQrCode?.startsWith('data:image'));
+  const mfaQrIsInlineSvg = Boolean(mfaSetupQrCode?.trim().startsWith('<svg'));
+
   return (
     <div className="space-y-6 md:space-y-8">
-      {/* Page Header */}
-      <div className="space-y-2">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-primary/10">
-            <SettingsIcon className="h-6 w-6 text-primary" />
+      <Card className="overflow-hidden border-slate-200 dark:border-slate-700">
+        <CardContent className="relative p-0">
+          <div className="absolute inset-0 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900" />
+          <div className="absolute right-0 top-0 h-full w-1/2 bg-[radial-gradient(circle_at_top_right,rgba(59,130,246,0.28),transparent_55%)]" />
+          <div className="relative p-6 md:p-8 text-white">
+          <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+            <div className="space-y-3">
+              <div className="inline-flex w-fit items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium tracking-wide">
+                <SettingsIcon className="h-3.5 w-3.5" />
+                CONTROL CENTER
+              </div>
+              <div>
+                <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Settings</h1>
+                <p className="mt-1 max-w-xl text-sm text-slate-200 md:text-base">
+                  Manage identity, security, notifications, and workspace behavior from one place.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 md:w-auto">
+              <div className="rounded-xl border border-white/20 bg-white/10 px-3 py-2">
+                <p className="text-[10px] uppercase tracking-wider text-slate-300">Role</p>
+                <p className="text-sm font-semibold">{getRoleLabel(userProfile?.role)}</p>
+              </div>
+              <div className="rounded-xl border border-white/20 bg-white/10 px-3 py-2">
+                <p className="text-[10px] uppercase tracking-wider text-slate-300">Status</p>
+                <p className="text-sm font-semibold">{getStatusLabel(userProfile?.status)}</p>
+              </div>
+              <div className="rounded-xl border border-white/20 bg-white/10 px-3 py-2">
+                <p className="text-[10px] uppercase tracking-wider text-slate-300">Theme</p>
+                <p className="text-sm font-semibold">{isDark ? 'Dark' : 'Light'}</p>
+              </div>
+            </div>
           </div>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
-            <p className="text-muted-foreground">
-              Manage your account settings and preferences
-            </p>
           </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* Left Column - Profile & Account */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Profile Settings */}
-          <Card>
+        <div className="space-y-6 lg:col-span-2">
+          <Card className="border-primary/20 shadow-sm">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10">
+                <div className="rounded-xl bg-primary/10 p-2.5">
                   <UserCircle className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <CardTitle>Profile Information</CardTitle>
-                  <CardDescription>
-                    Update your personal information and account details
-                  </CardDescription>
+                  <CardTitle className="text-xl">Profile Information</CardTitle>
+                  <CardDescription>Keep your personal details up to date</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-6">
               <form onSubmit={handleProfileUpdate} className="space-y-5">
-                <div className="space-y-2">
-                  <Label htmlFor="name" className="text-sm font-medium">
-                    Full Name
-                  </Label>
-                  <Input
-                    id="name"
-                    type="text"
-                    value={profileData.name}
-                    onChange={(e) =>
-                      setProfileData({ ...profileData, name: e.target.value })
-                    }
-                    placeholder="Enter your full name"
-                    required
-                    className="h-10"
-                  />
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2 md:col-span-1">
+                    <Label htmlFor="name" className="text-sm font-medium">
+                      Full Name
+                    </Label>
+                    <Input
+                      id="name"
+                      type="text"
+                      value={profileData.name}
+                      onChange={(e) =>
+                        setProfileData({ ...profileData, name: e.target.value })
+                      }
+                      placeholder="Enter your full name"
+                      required
+                      className="h-11"
+                    />
+                  </div>
+                  <div className="space-y-2 md:col-span-1">
+                    <Label htmlFor="email" className="text-sm font-medium">
+                      Email Address
+                    </Label>
+                    <Input
+                      id="email"
+                      type="email"
+                      value={profileData.email}
+                      disabled
+                      className="h-11 bg-muted/50"
+                    />
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email" className="text-sm font-medium">
-                    Email Address
-                  </Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    value={profileData.email}
-                    disabled
-                    className="h-10 bg-muted/50"
-                  />
-                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                    <Mail className="h-3 w-3" />
-                    Email cannot be changed. Contact your administrator to change your email.
-                  </p>
-                </div>
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Mail className="h-3 w-3" />
+                  Email cannot be changed here. Contact an administrator for email updates.
+                </p>
                 <Separator />
                 <div className="flex justify-end">
-                  <Button type="submit" disabled={loading.profile} className="min-w-[120px]">
-                    <Save className="h-4 w-4 mr-2" />
+                  <Button type="submit" disabled={loading.profile} className="min-w-[140px]">
+                    <Save className="mr-2 h-4 w-4" />
                     {loading.profile ? 'Saving...' : 'Save Changes'}
                   </Button>
                 </div>
@@ -395,18 +611,15 @@ export default function Settings() {
             </CardContent>
           </Card>
 
-          {/* Security Settings */}
-          <Card>
+          <Card className="border-primary/20 shadow-sm">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10">
+                <div className="rounded-xl bg-primary/10 p-2.5">
                   <KeyRound className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <CardTitle>Security</CardTitle>
-                  <CardDescription>
-                    Change your password to keep your account secure
-                  </CardDescription>
+                  <CardTitle className="text-xl">Security</CardTitle>
+                  <CardDescription>Use a strong password and rotate it regularly</CardDescription>
                 </div>
               </div>
             </CardHeader>
@@ -429,13 +642,13 @@ export default function Settings() {
                       }
                       placeholder="Enter your current password"
                       required
-                      className="h-10 pr-10"
+                      className="h-11 pr-10"
                     />
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="absolute right-0 top-0 h-10 w-10 hover:bg-transparent"
+                      className="absolute right-0 top-0 h-11 w-10 hover:bg-transparent"
                       onClick={() =>
                         setShowPasswords({
                           ...showPasswords,
@@ -451,206 +664,394 @@ export default function Settings() {
                     </Button>
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="newPassword" className="text-sm font-medium">
-                    New Password
-                  </Label>
-                  <div className="relative">
-                    <Input
-                      id="newPassword"
-                      type={showPasswords.new ? 'text' : 'password'}
-                      value={passwordData.newPassword}
-                      onChange={(e) =>
-                        setPasswordData({
-                          ...passwordData,
-                          newPassword: e.target.value,
-                        })
-                      }
-                      placeholder="Enter new password"
-                      required
-                      minLength={6}
-                      className="h-10 pr-10"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-0 top-0 h-10 w-10 hover:bg-transparent"
-                      onClick={() =>
-                        setShowPasswords({
-                          ...showPasswords,
-                          new: !showPasswords.new,
-                        })
-                      }
-                    >
-                      {showPasswords.new ? (
-                        <EyeOff className="h-4 w-4 text-muted-foreground" />
-                      ) : (
-                        <Eye className="h-4 w-4 text-muted-foreground" />
-                      )}
-                    </Button>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="newPassword" className="text-sm font-medium">
+                      New Password
+                    </Label>
+                    <div className="relative">
+                      <Input
+                        id="newPassword"
+                        type={showPasswords.new ? 'text' : 'password'}
+                        value={passwordData.newPassword}
+                        onChange={(e) =>
+                          setPasswordData({
+                            ...passwordData,
+                            newPassword: e.target.value,
+                          })
+                        }
+                        placeholder="Enter new password"
+                        required
+                        minLength={6}
+                        className="h-11 pr-10"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute right-0 top-0 h-11 w-10 hover:bg-transparent"
+                        onClick={() =>
+                          setShowPasswords({
+                            ...showPasswords,
+                            new: !showPasswords.new,
+                          })
+                        }
+                      >
+                        {showPasswords.new ? (
+                          <EyeOff className="h-4 w-4 text-muted-foreground" />
+                        ) : (
+                          <Eye className="h-4 w-4 text-muted-foreground" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="confirmPassword" className="text-sm font-medium">
+                      Confirm New Password
+                    </Label>
+                    <div className="relative">
+                      <Input
+                        id="confirmPassword"
+                        type={showPasswords.confirm ? 'text' : 'password'}
+                        value={passwordData.confirmPassword}
+                        onChange={(e) =>
+                          setPasswordData({
+                            ...passwordData,
+                            confirmPassword: e.target.value,
+                          })
+                        }
+                        placeholder="Confirm new password"
+                        required
+                        minLength={6}
+                        className="h-11 pr-10"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute right-0 top-0 h-11 w-10 hover:bg-transparent"
+                        onClick={() =>
+                          setShowPasswords({
+                            ...showPasswords,
+                            confirm: !showPasswords.confirm,
+                          })
+                        }
+                      >
+                        {showPasswords.confirm ? (
+                          <EyeOff className="h-4 w-4 text-muted-foreground" />
+                        ) : (
+                          <Eye className="h-4 w-4 text-muted-foreground" />
+                        )}
+                      </Button>
+                    </div>
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="confirmPassword" className="text-sm font-medium">
-                    Confirm New Password
-                  </Label>
-                  <div className="relative">
-                    <Input
-                      id="confirmPassword"
-                      type={showPasswords.confirm ? 'text' : 'password'}
-                      value={passwordData.confirmPassword}
-                      onChange={(e) =>
-                        setPasswordData({
-                          ...passwordData,
-                          confirmPassword: e.target.value,
-                        })
-                      }
-                      placeholder="Confirm new password"
-                      required
-                      minLength={6}
-                      className="h-10 pr-10"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-0 top-0 h-10 w-10 hover:bg-transparent"
-                      onClick={() =>
-                        setShowPasswords({
-                          ...showPasswords,
-                          confirm: !showPasswords.confirm,
-                        })
-                      }
-                    >
-                      {showPasswords.confirm ? (
-                        <EyeOff className="h-4 w-4 text-muted-foreground" />
-                      ) : (
-                        <Eye className="h-4 w-4 text-muted-foreground" />
-                      )}
-                    </Button>
+                <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium">Password strength</p>
+                    <p className="text-xs text-muted-foreground">{passwordData.newPassword ? passwordStrengthLabel : 'Not set'}</p>
                   </div>
-                </div>
-                <div className="rounded-md bg-muted/50 p-3">
+                  <div className="h-1.5 rounded-full bg-muted">
+                    <div className={cn('h-1.5 rounded-full transition-all', passwordStrengthBarClass)} />
+                  </div>
                   <p className="text-xs text-muted-foreground">
-                    Password must be at least 6 characters long and different from your current password.
+                    Use at least 8 characters, and mix uppercase, lowercase, numbers, and symbols.
                   </p>
                 </div>
                 <Separator />
                 <div className="flex justify-end">
-                  <Button type="submit" disabled={loading.password} className="min-w-[120px]">
-                    <Lock className="h-4 w-4 mr-2" />
+                  <Button type="submit" disabled={loading.password} className="min-w-[160px]">
+                    <Lock className="mr-2 h-4 w-4" />
                     {loading.password ? 'Updating...' : 'Update Password'}
                   </Button>
                 </div>
               </form>
+
+              <Separator />
+
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-semibold flex items-center gap-2">
+                      <ShieldCheck className="h-4 w-4 text-primary" />
+                      Two-Factor Authentication
+                    </h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Secure your account with an authenticator app and one-time backup codes.
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium',
+                      mfaEnabled
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-200'
+                        : 'bg-muted text-muted-foreground'
+                    )}
+                  >
+                    {mfaLoading ? 'Checking...' : mfaEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+
+                {!mfaEnabled && !mfaSetupInProgress && (
+                  <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+                    <p className="text-sm text-muted-foreground">
+                      2FA is currently disabled. Enabling 2FA requires a 6-digit code from your authenticator app.
+                    </p>
+                    <Button onClick={handleStartMfaSetup} disabled={mfaBusy || mfaLoading}>
+                      {mfaBusy ? 'Starting...' : 'Enable Two-Factor Authentication'}
+                    </Button>
+                  </div>
+                )}
+
+                {mfaSetupInProgress && (
+                  <div className="rounded-xl border border-primary/30 bg-gradient-to-br from-primary/5 via-background to-secondary/5 p-5 space-y-5">
+                    <div className="space-y-1">
+                      <p className="text-base font-semibold">Set up your authenticator</p>
+                      <p className="text-xs text-muted-foreground">
+                        Scan the QR code below or use the setup key, then enter your 6-digit verification code.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="rounded-lg border bg-card p-4 space-y-3">
+                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Step 1</p>
+                        <p className="text-sm font-medium">Scan QR code</p>
+                        {mfaSetupQrCode ? (
+                          <div className="rounded-lg border bg-white p-3 w-fit">
+                            {mfaQrIsDataUrl ? (
+                              <img
+                                src={mfaSetupQrCode}
+                                alt="Authenticator QR code"
+                                className="h-40 w-40"
+                              />
+                            ) : mfaQrIsInlineSvg ? (
+                              <div
+                                className="h-40 w-40 [&>svg]:h-full [&>svg]:w-full"
+                                dangerouslySetInnerHTML={{ __html: mfaSetupQrCode }}
+                              />
+                            ) : (
+                              <p className="text-xs text-muted-foreground">QR code unavailable</p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">Preparing QR code...</p>
+                        )}
+                      </div>
+
+                      <div className="rounded-lg border bg-card p-4 space-y-3">
+                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Step 2</p>
+                        <p className="text-sm font-medium">Verify with 6-digit code</p>
+                        <div className="rounded-md border bg-background p-3">
+                          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Manual setup key</p>
+                          <p className="font-mono text-xs mt-1 break-all">{mfaSetupSecret || 'Unavailable'}</p>
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="mfa-setup-code">Verification code</Label>
+                          <Input
+                            id="mfa-setup-code"
+                            inputMode="numeric"
+                            value={mfaTotpCode}
+                            onChange={(event) => setMfaTotpCode(event.target.value.replace(/\s+/g, ''))}
+                            placeholder="123456"
+                            maxLength={8}
+                            className="h-11"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Button onClick={handleVerifyMfaSetup} disabled={mfaBusy}>
+                        {mfaBusy ? 'Verifying...' : 'Verify and Enable 2FA'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={resetMfaSetup}
+                        disabled={mfaBusy}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {mfaEnabled && (
+                  <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
+                    <div className="text-xs text-muted-foreground">
+                      Authenticator factors: {verifiedTotpFactors.length}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleRegenerateBackupCodes}
+                        disabled={mfaBusy}
+                      >
+                        {mfaBusy ? 'Working...' : 'Regenerate Backup Codes'}
+                      </Button>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="disable-mfa-password">Current password (required to disable)</Label>
+                      <Input
+                        id="disable-mfa-password"
+                        type="password"
+                        value={disableMfaPassword}
+                        onChange={(event) => setDisableMfaPassword(event.target.value)}
+                        placeholder="Enter current password"
+                      />
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={handleDisableMfa}
+                        disabled={mfaBusy}
+                      >
+                        {mfaBusy ? 'Disabling...' : 'Disable Two-Factor Authentication'}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {showBackupCodesPanel && backupCodes.length > 0 && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-amber-900 dark:text-amber-100">
+                          Save these backup codes now
+                        </p>
+                        <p className="text-xs text-amber-800 dark:text-amber-200">
+                          Each code works once. Regenerating codes invalidates previous ones.
+                        </p>
+                      </div>
+                      <Button size="sm" variant="outline" onClick={handleCopyBackupCodes}>
+                        <Copy className="h-3.5 w-3.5 mr-1" />
+                        Copy
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {backupCodes.map((codeValue) => (
+                        <div
+                          key={codeValue}
+                          className="rounded border bg-background px-2 py-1.5 font-mono text-xs"
+                        >
+                          {codeValue}
+                        </div>
+                      ))}
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-100">
+                      <input
+                        type="checkbox"
+                        checked={hasSavedBackupCodes}
+                        onChange={(event) => setHasSavedBackupCodes(event.target.checked)}
+                      />
+                      I have stored these backup codes in a safe place.
+                    </label>
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!hasSavedBackupCodes}
+                        onClick={() => {
+                          setShowBackupCodesPanel(false);
+                          setHasSavedBackupCodes(false);
+                          resetMfaSetup();
+                        }}
+                      >
+                        Done
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
         </div>
 
-        {/* Right Column - Account Info & Preferences */}
         <div className="space-y-6">
-          {/* Account Information */}
-          <Card>
+          <Card className="overflow-hidden border-primary/20 shadow-sm">
+            <div className="h-1.5 bg-gradient-to-r from-primary via-secondary to-primary" />
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10">
+                <div className="rounded-xl bg-primary/10 p-2.5">
                   <Shield className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <CardTitle>Account</CardTitle>
-                  <CardDescription>
-                    Your account details
-                  </CardDescription>
+                  <CardTitle className="text-xl">Account Snapshot</CardTitle>
+                  <CardDescription>Your identity and access details</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-3">
-                <div>
-                  <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-                    Role
-                  </Label>
-                  <div className="mt-1.5">
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium',
-                        getRoleBadgeColor(userProfile?.role)
-                      )}
-                    >
-                      <BadgeCheck className="h-3 w-3" />
-                      {getRoleLabel(userProfile?.role)}
-                    </span>
-                  </div>
+              <div className="rounded-lg border bg-background/70 p-3">
+                <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Role</Label>
+                <div className="mt-1.5">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium',
+                      getRoleBadgeColor(userProfile?.role)
+                    )}
+                  >
+                    <BadgeCheck className="h-3 w-3" />
+                    {getRoleLabel(userProfile?.role)}
+                  </span>
                 </div>
-                <Separator />
-                <div>
-                  <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-                    Status
-                  </Label>
-                  <div className="mt-1.5">
-                    <span
-                      className={cn(
-                        'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium',
-                        getStatusBadgeColor(userProfile?.status)
-                      )}
-                    >
-                      {getStatusLabel(userProfile?.status)}
-                    </span>
-                  </div>
+              </div>
+              <div className="rounded-lg border bg-background/70 p-3">
+                <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">Status</Label>
+                <div className="mt-1.5">
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium',
+                      getStatusBadgeColor(userProfile?.status)
+                    )}
+                  >
+                    {getStatusLabel(userProfile?.status)}
+                  </span>
                 </div>
-                {userProfile?.credit_officer_loan_type && (
-                  <>
-                    <Separator />
-                    <div>
-                      <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-                        Loan Type
-                      </Label>
-                      <p className="text-sm font-medium mt-1.5 capitalize">
-                        {userProfile.credit_officer_loan_type.replace('_', ' ')}
-                      </p>
-                    </div>
-                  </>
-                )}
-                <Separator />
-                <div>
-                  <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-                    User ID
+              </div>
+              {userProfile?.credit_officer_loan_type && (
+                <div className="rounded-lg border bg-background/70 p-3">
+                  <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                    Loan Type
                   </Label>
-                  <p className="text-xs font-mono text-muted-foreground mt-1.5 break-all">
-                    {user?.id || 'N/A'}
+                  <p className="mt-1.5 text-sm font-medium capitalize">
+                    {userProfile.credit_officer_loan_type.replace('_', ' ')}
                   </p>
                 </div>
+              )}
+              <div className="rounded-lg border bg-background/70 p-3">
+                <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  User ID
+                </Label>
+                <p className="mt-1.5 break-all font-mono text-xs text-muted-foreground">
+                  {user?.id || 'N/A'}
+                </p>
               </div>
             </CardContent>
           </Card>
 
-          {/* Preferences */}
-          <Card>
+          <Card className="border-primary/20 shadow-sm">
             <CardHeader className="pb-4">
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10">
+                <div className="rounded-xl bg-primary/10 p-2.5">
                   <Bell className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <CardTitle>Preferences</CardTitle>
-                  <CardDescription>
-                    Customize your experience
-                  </CardDescription>
+                  <CardTitle className="text-xl">Preferences</CardTitle>
+                  <CardDescription>Choose how the platform communicates with you</CardDescription>
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="space-y-6">
-              {/* Theme Preference */}
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5 flex-1">
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3">
+                <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
                     <Palette className="h-4 w-4 text-muted-foreground" />
                     <Label className="text-sm font-medium">Theme</Label>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    {isDark ? 'Dark mode' : 'Light mode'}
-                  </p>
+                  <p className="text-xs text-muted-foreground">{isDark ? 'Dark mode' : 'Light mode'}</p>
                 </div>
                 <Button
                   variant="outline"
@@ -659,61 +1060,47 @@ export default function Settings() {
                   className="h-9 w-9"
                   title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
                 >
-                  {isDark ? (
-                    <Sun className="h-4 w-4" />
-                  ) : (
-                    <Moon className="h-4 w-4" />
-                  )}
+                  {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                 </Button>
               </div>
 
-              <Separator />
-
-              {/* Notification Preferences */}
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Mail className="h-4 w-4 text-muted-foreground" />
-                      <Label className="text-sm font-medium">Email Notifications</Label>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Receive notifications via email
-                    </p>
+              <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Mail className="h-4 w-4 text-muted-foreground" />
+                    <Label className="text-sm font-medium">Email Notifications</Label>
                   </div>
-                  <Switch
-                    checked={preferences.emailNotifications}
-                    onCheckedChange={(checked) =>
-                      setPreferences({
-                        ...preferences,
-                        emailNotifications: checked,
-                      })
-                    }
-                  />
+                  <p className="text-xs text-muted-foreground">Receive updates via email</p>
                 </div>
-                <div className="flex items-center justify-between">
-                  <div className="space-y-0.5 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Smartphone className="h-4 w-4 text-muted-foreground" />
-                      <Label className="text-sm font-medium">SMS Notifications</Label>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Receive notifications via SMS
-                    </p>
-                  </div>
-                  <Switch
-                    checked={preferences.smsNotifications}
-                    onCheckedChange={(checked) =>
-                      setPreferences({
-                        ...preferences,
-                        smsNotifications: checked,
-                      })
-                    }
-                  />
-                </div>
+                <Switch
+                  checked={preferences.emailNotifications}
+                  onCheckedChange={(checked) =>
+                    setPreferences({
+                      ...preferences,
+                      emailNotifications: checked,
+                    })
+                  }
+                />
               </div>
 
-              <Separator />
+              <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Smartphone className="h-4 w-4 text-muted-foreground" />
+                    <Label className="text-sm font-medium">SMS Notifications</Label>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Receive updates via SMS</p>
+                </div>
+                <Switch
+                  checked={preferences.smsNotifications}
+                  onCheckedChange={(checked) =>
+                    setPreferences({
+                      ...preferences,
+                      smsNotifications: checked,
+                    })
+                  }
+                />
+              </div>
 
               <Button
                 onClick={handlePreferencesUpdate}
@@ -721,11 +1108,12 @@ export default function Settings() {
                 variant="outline"
                 className="w-full"
               >
-                <Save className="h-4 w-4 mr-2" />
+                <Save className="mr-2 h-4 w-4" />
                 {loading.preferences ? 'Saving...' : 'Save Preferences'}
               </Button>
             </CardContent>
           </Card>
+
         </div>
       </div>
     </div>

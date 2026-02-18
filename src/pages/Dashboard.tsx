@@ -1,5 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Bell,
+  CalendarClock,
+  CheckCircle2,
+  CircleDollarSign,
+  FileText,
+  Landmark,
+  Receipt,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
+import {
+  CartesianGrid,
+  Cell,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
@@ -7,644 +38,509 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import {
-  mockKPIData,
-  formatCurrencyWithoutCode,
-  formatNumber,
-} from '@/data/mockDashboardData';
-import {
-  TrendingUp,
-  TrendingDown,
-  AlertTriangle,
-  CheckCircle,
-  Clock,
-  XCircle,
-  Receipt,
-  FileText,
-  UserPlus,
-  DollarSign,
-  UserCheck,
-  Bell,
-  RefreshCw,
-} from 'lucide-react';
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { PageLoader } from '@/components/ui/PageLoader';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAccessibleDashboardSections } from '@/lib/rbac';
-import { PageLoader } from '@/components/ui/PageLoader';
 import {
-  fetchPendingApprovals,
-  fetchReviewAssignments,
-  fetchPendingDisbursements,
-  fetchOverdueLoans,
-  fetchDelinquentAccounts,
-  fetchImportantStats,
-  fetchRecentActivities,
-  type PendingApproval,
-  type ReviewAssignment,
-  type PendingDisbursement,
-  type OverdueLoan,
-  type DelinquentAccount,
-  type ImportantStats,
-  type RecentActivity,
-} from '@/lib/notifications';
+  fetchDashboardSnapshot,
+  type DashboardAlert,
+  type DashboardEvent,
+  type DashboardKpi,
+  type DashboardSnapshot,
+  type HighRiskLoanRow,
+} from '@/lib/dashboard';
 
-// Utility functions (removed unused helpers)
+function formatCurrency(value: number): string {
+  return `MWK ${new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value)}`;
+}
+
+function formatNumber(value: number): string {
+  return new Intl.NumberFormat('en-US').format(value);
+}
+
+function formatByType(value: number, type: DashboardKpi['format']): string {
+  if (type === 'currency') return formatCurrency(value);
+  if (type === 'percent') return `${value.toFixed(2)}%`;
+  return formatNumber(value);
+}
+
+function changeTone(changePct: number): 'up' | 'down' | 'flat' {
+  if (Math.abs(changePct) < 0.01) return 'flat';
+  return changePct > 0 ? 'up' : 'down';
+}
+
+function severityClasses(alert: DashboardAlert): string {
+  if (alert.severity === 'critical') return 'border-red-300 bg-red-50/70 dark:bg-red-950/30';
+  if (alert.severity === 'warning') return 'border-amber-300 bg-amber-50/70 dark:bg-amber-950/30';
+  return 'border-border bg-muted/30';
+}
+
+function riskCellClass(row: HighRiskLoanRow): string {
+  if (row.severity === 'red') return 'text-red-600 font-semibold';
+  if (row.severity === 'amber') return 'text-amber-600 font-semibold';
+  return 'text-muted-foreground';
+}
+
+function activityIcon(eventType: DashboardEvent['type']) {
+  switch (eventType) {
+    case 'loan_approved':
+      return FileText;
+    case 'loan_disbursed':
+      return CircleDollarSign;
+    case 'penalty_applied':
+      return ShieldAlert;
+    case 'notice_issued':
+      return AlertTriangle;
+    case 'payment_received':
+      return Receipt;
+    case 'loan_closed':
+      return CheckCircle2;
+    default:
+      return Bell;
+  }
+}
+
+function Sparkline({ points }: { points: number[] }) {
+  const safePoints = points && points.length > 0 ? points : [0];
+  const min = Math.min(...safePoints);
+  const max = Math.max(...safePoints);
+  const range = max - min || 1;
+
+  const plot = safePoints
+    .map((value, idx) => {
+      const x = safePoints.length === 1 ? 0 : (idx / (safePoints.length - 1)) * 100;
+      const y = 100 - ((value - min) / range) * 100;
+      return `${x},${y}`;
+    })
+    .join(' ');
+
+  const areaPath = `M 0,100 L ${plot} L 100,100 Z`;
+
+  return (
+    <div className="h-12 w-full overflow-hidden">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full">
+        <defs>
+          <linearGradient id="kpiSpark" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor="#2563eb" stopOpacity={0.35} />
+            <stop offset="95%" stopColor="#2563eb" stopOpacity={0.03} />
+          </linearGradient>
+        </defs>
+        <path d={areaPath} fill="url(#kpiSpark)" />
+        <polyline
+          points={plot}
+          fill="none"
+          stroke="#2563eb"
+          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+      </svg>
+    </div>
+  );
+}
+
+function KpiCard({ kpi }: { kpi: DashboardKpi }) {
+  const tone = changeTone(kpi.changePct);
+  return (
+    <Card className="border-slate-200/80 bg-gradient-to-br from-white to-slate-50 dark:from-background dark:to-background">
+      <CardHeader className="pb-2">
+        <CardDescription className="text-xs">{kpi.label}</CardDescription>
+        <CardTitle className="text-base md:text-lg">{formatByType(kpi.value, kpi.format)}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <div className="flex items-center gap-1 text-xs">
+          {tone === 'up' && <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />}
+          {tone === 'down' && <TrendingDown className="h-3.5 w-3.5 text-red-600" />}
+          {tone === 'flat' && <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />}
+          <span className={cn(
+            tone === 'up' && 'text-emerald-600',
+            tone === 'down' && 'text-red-600',
+            tone === 'flat' && 'text-muted-foreground',
+          )}>
+            {kpi.changePct >= 0 ? '+' : ''}{kpi.changePct.toFixed(1)}%
+          </span>
+          <span className="text-muted-foreground">vs previous period</span>
+        </div>
+        <Sparkline points={kpi.sparkline} />
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function Dashboard() {
-  const { userProfile, user } = useAuth();
+  const { user, userProfile } = useAuth();
   const sections = getAccessibleDashboardSections(userProfile?.role);
-  
-  // Notification state
-  const [loadingNotifications, setLoadingNotifications] = useState(true);
-  const [notificationError, setNotificationError] = useState<string | null>(null);
-  const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
-  const [reviewAssignments, setReviewAssignments] = useState<ReviewAssignment[]>([]);
-  const [pendingDisbursements, setPendingDisbursements] = useState<PendingDisbursement[]>([]);
-  const [overdueLoans, setOverdueLoans] = useState<OverdueLoan[]>([]);
-  const [delinquentAccounts, setDelinquentAccounts] = useState<DelinquentAccount[]>([]);
-  const [importantStats, setImportantStats] = useState<ImportantStats | null>(null);
-  
-  // Recent activities state
-  const [recentActivities, setRecentActivities] = useState<RecentActivity[]>([]);
-  const [loadingActivities, setLoadingActivities] = useState(true);
 
-  const loadNotifications = async () => {
-    setLoadingNotifications(true);
-    setNotificationError(null);
-
-    try {
-      const [
-        approvalsResult,
-        reviewsResult,
-        disbursementsResult,
-        overdueResult,
-        delinquentResult,
-        statsResult,
-        activitiesResult,
-      ] = await Promise.all([
-        fetchPendingApprovals(),
-        fetchReviewAssignments(),
-        fetchPendingDisbursements(),
-        fetchOverdueLoans(),
-        fetchDelinquentAccounts(),
-        fetchImportantStats(),
-        fetchRecentActivities(10),
-      ]);
-
-      if (approvalsResult.error) {
-        console.error('Error fetching pending approvals:', approvalsResult.error);
-      } else {
-        setPendingApprovals(approvalsResult.data || []);
-      }
-
-      if (reviewsResult.error) {
-        console.error('Error fetching review assignments:', reviewsResult.error);
-      } else {
-        setReviewAssignments(reviewsResult.data || []);
-      }
-
-      if (disbursementsResult.error) {
-        console.error('Error fetching pending disbursements:', disbursementsResult.error);
-      } else {
-        setPendingDisbursements(disbursementsResult.data || []);
-      }
-
-      if (overdueResult.error) {
-        console.error('Error fetching overdue loans:', overdueResult.error);
-      } else {
-        setOverdueLoans(overdueResult.data || []);
-      }
-
-      if (delinquentResult.error) {
-        console.error('Error fetching delinquent accounts:', delinquentResult.error);
-      } else {
-        setDelinquentAccounts(delinquentResult.data || []);
-      }
-
-      if (statsResult.error) {
-        console.error('Error fetching important stats:', statsResult.error);
-        setNotificationError('Failed to load some notification data');
-      } else {
-        setImportantStats(statsResult.data);
-      }
-
-      if (activitiesResult.error) {
-        console.error('Error fetching recent activities:', activitiesResult.error);
-      } else {
-        setRecentActivities(activitiesResult.data || []);
-      }
-    } catch (err: any) {
-      setNotificationError(err.message || 'Failed to load notifications');
-    } finally {
-      setLoadingNotifications(false);
-      setLoadingActivities(false);
-    }
-  };
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
 
   useEffect(() => {
-    loadNotifications();
-  }, []);
+    let mounted = true;
 
-  // Show full page loader on initial load (when both are loading and we have no data yet)
-  const isInitialLoad = loadingNotifications && loadingActivities && importantStats === null && recentActivities.length === 0;
+    const load = async () => {
+      setLoading(true);
+      setError(null);
+      const { data, error: dashboardError } = await fetchDashboardSnapshot(userProfile);
+      if (!mounted) return;
 
-  if (isInitialLoad) {
+      if (dashboardError) {
+        setError(dashboardError.message || 'Failed to load dashboard data');
+        setSnapshot(null);
+      } else {
+        setSnapshot(data);
+      }
+      setLoading(false);
+    };
+
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [userProfile]);
+
+  const quickActions = useMemo(
+    () => [
+      { label: 'Create Loan', to: '/applications?status=approved', icon: FileText },
+      { label: 'Record Payment', to: '/repayments', icon: Receipt },
+      { label: 'Send Statement', to: '/communications', icon: Send },
+      { label: 'Generate Report', to: '/reports', icon: Landmark },
+    ],
+    [],
+  );
+
+  if (loading) {
     return <PageLoader />;
   }
 
   return (
-    <div className="space-y-4 md:space-y-6">
-      {/* Page Header */}
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
-          <Bell className="h-6 w-6 md:h-8 md:w-8" />
-          Dashboard
-        </h1>
-        <p className="text-sm md:text-base text-muted-foreground">
-          Overview of your microfinance portfolio and important notifications
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight md:text-3xl">
+            <Bell className="h-6 w-6 md:h-8 md:w-8" />
+            Dashboard
+          </h1>
+          <p className="text-sm text-muted-foreground md:text-base">
+            Executive, risk, and collections overview for day-to-day decisions
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          {quickActions.map((action) => (
+            <Link key={action.label} to={action.to}>
+              <Button variant="outline" className="w-full justify-start gap-2">
+                <action.icon className="h-4 w-4" />
+                <span className="truncate">{action.label}</span>
+              </Button>
+            </Link>
+          ))}
+        </div>
       </div>
 
-      {/* Profile Loading Warning */}
       {user && !userProfile && (
         <Card className="border-yellow-500 bg-yellow-50 dark:bg-yellow-950">
           <CardContent className="pt-6">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-yellow-600 mt-0.5" />
+              <AlertTriangle className="mt-0.5 h-5 w-5 text-yellow-600" />
               <div className="flex-1">
-                <h3 className="font-semibold text-sm text-yellow-900 dark:text-yellow-100">
-                  User Profile Not Loaded
-                </h3>
-                <p className="text-sm text-yellow-800 dark:text-yellow-200 mt-1">
-                  Role-based features are disabled. To enable them, run this SQL in your Supabase SQL Editor:
-                </p>
-                <code className="block mt-2 p-2 bg-yellow-100 dark:bg-yellow-900 rounded text-xs text-yellow-900 dark:text-yellow-100">
-                  CREATE POLICY "Users can read own profile" ON users FOR SELECT USING (auth.uid() = id);
-                </code>
+                <h3 className="text-sm font-semibold text-yellow-900 dark:text-yellow-100">User profile not loaded</h3>
+                <p className="mt-1 text-sm text-yellow-800 dark:text-yellow-200">Role-scoped dashboard view may be incomplete.</p>
               </div>
             </div>
           </CardContent>
         </Card>
       )}
 
-      {/* Notification Summary Cards */}
-      {importantStats && (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <Card className={cn(pendingApprovals.length > 0 && "border-green-500 bg-green-50 dark:bg-green-950")}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Pending Approvals</CardTitle>
-              <CheckCircle className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                {importantStats.totalPendingApprovals}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Applications awaiting loan creation
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className={cn(reviewAssignments.length > 0 && "border-blue-500 bg-blue-50 dark:bg-blue-950")}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Review Assignments</CardTitle>
-              <UserCheck className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                {importantStats.totalReviewAssignments}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Applications under review
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className={cn(pendingDisbursements.length > 0 && "border-purple-500 bg-purple-50 dark:bg-purple-950")}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Pending Disbursements</CardTitle>
-              <DollarSign className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                {importantStats.totalPendingDisbursements}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                MWK {formatCurrencyWithoutCode(importantStats.totalPendingDisbursementAmount)}
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card className={cn(overdueLoans.length > 0 && "border-destructive bg-destructive/5")}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Overdue Loans</CardTitle>
-              <AlertTriangle className="h-4 w-4 text-destructive" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold text-destructive">
-                {importantStats.totalOverdueLoans}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                MWK {formatCurrencyWithoutCode(importantStats.totalOverdueAmount)}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+      {error && (
+        <Card className="border-red-300 bg-red-50/80 dark:bg-red-950/20">
+          <CardContent className="pt-6">
+            <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+          </CardContent>
+        </Card>
       )}
 
-      {/* Portfolio KPI Tiles */}
-      {sections.showKPIs && importantStats && (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Portfolio</CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                MWK {formatCurrencyWithoutCode(importantStats.portfolioHealth.totalPortfolio)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Total outstanding portfolio value
-              </p>
-            </CardContent>
-          </Card>
+      {!snapshot || !sections.showKPIs ? null : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {snapshot.kpis
+              .filter((kpi) => ![
+                'loans_in_arrears',
+                'par30',
+                'cash_collected_today',
+                'collections_this_month',
+              ].includes(kpi.key))
+              .map((kpi) => (
+              <KpiCard key={kpi.key} kpi={kpi} />
+            ))}
+          </div>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Active Loans</CardTitle>
-              <CheckCircle className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                {formatNumber(importantStats.portfolioHealth.activeLoans)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Currently active loan accounts
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Avg. Days Overdue</CardTitle>
-              <Clock className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                {importantStats.portfolioHealth.averageDaysOverdue}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Average days overdue for active loans
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Collection Rate</CardTitle>
-              <TrendingDown className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                {importantStats.portfolioHealth.collectionRate}%
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Total paid vs. total amount
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* Fallback to mock data if notifications not loaded */}
-      {sections.showKPIs && !importantStats && (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Portfolio</CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                MWK {formatCurrencyWithoutCode(mockKPIData.totalPortfolio)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Total outstanding portfolio value
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Active Loans</CardTitle>
-              <CheckCircle className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                {formatNumber(mockKPIData.activeLoans)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Currently active loan accounts
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Disbursed MTD</CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                MWK {formatCurrencyWithoutCode(mockKPIData.disbursedMTD)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Month to date disbursements
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Repayments MTD</CardTitle>
-              <TrendingDown className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl md:text-2xl font-bold">
-                MWK {formatCurrencyWithoutCode(mockKPIData.repaymentsMTD)}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Month to date repayments
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* Recent Activities and Alerts */}
-      {(sections.showActivities || sections.showAlerts) && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {/* Recent Activities */}
-          {sections.showActivities && (
-            <Card>
+          <div className="grid gap-4 xl:grid-cols-5">
+            <Card className="xl:col-span-2">
               <CardHeader>
-                <CardTitle>Recent Activities</CardTitle>
-                <CardDescription>Latest system activities and updates</CardDescription>
+                <CardTitle>Risk Aging Buckets</CardTitle>
+                <CardDescription>Grace and arrears distribution across active loans</CardDescription>
               </CardHeader>
               <CardContent>
-                {loadingActivities ? (
-                  <div className="flex items-center justify-center py-8">
-                    <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
-                  </div>
-                ) : recentActivities.length === 0 ? (
-                  <div className="text-center py-8 text-muted-foreground">
-                    <Clock className="h-12 w-12 mx-auto mb-2 opacity-50" />
-                    <p>No recent activities</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {recentActivities.map((activity) => {
-                      let Icon = Clock;
-                      let iconColor = 'text-muted-foreground';
-                      
-                      switch (activity.type) {
-                        case 'payment':
-                          Icon = Receipt;
-                          iconColor = 'text-green-600';
-                          break;
-                        case 'loan':
-                        case 'disbursement':
-                          Icon = DollarSign;
-                          iconColor = 'text-primary';
-                          break;
-                        case 'application':
-                          Icon = FileText;
-                          iconColor = 'text-purple-600';
-                          break;
-                        case 'client':
-                          Icon = UserPlus;
-                          iconColor = 'text-orange-600';
-                          break;
-                      }
-
-                      // Determine link based on entity type
-                      let linkTo = '';
-                      if (activity.entityType === 'repayment' && activity.entityId) {
-                        linkTo = `/repayments?repayment=${activity.entityId}`;
-                      } else if (activity.entityType === 'loan' && activity.entityId) {
-                        linkTo = `/loans?loan=${activity.entityId}`;
-                      } else if (activity.entityType === 'application' && activity.entityId) {
-                        linkTo = `/applications?application=${activity.entityId}`;
-                      } else if (activity.entityType === 'client' && activity.entityId) {
-                        linkTo = `/clients?client=${activity.entityId}`;
-                      }
-
-                      const activityContent = (
-                        <div className="flex items-start gap-3 p-3 rounded-lg border border-border bg-muted/50 hover:bg-muted transition-colors">
-                          <div className={cn('mt-0.5', iconColor)}>
-                            <Icon className="h-5 w-5" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
-                              <h4 className="font-semibold text-sm">{activity.title}</h4>
-                            </div>
-                            <p className="text-sm text-muted-foreground mt-1">
-                              {activity.description}
-                            </p>
-                            <div className="flex items-center gap-2 mt-2">
-                              <span className="text-xs text-muted-foreground">
-                                {activity.relativeTime}
-                              </span>
-                              {activity.user && (
-                                <>
-                                  <span className="text-xs text-muted-foreground">•</span>
-                                  <span className="text-xs text-muted-foreground">
-                                    {activity.user}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-
-                      return linkTo ? (
-                        <Link key={activity.id} to={linkTo}>
-                          {activityContent}
-                        </Link>
-                      ) : (
-                        <div key={activity.id}>
-                          {activityContent}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Alerts / Notifications */}
-          {sections.showAlerts && (
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <CardTitle>Important Notifications</CardTitle>
-                    <CardDescription>Items requiring immediate attention</CardDescription>
-                  </div>
+                <div className="h-[280px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={snapshot.agingBuckets as any}
+                        dataKey="count"
+                        nameKey="label"
+                        innerRadius={60}
+                        outerRadius={104}
+                        paddingAngle={2}
+                      >
+                        {snapshot.agingBuckets.map((bucket) => (
+                          <Cell key={bucket.label} fill={bucket.color} />
+                        ))}
+                      </Pie>
+                      <RechartsTooltip formatter={(value: number, _name, item: any) => [`${value} loans`, item?.payload?.label || 'Bucket']} />
+                    </PieChart>
+                  </ResponsiveContainer>
                 </div>
-              </CardHeader>
-              <CardContent>
-                {loadingNotifications ? (
-                  <div className="flex items-center justify-center py-8">
-                    <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
-                  </div>
-                ) : notificationError ? (
-                  <div className="text-center py-4 text-sm text-muted-foreground">
-                    {notificationError}
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {/* Pending Approvals */}
-                    {pendingApprovals.length > 0 && (
-                      <div className="flex items-start gap-3 p-3 rounded-lg border border-green-500 bg-green-50 dark:bg-green-950">
-                        <CheckCircle className="h-5 w-5 text-green-600 mt-0.5" />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-semibold text-sm">Pending Approvals</h4>
-                            <span className="text-xs text-muted-foreground">
-                              ({pendingApprovals.length})
-                            </span>
-                          </div>
-                          <p className="text-sm text-muted-foreground mt-1">
-                            {pendingApprovals.length} approved application{pendingApprovals.length !== 1 ? 's' : ''} need to be converted to loans
-                          </p>
-                          {pendingApprovals.length > 0 && (
-                            <Link to="/applications?status=approved">
-                              <Button variant="ghost" size="sm" className="mt-2 text-xs h-7">
-                                View Applications →
-                              </Button>
-                            </Link>
-                          )}
-                        </div>
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {snapshot.agingBuckets.map((bucket) => (
+                    <div key={bucket.label} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: bucket.color }} />
+                        <span>{bucket.label}</span>
                       </div>
-                    )}
-
-                    {/* Review Assignments */}
-                    {reviewAssignments.length > 0 && (
-                      <div className="flex items-start gap-3 p-3 rounded-lg border border-blue-500 bg-blue-50 dark:bg-blue-950">
-                        <UserCheck className="h-5 w-5 text-blue-600 mt-0.5" />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-semibold text-sm">Review Assignments</h4>
-                            <span className="text-xs text-muted-foreground">
-                              ({reviewAssignments.length})
-                            </span>
-                          </div>
-                          <p className="text-sm text-muted-foreground mt-1">
-                            {reviewAssignments.length} application{reviewAssignments.length !== 1 ? 's' : ''} currently under review
-                          </p>
-                          <Link to="/applications?status=under_review">
-                            <Button variant="ghost" size="sm" className="mt-2 text-xs h-7">
-                              View Applications →
-                            </Button>
-                          </Link>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Pending Disbursements */}
-                    {pendingDisbursements.length > 0 && (
-                      <div className="flex items-start gap-3 p-3 rounded-lg border border-purple-500 bg-purple-50 dark:bg-purple-950">
-                        <DollarSign className="h-5 w-5 text-purple-600 mt-0.5" />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-semibold text-sm">Pending Disbursements</h4>
-                            <span className="text-xs text-muted-foreground">
-                              ({pendingDisbursements.length})
-                            </span>
-                          </div>
-                          <p className="text-sm text-muted-foreground mt-1">
-                            {pendingDisbursements.length} approved loan{pendingDisbursements.length !== 1 ? 's' : ''} awaiting disbursement
-                          </p>
-                          <Link to="/loans?status=pending">
-                            <Button variant="ghost" size="sm" className="mt-2 text-xs h-7">
-                              View Loans →
-                            </Button>
-                          </Link>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Overdue Loans */}
-                    {overdueLoans.length > 0 && (
-                      <div className="flex items-start gap-3 p-3 rounded-lg border border-destructive bg-destructive/5">
-                        <AlertTriangle className="h-5 w-5 text-destructive mt-0.5" />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-semibold text-sm text-destructive">Overdue Loans</h4>
-                            <span className="text-xs text-muted-foreground">
-                              ({overdueLoans.length})
-                            </span>
-                          </div>
-                          <p className="text-sm text-muted-foreground mt-1">
-                            {overdueLoans.length} active loan{overdueLoans.length !== 1 ? 's' : ''} with overdue payments requiring immediate attention
-                          </p>
-                          <Link to="/loans?overdue=true">
-                            <Button variant="ghost" size="sm" className="mt-2 text-xs h-7">
-                              View Loans →
-                            </Button>
-                          </Link>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Delinquent Accounts */}
-                    {delinquentAccounts.filter(d => d.delinquency_severity === 'critical' || d.delinquency_severity === 'high').length > 0 && (
-                      <div className="flex items-start gap-3 p-3 rounded-lg border border-red-500 bg-red-50 dark:bg-red-950">
-                        <XCircle className="h-5 w-5 text-red-600 mt-0.5" />
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-semibold text-sm text-red-600">Critical Delinquent Accounts</h4>
-                            <span className="text-xs text-muted-foreground">
-                              ({delinquentAccounts.filter(d => d.delinquency_severity === 'critical' || d.delinquency_severity === 'high').length})
-                            </span>
-                          </div>
-                          <p className="text-sm text-muted-foreground mt-1">
-                            {delinquentAccounts.filter(d => d.delinquency_severity === 'critical' || d.delinquency_severity === 'high').length} loan{delinquentAccounts.filter(d => d.delinquency_severity === 'critical' || d.delinquency_severity === 'high').length !== 1 ? 's' : ''} with high/critical delinquency (60+ days overdue)
-                          </p>
-                          <Link to="/loans?delinquent=true">
-                            <Button variant="ghost" size="sm" className="mt-2 text-xs h-7">
-                              View Loans →
-                            </Button>
-                          </Link>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* No alerts */}
-                    {pendingApprovals.length === 0 && 
-                     reviewAssignments.length === 0 && 
-                     pendingDisbursements.length === 0 && 
-                     overdueLoans.length === 0 && 
-                     delinquentAccounts.filter(d => d.delinquency_severity === 'critical' || d.delinquency_severity === 'high').length === 0 && (
-                      <div className="text-center py-8 text-muted-foreground">
-                        <CheckCircle className="h-12 w-12 mx-auto mb-2 opacity-50" />
-                        <p>No urgent notifications</p>
-                        <p className="text-xs mt-1">All systems operating normally</p>
-                      </div>
-                    )}
-                  </div>
-                )}
+                      <span className="font-medium">{bucket.count}</span>
+                    </div>
+                  ))}
+                </div>
               </CardContent>
             </Card>
-          )}
-        </div>
+
+            <Card className="xl:col-span-3">
+              <CardHeader>
+                <CardTitle>Daily Collections (Last 30 Days)</CardTitle>
+                <CardDescription>Expected vs actual collections</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="h-[320px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={snapshot.collectionsSeries} margin={{ top: 12, right: 16, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="date" tickFormatter={(value) => String(value).slice(5)} tickLine={false} axisLine={false} />
+                      <YAxis tickLine={false} axisLine={false} />
+                      <RechartsTooltip formatter={(value: number) => [formatCurrency(Number(value || 0)), 'Amount']} />
+                      <Line type="monotone" dataKey="expected" name="Expected" stroke="#2563eb" strokeWidth={2} dot={false} />
+                      <Line type="monotone" dataKey="actual" name="Actual" stroke="#16a34a" strokeWidth={2} dot={false} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-5">
+            <Card className="xl:col-span-3">
+              <CardHeader>
+                <CardTitle>High-Risk Loans</CardTitle>
+                <CardDescription>Risk % = (Outstanding + Penalties) / Collateral Value</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Client</TableHead>
+                        <TableHead>Loan ID</TableHead>
+                        <TableHead className="text-right">Days Overdue</TableHead>
+                        <TableHead className="text-right">Outstanding</TableHead>
+                        <TableHead className="text-right">Penalties</TableHead>
+                        <TableHead className="text-right">Collateral</TableHead>
+                        <TableHead className="text-right">Risk %</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {snapshot.highRiskLoans.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">No high-risk loans found</TableCell>
+                        </TableRow>
+                      ) : (
+                        snapshot.highRiskLoans.map((loan) => (
+                          <TableRow key={loan.loanId}>
+                            <TableCell>{loan.clientName}</TableCell>
+                            <TableCell>
+                              <Link to={`/loans/${loan.loanId}`} className="text-primary hover:underline">
+                                {loan.loanNumber}
+                              </Link>
+                            </TableCell>
+                            <TableCell className="text-right">{loan.daysOverdue}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(loan.outstanding)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(loan.penalties)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(loan.collateralValue)}</TableCell>
+                            <TableCell className={cn('text-right', riskCellClass(loan))}>{loan.riskPct.toFixed(1)}%</TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="xl:col-span-2">
+              <CardHeader>
+                <CardTitle>Loan Activity Feed</CardTitle>
+                <CardDescription>Recent system events and automation actions</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-2">
+                  {snapshot.activityFeed.length === 0 ? (
+                    <div className="py-8 text-center text-muted-foreground">No recent events</div>
+                  ) : (
+                    snapshot.activityFeed.map((event) => {
+                      const Icon = activityIcon(event.type);
+                      const content = (
+                        <div className="flex items-start gap-3 rounded-md border bg-muted/30 p-3">
+                          <Icon className="mt-0.5 h-4 w-4 text-primary" />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium">{event.title}</p>
+                            <p className="line-clamp-2 text-xs text-muted-foreground">{event.description}</p>
+                            <p className="mt-1 text-xs text-muted-foreground">{event.relativeTime}</p>
+                          </div>
+                        </div>
+                      );
+
+                      return event.to ? (
+                        <Link key={event.id} to={event.to}>{content}</Link>
+                      ) : (
+                        <div key={event.id}>{content}</div>
+                      );
+                    })
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-5">
+            <Card className="xl:col-span-2">
+              <CardHeader>
+                <CardTitle>Tasks & Alerts</CardTitle>
+                <CardDescription>Click any alert to open the related workflow</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-2">
+                  {snapshot.alerts.map((alert) => (
+                    <Link key={alert.key} to={alert.to}>
+                      <div className={cn('rounded-md border px-3 py-3 transition-colors hover:bg-muted/40', severityClasses(alert))}>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-medium">{alert.title}</p>
+                          <span className="rounded-full bg-background px-2 py-0.5 text-xs font-semibold">{alert.count}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">{alert.description}</p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="xl:col-span-3">
+              <CardHeader>
+                <CardTitle>Collector Performance</CardTitle>
+                <CardDescription>Daily and month-to-date collection performance by officer</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Officer</TableHead>
+                        <TableHead className="text-right">Assigned Loans</TableHead>
+                        <TableHead className="text-right">Collected Today</TableHead>
+                        <TableHead className="text-right">Monthly Target</TableHead>
+                        <TableHead className="text-right">Achievement %</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {snapshot.collectorPerformance.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No collector performance data yet</TableCell>
+                        </TableRow>
+                      ) : (
+                        snapshot.collectorPerformance.map((row) => (
+                          <TableRow key={row.officerId}>
+                            <TableCell>{row.officerName}</TableCell>
+                            <TableCell className="text-right">{formatNumber(row.assignedLoans)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(row.collectedToday)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(row.monthlyTarget)}</TableCell>
+                            <TableCell className={cn('text-right font-medium', row.achievementPct >= 100 ? 'text-emerald-600' : 'text-amber-600')}>
+                              {row.achievementPct.toFixed(1)}%
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Cash Flow Overview</CardTitle>
+              <CardDescription>Daily movement and month-level profitability estimate</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-lg border bg-gradient-to-br from-blue-50 to-white p-4 dark:from-blue-950/30 dark:to-background">
+                  <p className="text-xs text-muted-foreground">Today's Disbursements</p>
+                  <p className="mt-1 text-xl font-semibold">{formatCurrency(snapshot.cashFlow.todaysDisbursements)}</p>
+                </div>
+                <div className="rounded-lg border bg-gradient-to-br from-emerald-50 to-white p-4 dark:from-emerald-950/30 dark:to-background">
+                  <p className="text-xs text-muted-foreground">Today's Collections</p>
+                  <p className="mt-1 text-xl font-semibold">{formatCurrency(snapshot.cashFlow.todaysCollections)}</p>
+                </div>
+                <div className="rounded-lg border bg-gradient-to-br from-amber-50 to-white p-4 dark:from-amber-950/30 dark:to-background">
+                  <p className="text-xs text-muted-foreground">Net Cash Movement</p>
+                  <p className={cn('mt-1 text-xl font-semibold', snapshot.cashFlow.netCashMovementToday >= 0 ? 'text-emerald-600' : 'text-red-600')}>
+                    {formatCurrency(snapshot.cashFlow.netCashMovementToday)}
+                  </p>
+                </div>
+                <div className="rounded-lg border bg-gradient-to-br from-violet-50 to-white p-4 dark:from-violet-950/30 dark:to-background">
+                  <p className="text-xs text-muted-foreground">Monthly Net Profit Estimate</p>
+                  <p className={cn('mt-1 text-xl font-semibold', snapshot.cashFlow.monthlyNetProfitEstimate >= 0 ? 'text-emerald-600' : 'text-red-600')}>
+                    {formatCurrency(snapshot.cashFlow.monthlyNetProfitEstimate)}
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </>
       )}
+
+      <div className="hidden items-center gap-2 text-xs text-muted-foreground md:flex">
+        <CalendarClock className="h-3.5 w-3.5" />
+        Dashboard updates are based on live loans, repayments, schedules, collateral, and audit streams.
+        <RefreshCw className="h-3.5 w-3.5" />
+      </div>
+
+      <div className="md:hidden text-xs text-muted-foreground flex items-center gap-2">
+        <Wallet className="h-3.5 w-3.5" />
+        Optimized for mobile stacking with no horizontal scroll.
+      </div>
     </div>
   );
 }
-

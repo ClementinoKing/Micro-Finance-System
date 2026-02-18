@@ -8,7 +8,9 @@ import { PageLoader } from './components/ui/PageLoader'
 // Lazy load pages for code splitting
 const Login = lazy(() => import('./pages/Login'))
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
+const MfaVerify = lazy(() => import('./pages/MfaVerify'))
 const PublicStatement = lazy(() => import('./pages/PublicStatement'))
+const NotFound = lazy(() => import('./pages/NotFound'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Applications = lazy(() => import('./pages/Applications'))
 const ApplicationDetail = lazy(() => import('./pages/ApplicationDetail'))
@@ -25,6 +27,7 @@ const Products = lazy(() => import('./pages/Products'))
 const AuditLogs = lazy(() => import('./pages/AuditLogs'))
 const Help = lazy(() => import('./pages/Help'))
 const Settings = lazy(() => import('./pages/Settings'))
+const SimulationClock = lazy(() => import('./pages/SimulationClock'))
 const Collections = lazy(() => import('./pages/Collections'))
 const CollectionDetail = lazy(() => import('./pages/CollectionDetail'))
 const Accounting = lazy(() => import('./pages/Accounting'))
@@ -97,6 +100,14 @@ function App() {
               <ForgotPassword />
             </Suspense>
           } 
+        />
+        <Route
+          path="/mfa-verify"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <MfaVerify />
+            </Suspense>
+          }
         />
         <Route
           path="/statement"
@@ -299,6 +310,18 @@ function App() {
           }
         />
         <Route
+          path="/simulation-clock"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <SimulationClock />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/collections"
           element={
             <ProtectedRoute>
@@ -392,6 +415,14 @@ function App() {
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>
+          }
+        />
+        <Route
+          path="*"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <NotFound />
+            </Suspense>
           }
         />
       </Routes>

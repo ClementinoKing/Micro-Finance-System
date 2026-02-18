@@ -91,7 +91,7 @@ export function SendCommunicationModal({
 
   const formatCurrency = (amount: number | null | undefined): string => {
     if (amount === null || amount === undefined) return '';
-    return `MWK ${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+    return `MWK ${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
   const getPaymentReminderTemplateParams = (): [string, string, string, string] => {

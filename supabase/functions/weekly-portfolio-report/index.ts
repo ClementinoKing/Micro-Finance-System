@@ -6,6 +6,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
@@ -41,11 +42,12 @@ serve(async (req) => {
       }
     );
 
-    const today = new Date();
-    const weekStart = new Date(today);
-    weekStart.setDate(today.getDate() - 7);
-    const weekStartStr = weekStart.toISOString().split('T')[0];
-    const todayStr = today.toISOString().split('T')[0];
+    const requestBody = await req.json().catch(() => ({}));
+    const effectiveDate = typeof requestBody?.effectiveDate === 'string'
+      ? requestBody.effectiveDate
+      : null;
+    const todayStr = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
+    const weekStartStr = addDaysIso(todayStr, -7);
 
     console.log(`Processing weekly portfolio report for week ending ${todayStr}`);
 
@@ -127,9 +129,7 @@ serve(async (req) => {
     );
 
     // Get previous week for comparison (if needed)
-    const previousWeekStart = new Date(weekStart);
-    previousWeekStart.setDate(previousWeekStart.getDate() - 7);
-    const previousWeekStartStr = previousWeekStart.toISOString().split('T')[0];
+    const previousWeekStartStr = addDaysIso(weekStartStr, -7);
 
     const { data: previousWeekRepayments } = await supabaseClient
       .from('repayments')

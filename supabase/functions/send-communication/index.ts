@@ -23,6 +23,8 @@ const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+const OUTBOUND_COMMUNICATION_ENABLED =
+  (Deno.env.get('OUTBOUND_COMMUNICATION_ENABLED') || 'true').toLowerCase() === 'true';
 
 interface CommunicationRequest {
   communication_id?: string;
@@ -166,6 +168,18 @@ serve(async (req) => {
     const requestBody = await req.json();
     // Handle both { data: {...} } and direct {...} formats
     const communication: CommunicationRequest = requestBody.data || requestBody;
+    const sentAt = new Date().toISOString();
+
+    if (!OUTBOUND_COMMUNICATION_ENABLED) {
+      return new Response(
+        JSON.stringify({
+          error: 'Outbound communication is disabled by configuration',
+          skipped: true,
+          message: 'Set OUTBOUND_COMMUNICATION_ENABLED=true to resume sending.',
+        }),
+        { status: 503, headers: corsHeaders }
+      );
+    }
 
     if (communication.communication_type === 'email') {
       if (!communication.recipient_email) {
@@ -225,7 +239,7 @@ serve(async (req) => {
       if (communication.communication_id) {
         await supabaseClient
           .from('client_communications')
-          .update({ sent_at: new Date().toISOString() })
+          .update({ sent_at: sentAt })
           .eq('id', communication.communication_id);
       }
 
@@ -282,7 +296,7 @@ serve(async (req) => {
       if (communication.communication_id) {
         await supabaseClient
           .from('client_communications')
-          .update({ sent_at: new Date().toISOString() })
+          .update({ sent_at: sentAt })
           .eq('id', communication.communication_id);
       }
 
@@ -499,7 +513,7 @@ serve(async (req) => {
       if (communication.communication_id) {
         await supabaseClient
           .from('client_communications')
-          .update({ sent_at: new Date().toISOString() })
+          .update({ sent_at: sentAt })
           .eq('id', communication.communication_id);
       }
 

@@ -46,3 +46,6 @@ verify_jwt = false
 
 [functions.public-amortization-statement-pdf]
 verify_jwt = false
+
+[functions.daily-loan-evaluation]
+verify_jwt = false

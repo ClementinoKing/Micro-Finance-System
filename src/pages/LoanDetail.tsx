@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Card,
@@ -8,6 +9,9 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Table,
   TableBody,
@@ -40,12 +44,15 @@ import {
   Info,
   BarChart3,
   Users,
+  RefreshCw,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { LoanWithRelations } from '@/lib/loans';
 import {
   fetchLoan,
   disburseLoan,
+  markLoanDefaulted,
+  regenerateLoanRepaymentSchedule,
 } from '@/lib/loans';
 import { fetchRepaymentSchedules, type RepaymentSchedule } from '@/lib/repaymentSchedules';
 import { fetchGroupMembers, type GroupMember } from '@/lib/loanApplications';
@@ -60,6 +67,7 @@ import { toast } from '@/lib/toast';
 import { DisbursementModal } from '@/components/DisbursementModal';
 import { AlertTriangle, FileWarning, History, Bell, Shield, CheckCircle2 } from 'lucide-react';
 import { TablePagination } from '@/components/ui/TablePagination';
+import { getLoanOutstandingBreakdown } from '@/lib/loanMath';
 
 export default function LoanDetail() {
   const { id } = useParams<{ id: string }>();
@@ -76,6 +84,11 @@ export default function LoanDetail() {
   const [loadingSchedules, setLoadingSchedules] = useState(false);
   const [isDisbursementModalOpen, setIsDisbursementModalOpen] = useState(false);
   const [isDisbursing, setIsDisbursing] = useState(false);
+  const [isDefaultModalOpen, setIsDefaultModalOpen] = useState(false);
+  const [isDefaulting, setIsDefaulting] = useState(false);
+  const [isRegeneratingSchedule, setIsRegeneratingSchedule] = useState(false);
+  const [defaultConfirmText, setDefaultConfirmText] = useState('');
+  const [defaultReason, setDefaultReason] = useState('');
   const [scheduleCurrentPage, setScheduleCurrentPage] = useState(1);
   const [penaltyCurrentPage, setPenaltyCurrentPage] = useState(1);
   const scheduleItemsPerPage = 10;
@@ -210,10 +223,74 @@ export default function LoanDetail() {
     }
   };
 
+  const openManualDefaultModal = () => {
+    setDefaultConfirmText('');
+    setDefaultReason('');
+    setIsDefaultModalOpen(true);
+  };
+
+  const closeManualDefaultModal = () => {
+    setIsDefaultModalOpen(false);
+    setDefaultConfirmText('');
+    setDefaultReason('');
+  };
+
+  const handleManualDefault = async () => {
+    if (!loan) return;
+    if (defaultConfirmText.trim().toUpperCase() !== 'DEFAULT') {
+      toast.error('Type DEFAULT to confirm');
+      return;
+    }
+
+    setIsDefaulting(true);
+    try {
+      const { error } = await markLoanDefaulted(loan.id, defaultReason);
+      if (error) {
+        throw error;
+      }
+
+      await loadLoan();
+      closeManualDefaultModal();
+      toast.success('Loan marked as defaulted');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to mark loan as defaulted');
+    } finally {
+      setIsDefaulting(false);
+    }
+  };
+
+  const handleRegenerateSchedule = async () => {
+    if (!loan) return;
+    setIsRegeneratingSchedule(true);
+    try {
+      const { error } = await regenerateLoanRepaymentSchedule(loan.id);
+      if (error) {
+        toast.error(error.message || 'Failed to regenerate repayment schedule');
+        return;
+      }
+      await loadLoan();
+      toast.success('Repayment schedule regenerated');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to regenerate repayment schedule');
+    } finally {
+      setIsRegeneratingSchedule(false);
+    }
+  };
+
   // Check if loan can be disbursed (calculate before conditional returns)
   // Both admins and credit officers can disburse loans
   const isPending = loan?.status === 'pending';
   const canDisburse = isPending && userProfile?.role && (userProfile.role === 'admin' || userProfile.role === 'credit_officer');
+  const totalCollateralValue = collaterals.reduce((sum, collateral) => sum + collateral.assessed_value, 0);
+  const currentExposure = (loan?.outstanding_principal || 0) + (loan?.outstanding_interest || 0) + (loan?.accrued_penalties || 0);
+  const hasReachedExposureThreshold = !!loan && (
+    loan.exposure_threshold_flag ||
+    (totalCollateralValue > 0 && currentExposure >= totalCollateralValue * 0.8)
+  );
+  const canManualDefault =
+    (userProfile?.role === 'admin' || userProfile?.role === 'super_admin') &&
+    ['active', 'grace_period', 'penalized'].includes(loan?.status || '') &&
+    hasReachedExposureThreshold;
   
   useEffect(() => {
     setScheduleCurrentPage(1);
@@ -273,7 +350,7 @@ export default function LoanDetail() {
       active: 'Active',
       grace_period: 'Grace Period',
       penalized: 'Penalized',
-      completed: 'Completed',
+      completed: 'Complete',
       defaulted: 'Defaulted',
       written_off: 'Written Off',
       cancelled: 'Cancelled',
@@ -313,8 +390,8 @@ export default function LoanDetail() {
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(value);
   };
 
@@ -343,16 +420,26 @@ export default function LoanDetail() {
   const pendingSchedules = schedules.filter(s => s.status === 'pending').length;
   const scheduleTotalPages = Math.ceil(schedules.length / scheduleItemsPerPage);
   const penaltyTotalPages = Math.ceil(penaltyAccruals.length / penaltyItemsPerPage);
+
+  const clampPercent = (value: number): number => {
+    if (!Number.isFinite(value)) return 0;
+    return Math.max(0, Math.min(100, value));
+  };
   
   // Calculate progress percentages
-  const paymentProgress = loan.term_months > 0 
-    ? Math.round((loan.payments_made / loan.term_months) * 100) 
+  const {
+    outstandingPenalties: penaltiesOutstanding,
+    fullCycleOutstanding,
+  } = getLoanOutstandingBreakdown(loan);
+  const contractualPaid = (loan.principal_paid || 0) + (loan.interest_paid || 0);
+  const paymentProgress = loan.term_months > 0
+    ? clampPercent(Math.round((loan.payments_made / loan.term_months) * 100))
     : 0;
-  const repaymentProgress = loan.total_amount > 0 
-    ? Math.round((loan.total_paid / loan.total_amount) * 100) 
+  const repaymentProgress = loan.total_amount > 0
+    ? clampPercent(Math.round((contractualPaid / loan.total_amount) * 100))
     : 0;
-  const principalProgress = loan.principal_amount > 0 
-    ? Math.round((loan.principal_paid / loan.principal_amount) * 100) 
+  const principalProgress = loan.principal_amount > 0
+    ? clampPercent(Math.round((loan.principal_paid / loan.principal_amount) * 100))
     : 0;
   const panelCardClass = 'border border-border/60 shadow-sm';
   const metricCardClass = 'border border-border/60 shadow-sm';
@@ -413,6 +500,16 @@ export default function LoanDetail() {
                   Disburse Loan
                 </Button>
               )}
+              {canManualDefault && (
+                <Button
+                  onClick={openManualDefaultModal}
+                  variant="destructive"
+                  disabled={isDefaulting}
+                >
+                  <AlertTriangle className="h-4 w-4 mr-2" />
+                  Mark as Defaulted
+                </Button>
+              )}
               <Button
                 variant="outline"
                 onClick={() => navigate('/repayments')}
@@ -450,12 +547,12 @@ export default function LoanDetail() {
           <CardContent>
             <div className={cn(
               'text-2xl font-semibold',
-              loan.total_outstanding > 0 ? 'text-orange-600' : 'text-green-600'
+              fullCycleOutstanding > 0 ? 'text-orange-600' : 'text-green-600'
             )}>
-              MWK {formatCurrency(loan.total_outstanding)}
+              MWK {formatCurrency(fullCycleOutstanding)}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              {loan.total_outstanding > 0 ? 'Remaining balance' : 'Fully paid'}
+              {fullCycleOutstanding > 0 ? 'Remaining balance (principal + interest + penalties)' : 'Fully paid'}
             </p>
           </CardContent>
         </Card>
@@ -507,12 +604,16 @@ export default function LoanDetail() {
             // Calculate total group loan amount
             const totalGroupAmount = groupMembers.reduce((sum, m) => sum + m.amount, 0);
             
-            // Calculate each member's share percentage and repayment amounts
+            // Calculate each member's share percentage and repayment amounts using
+            // contract-driven paid/outstanding plus proportional penalties.
             const membersWithRepayments = groupMembers.map((member) => {
               const sharePercentage = totalGroupAmount > 0 ? (member.amount / totalGroupAmount) : 0;
-              const memberTotalRepayment = loan.total_paid * sharePercentage;
+              const memberTotalRepayment = contractualPaid * sharePercentage;
               const memberMonthlyRepayment = loan.monthly_payment * sharePercentage;
-              const memberOutstanding = (member.amount + (member.amount * loan.interest_rate / 100 * loan.term_months)) - memberTotalRepayment;
+              const memberContractualTotal = member.amount + (member.amount * loan.interest_rate / 100 * loan.term_months);
+              const memberContractualOutstanding = memberContractualTotal - memberTotalRepayment;
+              const memberPenaltyOutstanding = penaltiesOutstanding * sharePercentage;
+              const memberOutstanding = memberContractualOutstanding + memberPenaltyOutstanding;
               
               return {
                 ...member,
@@ -582,13 +683,13 @@ export default function LoanDetail() {
                             MWK {formatCurrency(loan.monthly_payment)}
                           </td>
                           <td className="py-3 px-4 text-sm text-right text-green-600">
-                            MWK {formatCurrency(loan.total_paid)}
+                            MWK {formatCurrency(contractualPaid)}
                           </td>
                           <td className={cn(
                             "py-3 px-4 text-sm text-right",
-                            loan.total_outstanding > 0 ? "text-orange-600" : "text-green-600"
+                            fullCycleOutstanding > 0 ? "text-orange-600" : "text-green-600"
                           )}>
-                            MWK {formatCurrency(loan.total_outstanding)}
+                            MWK {formatCurrency(fullCycleOutstanding)}
                           </td>
                         </tr>
                       </tfoot>
@@ -815,7 +916,7 @@ export default function LoanDetail() {
                     />
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    MWK {formatCurrency(loan.total_paid)} of MWK {formatCurrency(loan.total_amount)} paid
+                    MWK {formatCurrency(contractualPaid)} of MWK {formatCurrency(loan.total_amount)} paid
                   </div>
                 </div>
 
@@ -860,9 +961,9 @@ export default function LoanDetail() {
                   <div className="text-xs font-medium text-muted-foreground">Total Outstanding</div>
                   <div className={cn(
                     "text-lg font-bold",
-                    loan.total_outstanding > 0 ? "text-orange-600" : "text-green-600"
+                    fullCycleOutstanding > 0 ? "text-orange-600" : "text-green-600"
                   )}>
-                    MWK {formatCurrency(loan.total_outstanding)}
+                    MWK {formatCurrency(fullCycleOutstanding)}
                   </div>
                 </div>
                 <div className="space-y-2">
@@ -911,15 +1012,24 @@ export default function LoanDetail() {
 
           {/* Repayment Schedules Card */}
           <Card className="shadow-sm">
-            <CardHeader className="border-b">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <CardHeader className="border-b">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div className="flex items-center gap-2">
                   <div className="p-2 rounded-lg bg-purple-500/10">
                     <Receipt className="h-5 w-5 text-purple-600" />
                   </div>
                   <CardTitle>Repayment Schedule</CardTitle>
                 </div>
-                <div className="flex items-center gap-4 text-sm flex-wrap">
+                <div className="flex items-center gap-3 text-sm flex-wrap">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRegenerateSchedule}
+                    disabled={isRegeneratingSchedule || loadingSchedules}
+                  >
+                    <RefreshCw className={cn('h-4 w-4 mr-2', isRegeneratingSchedule && 'animate-spin')} />
+                    Generate Repayment Schedule
+                  </Button>
                   <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-100 dark:bg-green-900/30">
                     <div className="w-2 h-2 rounded-full bg-green-500" />
                     <span className="font-medium text-green-800 dark:text-green-200">Paid: {paidSchedules}</span>
@@ -1290,7 +1400,7 @@ export default function LoanDetail() {
           </Card>
 
           {/* Exposure Warning Card */}
-          {loan.exposure_threshold_flag && collaterals.length > 0 && (
+          {hasReachedExposureThreshold && collaterals.length > 0 && (
             <Card className="shadow-sm border-orange-500">
               <CardHeader className="border-b bg-orange-50 dark:bg-orange-950/20">
                 <div className="flex items-center gap-2">
@@ -1307,8 +1417,8 @@ export default function LoanDetail() {
                         Loan exposure has reached 80% of collateral value
                       </div>
                       <div className="text-xs text-orange-800 dark:text-orange-200 space-y-1">
-                        <div>Total Exposure: MWK {formatCurrency(loan.total_outstanding)}</div>
-                        <div>Total Collateral Value: MWK {formatCurrency(collaterals.reduce((sum, c) => sum + c.assessed_value, 0))}</div>
+                        <div>Total Exposure: MWK {formatCurrency(fullCycleOutstanding)}</div>
+                        <div>Total Collateral Value: MWK {formatCurrency(totalCollateralValue)}</div>
                       </div>
                     </div>
                   </div>
@@ -1393,6 +1503,64 @@ export default function LoanDetail() {
         loan={loan}
         isLoading={isDisbursing}
       />
+
+      {/* Manual Default Modal */}
+      {isDefaultModalOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={closeManualDefaultModal} />
+            <Card className="relative z-10 w-full max-w-lg border-red-200 shadow-lg">
+              <CardHeader>
+                <CardTitle className="text-red-700">Mark Loan as Defaulted</CardTitle>
+                <CardDescription>
+                  This action is manual and should only be used by administrators after review.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                  You are about to set <span className="font-semibold">{loan.loan_number}</span> to defaulted.
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="default-confirm-text">Type DEFAULT to confirm</Label>
+                  <Input
+                    id="default-confirm-text"
+                    value={defaultConfirmText}
+                    onChange={(e) => setDefaultConfirmText(e.target.value)}
+                    placeholder="DEFAULT"
+                    disabled={isDefaulting}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="default-reason">Reason (optional)</Label>
+                  <Textarea
+                    id="default-reason"
+                    value={defaultReason}
+                    onChange={(e) => setDefaultReason(e.target.value)}
+                    placeholder="Add context for audit trail"
+                    rows={3}
+                    disabled={isDefaulting}
+                  />
+                </div>
+
+                <div className="flex gap-2 justify-end">
+                  <Button variant="outline" onClick={closeManualDefaultModal} disabled={isDefaulting}>
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    onClick={handleManualDefault}
+                    disabled={isDefaulting || defaultConfirmText.trim().toUpperCase() !== 'DEFAULT'}
+                  >
+                    {isDefaulting ? 'Updating...' : 'Confirm Default'}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
