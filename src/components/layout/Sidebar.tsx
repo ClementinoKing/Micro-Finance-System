@@ -224,26 +224,36 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   const groupsToRender = (isCollapsed && !isMobile)
     ? [{ id: 'collapsed', label: 'Navigation', icon: LayoutDashboard, items: groupedNavItems.flatMap((g) => g.items) }]
     : groupedNavItems;
+  const shouldShowText = !isCollapsed || isMobile;
+  const roleLabel = userProfile?.role ? userProfile.role.replace('_', ' ') : 'user';
 
   return (
     <div
       className={cn(
-        'flex flex-col h-screen bg-primary dark:bg-[#0b111b] border-r border-primary-foreground/20 dark:border-white/10 transition-all duration-300',
+        'flex h-screen flex-col border-r border-primary-foreground/20 bg-primary text-primary-foreground dark:border-white/10 dark:bg-[#0b111b] transition-all duration-300',
         isCollapsed && !isMobile ? 'w-16' : 'w-64',
-        isMobile && 'w-64'
+        isMobile && 'w-72'
       )}
     >
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-primary-foreground/20">
-        {(!isCollapsed || isMobile) && (
-          <h1 className="text-xl font-bold text-primary-foreground">Platinum Finance</h1>
-        )}
+      <div className="flex items-center justify-between border-b border-primary-foreground/20 p-3">
+        <div className={cn('flex items-center gap-3 min-w-0', !shouldShowText && 'w-full justify-center')}>
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 text-primary-foreground">
+            <LayoutDashboard className="h-5 w-5" />
+          </div>
+          {shouldShowText && (
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-semibold tracking-wide">Platinum Finance</h1>
+              <p className="truncate text-[11px] uppercase text-primary-foreground/65">{roleLabel}</p>
+            </div>
+          )}
+        </div>
         {!isMobile && (
           <Button
             variant="ghost"
             size="icon"
             onClick={onToggle}
-            className="ml-auto hover:bg-primary-foreground/10 text-primary-foreground"
+            className="ml-auto text-primary-foreground/80 hover:bg-primary-foreground/10 hover:text-primary-foreground"
             aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {isCollapsed ? (
@@ -258,7 +268,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
             variant="ghost"
             size="icon"
             onClick={onClose}
-            className="ml-auto hover:bg-primary-foreground/10 text-primary-foreground"
+            className="ml-auto text-primary-foreground/80 hover:bg-primary-foreground/10 hover:text-primary-foreground"
             aria-label="Close menu"
           >
             <X className="h-5 w-5" />
@@ -267,8 +277,13 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto p-2">
+      <nav className="flex-1 overflow-y-auto px-2 py-3">
         <ul className="space-y-2">
+          {shouldShowText && primaryTopNavItems.length > 0 && (
+            <li className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-primary-foreground/55">
+              Main
+            </li>
+          )}
           {primaryTopNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = isRouteActive(item.path);
@@ -277,30 +292,37 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
                 <Link
                   to={item.path}
                   onClick={onClose}
+                  aria-current={isActive ? 'page' : undefined}
                   className={cn(
-                    'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                    'group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
                     'hover:bg-primary-foreground/10 hover:text-primary-foreground',
                     isActive
-                      ? 'bg-primary-foreground/20 text-primary-foreground'
+                      ? 'bg-primary-foreground/20 text-primary-foreground shadow-sm'
                       : 'text-primary-foreground/70',
                     isCollapsed && !isMobile && 'justify-center'
                   )}
                   title={isCollapsed && !isMobile ? item.label : undefined}
                 >
+                  {isActive && <span className="absolute left-0 top-1/2 h-7 w-1.5 -translate-y-1/2 rounded-r bg-secondary" />}
                   <Icon className="h-5 w-5 shrink-0" />
-                  {(!isCollapsed || isMobile) && <span className="flex-1">{item.label}</span>}
+                  {shouldShowText && <span className="flex-1 truncate">{item.label}</span>}
                 </Link>
               </li>
             );
           })}
+          {shouldShowText && groupsToRender.length > 0 && (
+            <li className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-primary-foreground/55">
+              Workspace
+            </li>
+          )}
           {groupsToRender.map((group) => (
             <li key={group.id}>
-              {(!isCollapsed || isMobile) && (
+              {shouldShowText && (
                 <button
                   type="button"
                   onClick={() => toggleGroup(group.id)}
                   className={cn(
-                    'w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                    'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
                     'hover:bg-primary-foreground/10 hover:text-primary-foreground',
                     activeGroupId === group.id
                       ? 'bg-primary-foreground/20 text-primary-foreground'
@@ -329,17 +351,19 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
                         <Link
                           to={item.path}
                           onClick={onClose}
+                          aria-current={isActive ? 'page' : undefined}
                           className={cn(
-                            'flex items-center gap-3 py-2 rounded-md text-sm font-medium transition-colors',
+                            'relative flex items-center gap-3 rounded-lg py-2 text-sm font-medium transition-colors',
                             isCollapsed && !isMobile ? 'px-3' : 'pl-8 pr-3',
                             'hover:bg-primary-foreground/10 hover:text-primary-foreground',
                             isActive
-                              ? 'bg-primary-foreground/20 text-primary-foreground'
+                              ? 'bg-primary-foreground/20 text-primary-foreground shadow-sm'
                               : 'text-primary-foreground/70',
                             isCollapsed && !isMobile && 'justify-center'
                           )}
                           title={isCollapsed && !isMobile ? item.label : undefined}
                         >
+                          {isActive && <span className="absolute left-0 top-1/2 h-7 w-1 -translate-y-1/2 rounded-r bg-secondary" />}
                           <div className="relative">
                             <Icon className="h-5 w-5 shrink-0" />
                             {showBadge && (isCollapsed && !isMobile) && (
@@ -348,7 +372,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
                               </span>
                             )}
                           </div>
-                          {(!isCollapsed || isMobile) && (
+                          {shouldShowText && (
                             <span className="flex items-center gap-2 flex-1">
                               {item.label}
                               {showBadge && (
@@ -374,18 +398,20 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
                 <Link
                   to={item.path}
                   onClick={onClose}
+                  aria-current={isActive ? 'page' : undefined}
                   className={cn(
-                    'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                    'relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
                     'hover:bg-primary-foreground/10 hover:text-primary-foreground',
                     isActive
-                      ? 'bg-primary-foreground/20 text-primary-foreground'
+                      ? 'bg-primary-foreground/20 text-primary-foreground shadow-sm'
                       : 'text-primary-foreground/70',
                     isCollapsed && !isMobile && 'justify-center'
                   )}
                   title={isCollapsed && !isMobile ? item.label : undefined}
                 >
+                  {isActive && <span className="absolute left-0 top-1/2 h-7 w-1.5 -translate-y-1/2 rounded-r bg-secondary" />}
                   <Icon className="h-5 w-5 shrink-0" />
-                  {(!isCollapsed || isMobile) && <span className="flex-1">{item.label}</span>}
+                  {shouldShowText && <span className="flex-1 truncate">{item.label}</span>}
                 </Link>
               </li>
             );
@@ -396,21 +422,21 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
       {/* User Info */}
       <div className="p-2">
         <div className={cn(
-          'flex items-center gap-3 border border-primary-foreground/20 rounded-md p-3',
+          'flex items-center gap-3 rounded-lg border border-primary-foreground/20 bg-primary-foreground/5 p-3',
           isCollapsed && !isMobile && 'justify-center'
         )}>
           <div className="flex-shrink-0">
-            <div className="h-10 w-10 rounded-full bg-primary-foreground/20 flex items-center justify-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-foreground/20">
               <User className="h-5 w-5 text-primary-foreground" />
             </div>
           </div>
-          {(!isCollapsed || isMobile) && (
+          {shouldShowText && (
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-primary-foreground truncate">
                 {user?.email?.split('@')[0] || 'User'}
               </p>
-              <p className="text-xs text-primary-foreground/70 truncate">
-                {user?.email || 'No email'}
+              <p className="truncate text-xs text-primary-foreground/70">
+                {userProfile?.role ? userProfile.role.replace('_', ' ') : user?.email || 'No email'}
               </p>
             </div>
           )}
@@ -425,20 +451,20 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
             onClick={handleLogout}
             size={(isCollapsed && !isMobile) ? 'icon' : 'default'}
             className={cn(
-              'hover:bg-primary-foreground/10 hover:text-primary-foreground text-primary-foreground/70',
+              'text-primary-foreground/75 hover:bg-primary-foreground/10 hover:text-primary-foreground',
               (isCollapsed && !isMobile) ? 'w-full' : 'flex-[3] justify-start gap-3'
             )}
             title={(isCollapsed && !isMobile) ? 'Logout' : undefined}
           >
             <LogOut className="h-5 w-5 shrink-0" />
-            {(!isCollapsed || isMobile) && <span className="text-sm font-medium">Logout</span>}
+            {shouldShowText && <span className="text-sm font-medium">Logout</span>}
           </Button>
           <Button
             variant="ghost"
             onClick={toggleTheme}
             size="icon"
             className={cn(
-              'hover:bg-primary-foreground/10 hover:text-primary-foreground text-primary-foreground/70',
+              'text-primary-foreground/75 hover:bg-primary-foreground/10 hover:text-primary-foreground',
               (isCollapsed && !isMobile) ? 'w-full' : 'flex-1'
             )}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}

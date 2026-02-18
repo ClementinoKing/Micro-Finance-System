@@ -350,14 +350,14 @@ export default function Dashboard() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-5">
-            <Card className="xl:col-span-3 h-[520px] flex flex-col">
+            <Card className="xl:col-span-3 flex w-full min-w-0 flex-col xl:h-[520px]">
               <CardHeader>
                 <CardTitle>High-Risk Loans</CardTitle>
                 <CardDescription>Risk % = (Outstanding + Penalties) / Collateral Value</CardDescription>
               </CardHeader>
-              <CardContent className="flex-1 min-h-0">
-                <div className="rounded-md border h-full overflow-y-auto">
-                  <Table>
+              <CardContent className="min-h-0 xl:flex-1">
+                <div className="w-full min-w-0 rounded-md border overflow-auto max-h-[55vh] xl:h-full xl:max-h-none">
+                  <Table className="min-w-[760px]">
                     <TableHeader>
                       <TableRow>
                         <TableHead>Client</TableHead>
@@ -397,13 +397,13 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
-            <Card className="xl:col-span-2 h-[520px] flex flex-col">
+            <Card className="xl:col-span-2 flex w-full min-w-0 flex-col xl:h-[520px]">
               <CardHeader>
                 <CardTitle>Loan Activity Feed</CardTitle>
                 <CardDescription>Recent system events and automation actions</CardDescription>
               </CardHeader>
-              <CardContent className="flex-1 min-h-0">
-                <div className="space-y-2 h-full overflow-y-auto pr-1">
+              <CardContent className="min-h-0 xl:flex-1">
+                <div className="w-full min-w-0 space-y-2 overflow-y-auto pr-1 max-h-[55vh] xl:h-full xl:max-h-none">
                   {snapshot.activityFeed.length === 0 ? (
                     <div className="py-8 text-center text-muted-foreground">No recent events</div>
                   ) : (
@@ -433,13 +433,13 @@ export default function Dashboard() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-5">
-            <Card className="xl:col-span-2 h-[520px] flex flex-col">
+            <Card className="xl:col-span-2 flex w-full min-w-0 flex-col xl:h-[520px]">
               <CardHeader>
                 <CardTitle>Tasks & Alerts</CardTitle>
                 <CardDescription>Click any alert to open the related workflow</CardDescription>
               </CardHeader>
-              <CardContent className="flex-1 min-h-0">
-                <div className="space-y-2 h-full overflow-y-auto pr-1">
+              <CardContent className="min-h-0 xl:flex-1">
+                <div className="w-full min-w-0 space-y-2 overflow-y-auto pr-1 max-h-[55vh] xl:h-full xl:max-h-none">
                   {snapshot.alerts.map((alert) => (
                     <Link key={alert.key} to={alert.to}>
                       <div className={cn('rounded-md border px-3 py-3 transition-colors hover:bg-muted/40', severityClasses(alert))}>
@@ -455,14 +455,14 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
-            <Card className="xl:col-span-3 h-[520px] flex flex-col">
+            <Card className="xl:col-span-3 flex w-full min-w-0 flex-col xl:h-[520px]">
               <CardHeader>
                 <CardTitle>Collector Performance</CardTitle>
                 <CardDescription>Daily and month-to-date collection performance by officer</CardDescription>
               </CardHeader>
-              <CardContent className="flex-1 min-h-0">
-                <div className="rounded-md border h-full overflow-y-auto">
-                  <Table>
+              <CardContent className="min-h-0 xl:flex-1">
+                <div className="w-full min-w-0 rounded-md border overflow-auto max-h-[55vh] xl:h-full xl:max-h-none">
+                  <Table className="min-w-[680px]">
                     <TableHeader>
                       <TableRow>
                         <TableHead>Officer</TableHead>
