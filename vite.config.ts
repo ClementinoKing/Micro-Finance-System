@@ -26,33 +26,33 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: (id) => {
-          // Vendor chunks - keep React + misc in one chunk to avoid circular deps (vendor-misc <-> react-vendor)
-          if (id.includes('node_modules')) {
-            if (id.includes('react-router')) {
-              return 'router-vendor';
-            }
-            if (id.includes('recharts')) {
-              return 'charts-vendor';
-            }
-            if (id.includes('@supabase')) {
-              return 'supabase-vendor';
-            }
-            if (id.includes('jspdf')) {
-              return 'pdf-vendor';
-            }
-            if (id.includes('xlsx')) {
-              return 'excel-vendor';
-            }
-            if (
-              id.includes('clsx') ||
-              id.includes('tailwind-merge') ||
-              id.includes('class-variance-authority')
-            ) {
-              return 'utils-vendor';
-            }
-            // React, React DOM, UI libs, and all other vendor deps in one chunk (no cycle)
-            return 'vendor';
+          if (!id.includes('node_modules')) {
+            return undefined;
           }
+          if (id.includes('react-router')) {
+            return 'router-vendor';
+          }
+          if (id.includes('recharts')) {
+            return 'charts-vendor';
+          }
+          if (id.includes('@supabase')) {
+            return 'supabase-vendor';
+          }
+          if (id.includes('jspdf') || id.includes('pdf-lib')) {
+            return 'pdf-vendor';
+          }
+          if (id.includes('xlsx')) {
+            return 'excel-vendor';
+          }
+          if (
+            id.includes('clsx') ||
+            id.includes('tailwind-merge') ||
+            id.includes('class-variance-authority')
+          ) {
+            return 'utils-vendor';
+          }
+          // Let Rollup split remaining dependencies by usage so cold-start doesn't load a single giant vendor bundle.
+          return undefined;
         },
       },
     },

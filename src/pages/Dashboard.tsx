@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowUpRight,
   Bell,
   CalendarClock,
   CheckCircle2,
@@ -13,8 +12,6 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
-  TrendingDown,
-  TrendingUp,
   Wallet,
 } from 'lucide-react';
 import {
@@ -76,11 +73,6 @@ function formatByType(value: number, type: DashboardKpi['format']): string {
   return formatNumber(value);
 }
 
-function changeTone(changePct: number): 'up' | 'down' | 'flat' {
-  if (Math.abs(changePct) < 0.01) return 'flat';
-  return changePct > 0 ? 'up' : 'down';
-}
-
 function severityClasses(alert: DashboardAlert): string {
   if (alert.severity === 'critical') return 'border-red-300 bg-red-50/70 dark:bg-red-950/30';
   if (alert.severity === 'warning') return 'border-amber-300 bg-amber-50/70 dark:bg-amber-950/30';
@@ -112,69 +104,20 @@ function activityIcon(eventType: DashboardEvent['type']) {
   }
 }
 
-function Sparkline({ points }: { points: number[] }) {
-  const safePoints = points && points.length > 0 ? points : [0];
-  const min = Math.min(...safePoints);
-  const max = Math.max(...safePoints);
-  const range = max - min || 1;
-
-  const plot = safePoints
-    .map((value, idx) => {
-      const x = safePoints.length === 1 ? 0 : (idx / (safePoints.length - 1)) * 100;
-      const y = 100 - ((value - min) / range) * 100;
-      return `${x},${y}`;
-    })
-    .join(' ');
-
-  const areaPath = `M 0,100 L ${plot} L 100,100 Z`;
-
-  return (
-    <div className="h-12 w-full overflow-hidden">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full">
-        <defs>
-          <linearGradient id="kpiSpark" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#2563eb" stopOpacity={0.35} />
-            <stop offset="95%" stopColor="#2563eb" stopOpacity={0.03} />
-          </linearGradient>
-        </defs>
-        <path d={areaPath} fill="url(#kpiSpark)" />
-        <polyline
-          points={plot}
-          fill="none"
-          stroke="#2563eb"
-          strokeWidth="2"
-          vectorEffect="non-scaling-stroke"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-      </svg>
-    </div>
-  );
-}
-
 function KpiCard({ kpi }: { kpi: DashboardKpi }) {
-  const tone = changeTone(kpi.changePct);
   return (
     <Card className="border-slate-200/80 bg-gradient-to-br from-white to-slate-50 dark:from-background dark:to-background">
       <CardHeader className="pb-2">
         <CardDescription className="text-xs">{kpi.label}</CardDescription>
         <CardTitle className="text-base md:text-lg">{formatByType(kpi.value, kpi.format)}</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-2">
+      <CardContent>
         <div className="flex items-center gap-1 text-xs">
-          {tone === 'up' && <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />}
-          {tone === 'down' && <TrendingDown className="h-3.5 w-3.5 text-red-600" />}
-          {tone === 'flat' && <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />}
-          <span className={cn(
-            tone === 'up' && 'text-emerald-600',
-            tone === 'down' && 'text-red-600',
-            tone === 'flat' && 'text-muted-foreground',
-          )}>
+          <span className="text-muted-foreground">
             {kpi.changePct >= 0 ? '+' : ''}{kpi.changePct.toFixed(1)}%
           </span>
           <span className="text-muted-foreground">vs previous period</span>
         </div>
-        <Sparkline points={kpi.sparkline} />
       </CardContent>
     </Card>
   );
@@ -221,6 +164,43 @@ export default function Dashboard() {
     ],
     [],
   );
+
+  const monthlyCollectionsComparison = useMemo(() => {
+    if (!snapshot) {
+      return {
+        data: [] as Array<{
+          day: string;
+          expectedCumulative: number;
+          actualCumulative: number;
+        }>,
+        expectedTotal: 0,
+        actualTotal: 0,
+      };
+    }
+
+    const latestDate = snapshot.collectionsSeries[snapshot.collectionsSeries.length - 1]?.date ?? new Date().toISOString().slice(0, 10);
+    const monthKey = latestDate.slice(0, 7);
+    const thisMonthSeries = snapshot.collectionsSeries.filter((row) => row.date.startsWith(monthKey));
+
+    let expectedRunning = 0;
+    let actualRunning = 0;
+
+    const data = thisMonthSeries.map((row) => {
+      expectedRunning += Number(row.expected || 0);
+      actualRunning += Number(row.actual || 0);
+      return {
+        day: String(Number(row.date.slice(8, 10))),
+        expectedCumulative: expectedRunning,
+        actualCumulative: actualRunning,
+      };
+    });
+
+    return {
+      data,
+      expectedTotal: expectedRunning,
+      actualTotal: actualRunning,
+    };
+  }, [snapshot]);
 
   if (loading) {
     return <PageLoader />;
@@ -330,19 +310,38 @@ export default function Dashboard() {
 
             <Card className="xl:col-span-3">
               <CardHeader>
-                <CardTitle>Daily Collections (Last 30 Days)</CardTitle>
-                <CardDescription>Expected vs actual collections</CardDescription>
+                <CardTitle>Collections This Month: Expected vs Actual</CardTitle>
+                <CardDescription>Cumulative month-to-date trend (easy target tracking)</CardDescription>
               </CardHeader>
               <CardContent>
+                <div className="mb-4 grid gap-2 sm:grid-cols-3">
+                  <div className="rounded-md border bg-muted/20 px-3 py-2">
+                    <p className="text-xs text-muted-foreground">Expected (MTD)</p>
+                    <p className="text-sm font-semibold">{formatCurrency(monthlyCollectionsComparison.expectedTotal)}</p>
+                  </div>
+                  <div className="rounded-md border bg-muted/20 px-3 py-2">
+                    <p className="text-xs text-muted-foreground">Actual (MTD)</p>
+                    <p className="text-sm font-semibold">{formatCurrency(monthlyCollectionsComparison.actualTotal)}</p>
+                  </div>
+                  <div className="rounded-md border bg-muted/20 px-3 py-2">
+                    <p className="text-xs text-muted-foreground">Gap</p>
+                    <p className={cn(
+                      'text-sm font-semibold',
+                      monthlyCollectionsComparison.actualTotal >= monthlyCollectionsComparison.expectedTotal ? 'text-emerald-600' : 'text-red-600',
+                    )}>
+                      {formatCurrency(monthlyCollectionsComparison.actualTotal - monthlyCollectionsComparison.expectedTotal)}
+                    </p>
+                  </div>
+                </div>
                 <div className="h-[320px]">
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={snapshot.collectionsSeries} margin={{ top: 12, right: 16, left: -12, bottom: 0 }}>
+                    <LineChart data={monthlyCollectionsComparison.data} margin={{ top: 12, right: 16, left: -12, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="date" tickFormatter={(value) => String(value).slice(5)} tickLine={false} axisLine={false} />
+                      <XAxis dataKey="day" tickFormatter={(value) => `Day ${value}`} tickLine={false} axisLine={false} />
                       <YAxis tickLine={false} axisLine={false} />
                       <RechartsTooltip formatter={(value: number) => [formatCurrency(Number(value || 0)), 'Amount']} />
-                      <Line type="monotone" dataKey="expected" name="Expected" stroke="#2563eb" strokeWidth={2} dot={false} />
-                      <Line type="monotone" dataKey="actual" name="Actual" stroke="#16a34a" strokeWidth={2} dot={false} />
+                      <Line type="monotone" dataKey="expectedCumulative" name="Expected (Cumulative)" stroke="#2563eb" strokeWidth={2.5} dot={false} />
+                      <Line type="monotone" dataKey="actualCumulative" name="Actual (Cumulative)" stroke="#16a34a" strokeWidth={2.5} dot={false} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -351,13 +350,13 @@ export default function Dashboard() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-5">
-            <Card className="xl:col-span-3">
+            <Card className="xl:col-span-3 h-[520px] flex flex-col">
               <CardHeader>
                 <CardTitle>High-Risk Loans</CardTitle>
                 <CardDescription>Risk % = (Outstanding + Penalties) / Collateral Value</CardDescription>
               </CardHeader>
-              <CardContent>
-                <div className="rounded-md border">
+              <CardContent className="flex-1 min-h-0">
+                <div className="rounded-md border h-full overflow-y-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -398,13 +397,13 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
-            <Card className="xl:col-span-2">
+            <Card className="xl:col-span-2 h-[520px] flex flex-col">
               <CardHeader>
                 <CardTitle>Loan Activity Feed</CardTitle>
                 <CardDescription>Recent system events and automation actions</CardDescription>
               </CardHeader>
-              <CardContent>
-                <div className="space-y-2">
+              <CardContent className="flex-1 min-h-0">
+                <div className="space-y-2 h-full overflow-y-auto pr-1">
                   {snapshot.activityFeed.length === 0 ? (
                     <div className="py-8 text-center text-muted-foreground">No recent events</div>
                   ) : (
@@ -434,13 +433,13 @@ export default function Dashboard() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-5">
-            <Card className="xl:col-span-2">
+            <Card className="xl:col-span-2 h-[520px] flex flex-col">
               <CardHeader>
                 <CardTitle>Tasks & Alerts</CardTitle>
                 <CardDescription>Click any alert to open the related workflow</CardDescription>
               </CardHeader>
-              <CardContent>
-                <div className="space-y-2">
+              <CardContent className="flex-1 min-h-0">
+                <div className="space-y-2 h-full overflow-y-auto pr-1">
                   {snapshot.alerts.map((alert) => (
                     <Link key={alert.key} to={alert.to}>
                       <div className={cn('rounded-md border px-3 py-3 transition-colors hover:bg-muted/40', severityClasses(alert))}>
@@ -456,13 +455,13 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
-            <Card className="xl:col-span-3">
+            <Card className="xl:col-span-3 h-[520px] flex flex-col">
               <CardHeader>
                 <CardTitle>Collector Performance</CardTitle>
                 <CardDescription>Daily and month-to-date collection performance by officer</CardDescription>
               </CardHeader>
-              <CardContent>
-                <div className="rounded-md border">
+              <CardContent className="flex-1 min-h-0">
+                <div className="rounded-md border h-full overflow-y-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>

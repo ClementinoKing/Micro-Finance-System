@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import type { UserProfile } from '@/contexts/AuthContext';
-import { getBusinessDate, getBusinessDateObject } from './businessDate';
+import { getBusinessDateObject } from './businessDate';
 
 export interface DashboardKpi {
   key:
@@ -16,7 +16,6 @@ export interface DashboardKpi {
   value: number;
   previousValue: number;
   changePct: number;
-  sparkline: number[];
   format: 'currency' | 'number' | 'percent';
 }
 
@@ -90,6 +89,14 @@ export interface DashboardSnapshot {
   alerts: DashboardAlert[];
   cashFlow: CashFlowOverview;
 }
+
+const DASHBOARD_CACHE_TTL_MS = 30_000;
+let dashboardSnapshotCache: {
+  key: string;
+  businessDate: string;
+  fetchedAt: number;
+  data: DashboardSnapshot;
+} | null = null;
 
 type LoanLite = {
   id: string;
@@ -189,25 +196,18 @@ function formatRelativeTime(timestamp: string): string {
   return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
-function sumByDateRange<T>(rows: T[], getterDate: (row: T) => string | null | undefined, getterValue: (row: T) => number, from: Date, to: Date): number {
-  const fromKey = toDateKey(from);
-  const toKey = toDateKey(to);
-  return rows.reduce((sum, row) => {
-    const date = getterDate(row);
-    if (!date) return sum;
-    if (date >= fromKey && date <= toKey) {
-      return sum + getterValue(row);
-    }
-    return sum;
-  }, 0);
-}
-
-function emptySeries(days: number): number[] {
-  return Array.from({ length: days }, () => 0);
-}
-
 function addToSeriesMap(map: Record<string, number>, key: string, value: number) {
   map[key] = (map[key] || 0) + value;
+}
+
+function sumSeriesMapByRange(map: Record<string, number>, fromKey: string, toKey: string): number {
+  let sum = 0;
+  for (const [dateKey, value] of Object.entries(map)) {
+    if (dateKey >= fromKey && dateKey <= toKey) {
+      sum += value;
+    }
+  }
+  return sum;
 }
 
 function buildLastNDates(n: number, endDate: Date): string[] {
@@ -227,10 +227,28 @@ function applyCreditOfficerScope<T extends { product?: { type?: string | null } 
   return rows.filter((row) => row.product?.type === userProfile.credit_officer_loan_type);
 }
 
+function dashboardCacheKey(userProfile: UserProfile | null): string {
+  const role = userProfile?.role || 'anonymous';
+  const loanType = userProfile?.credit_officer_loan_type || 'all';
+  const userId = userProfile?.id || 'unknown';
+  return `${userId}:${role}:${loanType}`;
+}
+
 export async function fetchDashboardSnapshot(userProfile: UserProfile | null): Promise<{ data: DashboardSnapshot | null; error: any }> {
   try {
-    const businessDate = await getBusinessDate();
     const today = startOfDay(await getBusinessDateObject());
+    const businessDate = toDateKey(today);
+    const cacheKey = dashboardCacheKey(userProfile);
+    const now = Date.now();
+    if (
+      dashboardSnapshotCache
+      && dashboardSnapshotCache.key === cacheKey
+      && dashboardSnapshotCache.businessDate === businessDate
+      && (now - dashboardSnapshotCache.fetchedAt) < DASHBOARD_CACHE_TTL_MS
+    ) {
+      return { data: dashboardSnapshotCache.data, error: null };
+    }
+
     const yesterday = addDays(today, -1);
     const monthStart = startOfMonth(today);
     const currentDayOfMonth = today.getDate();
@@ -238,6 +256,11 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     const prevMonthComparableEnd = addDays(prevMonthStart, Math.min(currentDayOfMonth, daysInMonth(prevMonthStart)) - 1);
 
     const in3Days = addDays(today, 3);
+    const todayKey = toDateKey(today);
+    const monthStartKey = toDateKey(monthStart);
+    const prevMonthStartKey = toDateKey(prevMonthStart);
+    const prevMonthComparableEndKey = toDateKey(prevMonthComparableEnd);
+    const in3DaysKey = toDateKey(in3Days);
 
     const [
       loansResult,
@@ -264,7 +287,7 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         .from('repayment_schedules')
         .select('id,loan_id,due_date,total_amount,status')
         .gte('due_date', toDateKey(addDays(today, -90)))
-        .lte('due_date', toDateKey(in3Days)),
+        .lte('due_date', in3DaysKey),
       supabase
         .from('collaterals')
         .select('id,application_id,assessed_value'),
@@ -323,122 +346,57 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     const parDenominator = Math.max(1, activeLikeLoans.reduce((sum, loan) => sum + Number(loan.total_outstanding || 0), 0));
     const par30 = (parPastDue / parDenominator) * 100;
 
-    const collectionsToday = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.amount || 0),
-      today,
-      today,
-    );
+    const repaymentTotalsByDate: Record<string, number> = {};
+    const principalByDate: Record<string, number> = {};
+    const interestByDate: Record<string, number> = {};
+    const penaltyByDate: Record<string, number> = {};
+    const collectorStats = new Map<string, { collectedToday: number; collectedMtd: number; loanIds: Set<string>; actualLast30: number }>();
 
-    const collectionsYesterday = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.amount || 0),
-      yesterday,
-      yesterday,
-    );
+    for (const repayment of repayments) {
+      const dateKey = repayment.payment_date;
+      const amount = Number(repayment.amount || 0);
+      addToSeriesMap(repaymentTotalsByDate, dateKey, amount);
+      addToSeriesMap(principalByDate, dateKey, Number(repayment.principal_amount || 0));
+      addToSeriesMap(interestByDate, dateKey, Number(repayment.interest_amount || 0));
+      addToSeriesMap(penaltyByDate, dateKey, Number(repayment.penalty_amount || 0));
 
-    const collectionsMtd = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.amount || 0),
-      monthStart,
-      today,
-    );
+      const officerId = repayment.confirmed_by_user_id || repayment.recorded_by_user_id;
+      if (!officerId) continue;
 
-    const collectionsPrevMtd = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.amount || 0),
-      prevMonthStart,
-      prevMonthComparableEnd,
-    );
+      const row = collectorStats.get(officerId) || {
+        collectedToday: 0,
+        collectedMtd: 0,
+        loanIds: new Set<string>(),
+        actualLast30: 0,
+      };
 
-    const principalCollectedToday = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.principal_amount || 0),
-      today,
-      today,
-    );
+      row.loanIds.add(repayment.loan_id);
+      row.actualLast30 += amount;
+      if (dateKey === todayKey) row.collectedToday += amount;
+      if (dateKey >= monthStartKey && dateKey <= todayKey) row.collectedMtd += amount;
+      collectorStats.set(officerId, row);
+    }
 
-    const interestCollectedToday = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.interest_amount || 0),
-      today,
-      today,
-    );
-
-    const penaltyCollectedToday = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.penalty_amount || 0),
-      today,
-      today,
-    );
+    const yesterdayKey = toDateKey(yesterday);
+    const collectionsToday = Number(repaymentTotalsByDate[todayKey] || 0);
+    const collectionsYesterday = Number(repaymentTotalsByDate[yesterdayKey] || 0);
+    const collectionsMtd = sumSeriesMapByRange(repaymentTotalsByDate, monthStartKey, todayKey);
+    const collectionsPrevMtd = sumSeriesMapByRange(repaymentTotalsByDate, prevMonthStartKey, prevMonthComparableEndKey);
+    const principalCollectedToday = Number(principalByDate[todayKey] || 0);
+    const interestCollectedToday = Number(interestByDate[todayKey] || 0);
+    const penaltyCollectedToday = Number(penaltyByDate[todayKey] || 0);
 
     const disbursedPrincipalToday = loans
-      .filter((loan) => loan.disbursement_date === toDateKey(today))
+      .filter((loan) => loan.disbursement_date === todayKey)
       .reduce((sum, loan) => sum + Number(loan.principal_amount || 0), 0);
 
     const penaltiesAccruedToday = filteredPenaltyAccruals
-      .filter((p) => p.accrual_date === toDateKey(today))
+      .filter((p) => p.accrual_date === todayKey)
       .reduce((sum, p) => sum + Number(p.penalty_amount || 0), 0);
 
     const previousPortfolioOutstandingPrincipal = Math.max(0, portfolioOutstandingPrincipal + principalCollectedToday - disbursedPrincipalToday);
     const previousInterestReceivable = Math.max(0, interestReceivable + interestCollectedToday);
     const previousPenaltiesAccrued = Math.max(0, penaltiesAccrued + penaltyCollectedToday - penaltiesAccruedToday);
-
-    const last7Dates = buildLastNDates(7, today);
-    const dailyPrincipalFlows: Record<string, number> = {};
-    const dailyInterestCollections: Record<string, number> = {};
-    const dailyPenaltyFlows: Record<string, number> = {};
-    const dailyCollections: Record<string, number> = {};
-
-    for (const repayment of repayments) {
-      const dateKey = repayment.payment_date;
-      addToSeriesMap(dailyPrincipalFlows, dateKey, -Number(repayment.principal_amount || 0));
-      addToSeriesMap(dailyInterestCollections, dateKey, -Number(repayment.interest_amount || 0));
-      addToSeriesMap(dailyPenaltyFlows, dateKey, -Number(repayment.penalty_amount || 0));
-      addToSeriesMap(dailyCollections, dateKey, Number(repayment.amount || 0));
-    }
-
-    for (const loan of loans) {
-      if (loan.disbursement_date) {
-        addToSeriesMap(dailyPrincipalFlows, loan.disbursement_date, Number(loan.principal_amount || 0));
-        addToSeriesMap(dailyInterestCollections, loan.disbursement_date, Number(loan.total_interest || 0));
-      }
-    }
-
-    for (const accrual of filteredPenaltyAccruals) {
-      addToSeriesMap(dailyPenaltyFlows, accrual.accrual_date, Number(accrual.penalty_amount || 0));
-    }
-
-    const cumulativeSeriesFromCurrent = (currentValue: number, deltaMap: Record<string, number>, dates: string[]): number[] => {
-      const out = new Array<number>(dates.length).fill(0);
-      let running = currentValue;
-      out[dates.length - 1] = Math.max(0, running);
-      for (let i = dates.length - 2; i >= 0; i -= 1) {
-        const nextDate = dates[i + 1];
-        running -= deltaMap[nextDate] || 0;
-        out[i] = Math.max(0, running);
-      }
-      return out;
-    };
-
-    const portfolioSparkline = cumulativeSeriesFromCurrent(portfolioOutstandingPrincipal, dailyPrincipalFlows, last7Dates);
-    const interestSparkline = cumulativeSeriesFromCurrent(interestReceivable, dailyInterestCollections, last7Dates);
-    const penaltiesSparkline = cumulativeSeriesFromCurrent(penaltiesAccrued, dailyPenaltyFlows, last7Dates);
-
-    const activeLoansSparkline = emptySeries(7).map(() => activeLoansCount);
-    const arrearsSparkline = emptySeries(7).map(() => arrearsLoansCount);
-    const par30Sparkline = emptySeries(7).map(() => par30);
-    const cashTodaySparkline = last7Dates.map((date) => Number(dailyCollections[date] || 0));
-
-    const last30Dates = buildLastNDates(30, today);
-    const collectionsMonthSparkline = last30Dates.map((date) => Number(dailyCollections[date] || 0));
 
     const kpis: DashboardKpi[] = [
       {
@@ -447,7 +405,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: portfolioOutstandingPrincipal,
         previousValue: previousPortfolioOutstandingPrincipal,
         changePct: calculatePercentageChange(portfolioOutstandingPrincipal, previousPortfolioOutstandingPrincipal),
-        sparkline: portfolioSparkline,
         format: 'currency',
       },
       {
@@ -456,7 +413,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: interestReceivable,
         previousValue: previousInterestReceivable,
         changePct: calculatePercentageChange(interestReceivable, previousInterestReceivable),
-        sparkline: interestSparkline,
         format: 'currency',
       },
       {
@@ -465,7 +421,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: penaltiesAccrued,
         previousValue: previousPenaltiesAccrued,
         changePct: calculatePercentageChange(penaltiesAccrued, previousPenaltiesAccrued),
-        sparkline: penaltiesSparkline,
         format: 'currency',
       },
       {
@@ -474,7 +429,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: activeLoansCount,
         previousValue: activeLoansCount,
         changePct: 0,
-        sparkline: activeLoansSparkline,
         format: 'number',
       },
       {
@@ -483,7 +437,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: arrearsLoansCount,
         previousValue: arrearsLoansCount,
         changePct: 0,
-        sparkline: arrearsSparkline,
         format: 'number',
       },
       {
@@ -492,7 +445,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: par30,
         previousValue: par30,
         changePct: 0,
-        sparkline: par30Sparkline,
         format: 'percent',
       },
       {
@@ -501,7 +453,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: collectionsToday,
         previousValue: collectionsYesterday,
         changePct: calculatePercentageChange(collectionsToday, collectionsYesterday),
-        sparkline: cashTodaySparkline,
         format: 'currency',
       },
       {
@@ -510,7 +461,6 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         value: collectionsMtd,
         previousValue: collectionsPrevMtd,
         changePct: calculatePercentageChange(collectionsMtd, collectionsPrevMtd),
-        sparkline: collectionsMonthSparkline,
         format: 'currency',
       },
     ];
@@ -580,47 +530,16 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
       addToSeriesMap(expectedByDate, schedule.due_date, Number(schedule.total_amount || 0));
     }
 
-    const actualByDate: Record<string, number> = {};
-    for (const repayment of repayments) {
-      addToSeriesMap(actualByDate, repayment.payment_date, Number(repayment.amount || 0));
-    }
-
     const last30DateKeys = buildLastNDates(30, today);
     const collectionsSeries: DailyCollectionPoint[] = last30DateKeys.map((dateKey) => ({
       date: dateKey,
       expected: Number(expectedByDate[dateKey] || 0),
-      actual: Number(actualByDate[dateKey] || 0),
+      actual: Number(repaymentTotalsByDate[dateKey] || 0),
     }));
 
     const usersMap = new Map<string, { name: string }>();
     for (const user of usersResult.data || []) {
       usersMap.set((user as any).id, { name: (user as any).name || 'Unknown' });
-    }
-
-    const collectorStats = new Map<string, { collectedToday: number; collectedMtd: number; loanIds: Set<string>; actualLast30: number }>();
-    for (const repayment of repayments) {
-      const officerId = repayment.confirmed_by_user_id || repayment.recorded_by_user_id;
-      if (!officerId) continue;
-
-      const row = collectorStats.get(officerId) || {
-        collectedToday: 0,
-        collectedMtd: 0,
-        loanIds: new Set<string>(),
-        actualLast30: 0,
-      };
-
-      row.loanIds.add(repayment.loan_id);
-      const amount = Number(repayment.amount || 0);
-      row.actualLast30 += amount;
-
-      if (repayment.payment_date === toDateKey(today)) {
-        row.collectedToday += amount;
-      }
-      if (repayment.payment_date >= toDateKey(monthStart) && repayment.payment_date <= toDateKey(today)) {
-        row.collectedMtd += amount;
-      }
-
-      collectorStats.set(officerId, row);
     }
 
     const monthDays = daysInMonth(today);
@@ -709,8 +628,8 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     const thresholdCount = highRiskLoans.filter((loan) => loan.riskPct >= 80).length;
     const upcomingRepayments = schedules.filter((schedule) => {
       return (
-        schedule.due_date > toDateKey(today)
-        && schedule.due_date <= toDateKey(in3Days)
+        schedule.due_date > todayKey
+        && schedule.due_date <= in3DaysKey
         && ['pending', 'overdue', 'partial'].includes(schedule.status)
       );
     }).length;
@@ -751,30 +670,17 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     ];
 
     const disbursementsToday = loans
-      .filter((loan) => loan.disbursement_date === toDateKey(today))
+      .filter((loan) => loan.disbursement_date === todayKey)
       .reduce((sum, loan) => sum + Number(loan.principal_amount || 0), 0);
 
     const collectionsTodayAmount = collectionsToday;
 
     const disbursementsMtd = loans
-      .filter((loan) => loan.disbursement_date && loan.disbursement_date >= toDateKey(monthStart) && loan.disbursement_date <= toDateKey(today))
+      .filter((loan) => loan.disbursement_date && loan.disbursement_date >= monthStartKey && loan.disbursement_date <= todayKey)
       .reduce((sum, loan) => sum + Number(loan.principal_amount || 0), 0);
 
-    const interestPaidMtd = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.interest_amount || 0),
-      monthStart,
-      today,
-    );
-
-    const penaltyPaidMtd = sumByDateRange(
-      repayments,
-      (r) => r.payment_date,
-      (r) => Number(r.penalty_amount || 0),
-      monthStart,
-      today,
-    );
+    const interestPaidMtd = sumSeriesMapByRange(interestByDate, monthStartKey, todayKey);
+    const penaltyPaidMtd = sumSeriesMapByRange(penaltyByDate, monthStartKey, todayKey);
 
     // Phase 1 default estimate: realized interest + penalty minus a 2% financing cost proxy on disbursements.
     const monthlyNetProfitEstimate = (interestPaidMtd + penaltyPaidMtd) - (disbursementsMtd * 0.02);
@@ -786,17 +692,26 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
       monthlyNetProfitEstimate,
     };
 
+    const snapshot: DashboardSnapshot = {
+      kpis,
+      agingBuckets,
+      highRiskLoans,
+      collectionsSeries,
+      collectorPerformance,
+      activityFeed: activityFeed.slice(0, 12),
+      alerts,
+      cashFlow,
+    };
+
+    dashboardSnapshotCache = {
+      key: cacheKey,
+      businessDate,
+      fetchedAt: Date.now(),
+      data: snapshot,
+    };
+
     return {
-      data: {
-        kpis,
-        agingBuckets,
-        highRiskLoans,
-        collectionsSeries,
-        collectorPerformance,
-        activityFeed: activityFeed.slice(0, 12),
-        alerts,
-        cashFlow,
-      },
+      data: snapshot,
       error: null,
     };
   } catch (error) {
