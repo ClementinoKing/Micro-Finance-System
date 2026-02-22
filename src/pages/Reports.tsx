@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Card,
   CardContent,
@@ -7,30 +7,30 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  FileBarChart,
-  FileText,
-  Calendar,
-  X,
-  Search,
-} from 'lucide-react';
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Plus } from 'lucide-react';
 import { PageLoader } from '@/components/ui/PageLoader';
+import { TablePagination } from '@/components/ui/TablePagination';
 import { toast } from '@/lib/toast';
-import { mockReports, type Report } from '@/data/mockReportsData';
 import { ReportGenerateModal } from '@/components/ReportGenerateModal';
+import { ReportCatalogModal } from '@/components/ReportCatalogModal';
 import { generateReportDocument } from '@/lib/reportGenerator';
+import {
+  REPORT_DEFINITIONS,
+  createGeneratedReportRecord,
+  fetchGeneratedReports,
+  type GeneratedReportRecord,
+  type ReportDefinition,
+} from '@/lib/reports';
 
-type FilterCategory = 'all' | Report['category'];
-
-function formatDate(dateString: string | null | undefined): string {
+function formatDateTime(dateString: string | null | undefined): string {
   if (!dateString) return 'Never';
   const date = new Date(dateString);
   return new Intl.DateTimeFormat('en-US', {
@@ -46,78 +46,72 @@ function getCategoryLabel(category: string): string {
   const labels: Record<string, string> = {
     portfolio: 'Portfolio',
     performance: 'Performance',
-    collection: 'Collection',
+    collection: 'Collections',
     financial: 'Financial',
-    client: 'Client',
   };
   return labels[category] || category;
 }
 
+function formatDateOnly(dateString: string): string {
+  const date = new Date(`${dateString}T00:00:00`);
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
 export default function Reports() {
-  const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [generatedReports, setGeneratedReports] = useState<GeneratedReportRecord[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage] = useState(10);
+  const [totalItems, setTotalItems] = useState(0);
 
-  // Filter state
-  const [categoryFilter, setCategoryFilter] = useState<FilterCategory>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-
-  // Modal state
+  const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
-  const [generatingReport, setGeneratingReport] = useState<Report | null>(null);
+  const [generatingReport, setGeneratingReport] = useState<ReportDefinition | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
-  // Load data
   useEffect(() => {
     loadData();
-  }, []);
+  }, [currentPage]);
 
   const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      // Simulate API call with mock data
-      await new Promise(resolve => setTimeout(resolve, 500));
-      setReports(mockReports);
+      const { data, error: historyError, total } = await fetchGeneratedReports({
+        page: currentPage,
+        pageSize: itemsPerPage,
+      });
+      if (historyError) {
+        setError(historyError.message || 'Failed to load reports history');
+        setGeneratedReports([]);
+        setTotalItems(0);
+      } else {
+        setGeneratedReports(data || []);
+        setTotalItems(total || 0);
+      }
     } catch (err: any) {
       setError(err.message || 'An error occurred');
-      setReports([]);
+      setGeneratedReports([]);
+      setTotalItems(0);
     } finally {
       setLoading(false);
     }
   };
 
-  // Filter reports
-  const filteredReports = useMemo(() => {
-    let filtered = reports;
-
-    // Category filter
-    if (categoryFilter !== 'all') {
-      filtered = filtered.filter((report) => report.category === categoryFilter);
-    }
-
-    // Search query
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (report) =>
-          report.name.toLowerCase().includes(query) ||
-          report.description.toLowerCase().includes(query)
-      );
-    }
-
-    return filtered;
-  }, [reports, categoryFilter, searchQuery]);
-
-  const handleGenerate = (report: Report) => {
+  const handleSelectReport = (report: ReportDefinition) => {
+    setIsCatalogModalOpen(false);
     setGeneratingReport(report);
     setIsGenerateModalOpen(true);
   };
 
   const handleGenerateConfirm = async (params: {
     dateRange: { from: string; to: string };
-    format: 'pdf' | 'csv' | 'excel';
-    filters?: Record<string, any>;
+    format: 'pdf';
   }) => {
     if (!generatingReport) return;
 
@@ -126,37 +120,43 @@ export default function Reports() {
       const result = await generateReportDocument({
         report: generatingReport,
         dateRange: params.dateRange,
-        format: params.format,
-        filters: params.filters,
+        format: 'pdf',
       });
 
-      if (result.success) {
-        toast.success(`${generatingReport.name} generated successfully`);
-        setIsGenerateModalOpen(false);
-        setGeneratingReport(null);
-        // Update last_generated timestamp in local state
-        setReports((prevReports) =>
-          prevReports.map((r) =>
-            r.id === generatingReport.id
-              ? { ...r, last_generated: new Date().toISOString() }
-              : r
-          )
-        );
-      } else {
+      if (!result.success) {
         toast.error(result.error || 'Failed to generate report');
+        return;
       }
-    } catch (error: any) {
-      console.error('Report generation error:', error);
-      toast.error(error.message || 'Failed to generate report');
+
+      const fallbackFileName = `${generatingReport.code}-${params.dateRange.from}-${params.dateRange.to}.pdf`;
+      const fileName = result.fileName || fallbackFileName;
+
+      const { error: historyError } = await createGeneratedReportRecord({
+        report: generatingReport,
+        dateFrom: params.dateRange.from,
+        dateTo: params.dateRange.to,
+        fileName,
+      });
+
+      if (historyError) {
+        toast.error(historyError.message || 'Report generated, but failed to save history');
+      } else {
+        toast.success(`${generatingReport.name} generated successfully`);
+      }
+
+      setIsGenerateModalOpen(false);
+      setGeneratingReport(null);
+      setCurrentPage(1);
+      await loadData();
+    } catch (genError: any) {
+      console.error('Report generation error:', genError);
+      toast.error(genError.message || 'Failed to generate report');
     } finally {
       setIsGenerating(false);
     }
   };
 
-  const clearFilters = () => {
-    setCategoryFilter('all');
-    setSearchQuery('');
-  };
+  const totalPages = Math.ceil(totalItems / itemsPerPage);
 
   if (loading) {
     return (
@@ -168,16 +168,17 @@ export default function Reports() {
 
   return (
     <div className="space-y-4 md:space-y-6">
-      {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
-            Reports
-          </h1>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Reports</h1>
           <p className="text-sm md:text-base text-muted-foreground">
-            Generate and download various reports
+            Generate high-value operational reports (PDF) and review report history
           </p>
         </div>
+        <Button onClick={() => setIsCatalogModalOpen(true)} className="w-full sm:w-auto">
+          <Plus className="h-4 w-4 mr-2" />
+          Create Report
+        </Button>
       </div>
 
       {error && (
@@ -188,99 +189,64 @@ export default function Reports() {
         </Card>
       )}
 
-      {/* Filters Bar */}
-      <div className="flex flex-col md:flex-row gap-3">
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search reports..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-9 pl-9"
-          />
-        </div>
-        <Select value={categoryFilter} onValueChange={(value) => setCategoryFilter(value as FilterCategory)}>
-          <SelectTrigger className="w-[180px] h-9">
-            <SelectValue placeholder="Category" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Categories</SelectItem>
-            <SelectItem value="portfolio">Portfolio</SelectItem>
-            <SelectItem value="performance">Performance</SelectItem>
-            <SelectItem value="collection">Collection</SelectItem>
-            <SelectItem value="financial">Financial</SelectItem>
-            <SelectItem value="client">Client</SelectItem>
-          </SelectContent>
-        </Select>
-        {(categoryFilter !== 'all' || searchQuery) && (
-          <Button variant="ghost" size="sm" onClick={clearFilters} className="h-9">
-            <X className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
-
-      {/* Reports Grid */}
-      {filteredReports.length === 0 ? (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-center py-12 text-muted-foreground">
-              <FileBarChart className="h-12 w-12 mx-auto mb-4 opacity-50" />
-              <p>No reports found</p>
+      <Card>
+        <CardHeader>
+          <CardTitle>Generated Reports</CardTitle>
+          <CardDescription>History of generated PDFs ({totalItems})</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {generatedReports.length === 0 ? (
+            <div className="text-center py-10 text-muted-foreground">No generated reports yet</div>
+          ) : (
+            <div className="rounded-md border overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Generated At</TableHead>
+                    <TableHead>Report</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Period</TableHead>
+                    <TableHead>Format</TableHead>
+                    <TableHead>Generated By</TableHead>
+                    <TableHead>File Name</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {generatedReports.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell className="whitespace-nowrap">{formatDateTime(item.generated_at)}</TableCell>
+                      <TableCell>{item.report_name}</TableCell>
+                      <TableCell>{getCategoryLabel(item.category)}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {formatDateOnly(item.date_from)} - {formatDateOnly(item.date_to)}
+                      </TableCell>
+                      <TableCell className="uppercase">{item.format}</TableCell>
+                      <TableCell>{item.generated_by_name || 'System'}</TableCell>
+                      <TableCell className="font-mono text-xs">{item.file_name}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredReports.map((report) => (
-            <Card key={report.id} className="flex flex-col">
-              <CardHeader>
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2">
-                    <FileBarChart className="h-5 w-5 text-primary" />
-                    <CardTitle className="text-lg">{report.name}</CardTitle>
-                  </div>
-                  <span className="text-xs px-2 py-1 rounded-full bg-muted text-muted-foreground">
-                    {getCategoryLabel(report.category)}
-                  </span>
-                </div>
-                <CardDescription className="mt-2">
-                  {report.description}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1 flex flex-col justify-between">
-                <div className="space-y-2 mb-4">
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Calendar className="h-4 w-4" />
-                    <span>Last generated: {formatDate(report.last_generated)}</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-sm">
-                    <span className="text-muted-foreground">Export formats:</span>
-                    <div className="flex gap-1">
-                      {report.export_formats.map((format) => (
-                        <span
-                          key={format}
-                          className="text-xs px-2 py-0.5 rounded bg-muted text-muted-foreground uppercase"
-                        >
-                          {format}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <Button
-                  onClick={() => handleGenerate(report)}
-                  className="w-full"
-                >
-                  <FileText className="h-4 w-4 mr-2" />
-                  Generate Report
-                </Button>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
+          )}
+          <TablePagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={totalItems}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            className="mt-4"
+          />
+        </CardContent>
+      </Card>
 
-      {/* Generate Report Modal */}
+      <ReportCatalogModal
+        isOpen={isCatalogModalOpen}
+        onClose={() => setIsCatalogModalOpen(false)}
+        reports={REPORT_DEFINITIONS}
+        onSelectReport={handleSelectReport}
+      />
+
       {generatingReport && (
         <ReportGenerateModal
           isOpen={isGenerateModalOpen}
@@ -296,4 +262,3 @@ export default function Reports() {
     </div>
   );
 }
-

@@ -42,6 +42,24 @@ function formatDate(value: string | null | undefined): string {
   }).format(date);
 }
 
+function formatPercent(value: number): string {
+  const safe = Number(value || 0);
+  if (!Number.isFinite(safe)) return '0%';
+  return `${safe.toFixed(2).replace(/\.00$/, '')}%`;
+}
+
+function addDaysIso(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function daysBetweenIso(fromIso: string, toDate: Date): number {
+  const from = new Date(`${fromIso}T00:00:00`);
+  const diffMs = toDate.getTime() - from.getTime();
+  return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+}
+
 function getStatusStyle(status: PublicStatementData['schedule'][number]['status']): string {
   if (status === 'paid') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
   if (status === 'overdue') return 'bg-rose-50 text-rose-700 border-rose-200';
@@ -103,6 +121,108 @@ export default function PublicStatement() {
     if (!statement) return 0;
     return statement.schedule.filter((item) => item.status === 'paid').length;
   }, [statement]);
+  const penaltyInfo = useMemo(() => {
+    if (!statement) {
+      return {
+        penalty_rate: 0,
+        contractual_due_date: null as string | null,
+        grace_period_end: null as string | null,
+        accrual_history: [] as Array<{
+          accrual_date: string;
+          outstanding_balance: number;
+          penalty_amount: number;
+          days_past_due: number;
+        }>,
+      };
+    }
+
+    return statement.penalty_info || {
+      penalty_rate: 0,
+      contractual_due_date: null,
+      grace_period_end: null,
+      accrual_history: [],
+    };
+  }, [statement]);
+  const accruedPenaltiesDisplay = useMemo(() => {
+    if (!statement) return 0;
+    const historyAccrued = penaltyInfo.accrual_history.reduce(
+      (sum, row) => sum + Number(row.penalty_amount || 0),
+      0,
+    );
+    const contractualOutstanding = Math.max(
+      0,
+      Number(statement.summary.total_amount || 0) - Number(statement.summary.total_paid || 0),
+    );
+    const derivedAccruedFromOutstanding = Math.max(
+      0,
+      Number(statement.summary.total_outstanding || 0) - contractualOutstanding,
+    );
+    return Math.max(
+      Number(statement.summary.accrued_penalties || 0),
+      Number(statement.summary.penalties_accrued_total || 0),
+      historyAccrued,
+      derivedAccruedFromOutstanding,
+    );
+  }, [statement, penaltyInfo]);
+  const penaltyRateDisplay = useMemo(() => {
+    const explicitRate = Number(penaltyInfo.penalty_rate || 0);
+    if (explicitRate > 0) return explicitRate;
+
+    const rowWithBalance = penaltyInfo.accrual_history.find(
+      (row) => Number(row.outstanding_balance || 0) > 0 && Number(row.penalty_amount || 0) > 0,
+    );
+    if (rowWithBalance) {
+      const derived = (Number(rowWithBalance.penalty_amount) / Number(rowWithBalance.outstanding_balance)) * 100;
+      if (Number.isFinite(derived) && derived > 0) return derived;
+    }
+
+    // System default when penalties exist but API doesn't return the configured rate.
+    if (accruedPenaltiesDisplay > 0) return 5;
+    return 0;
+  }, [penaltyInfo, accruedPenaltiesDisplay]);
+  const contractualDueDateDisplay = useMemo(() => {
+    if (penaltyInfo.contractual_due_date) return penaltyInfo.contractual_due_date;
+    if (!statement || statement.schedule.length === 0) return null;
+    const sorted = [...statement.schedule].sort((a, b) => a.due_date.localeCompare(b.due_date));
+    return sorted[sorted.length - 1]?.due_date || null;
+  }, [penaltyInfo.contractual_due_date, statement]);
+  const gracePeriodEndDisplay = useMemo(() => {
+    if (penaltyInfo.grace_period_end) return penaltyInfo.grace_period_end;
+    if (!contractualDueDateDisplay) return null;
+    return addDaysIso(contractualDueDateDisplay, 5);
+  }, [penaltyInfo.grace_period_end, contractualDueDateDisplay]);
+  const accrualHistoryDisplay = useMemo(() => {
+    if (penaltyInfo.accrual_history.length > 0) return penaltyInfo.accrual_history;
+    if (accruedPenaltiesDisplay <= 0) return [];
+
+    const anchorDate =
+      gracePeriodEndDisplay ||
+      contractualDueDateDisplay ||
+      statement?.summary.next_payment_date ||
+      new Date().toISOString().slice(0, 10);
+
+    const estimatedOutstandingBase = Math.max(
+      0,
+      Number(statement?.summary.total_outstanding || 0) - accruedPenaltiesDisplay,
+    );
+    return [
+      {
+        accrual_date: anchorDate,
+        outstanding_balance: estimatedOutstandingBase,
+        penalty_amount: accruedPenaltiesDisplay,
+        days_past_due: Math.max(
+          Number(statement?.summary.days_overdue || 0),
+          daysBetweenIso(anchorDate, new Date()),
+        ),
+      },
+    ];
+  }, [
+    penaltyInfo.accrual_history,
+    accruedPenaltiesDisplay,
+    gracePeriodEndDisplay,
+    contractualDueDateDisplay,
+    statement,
+  ]);
 
   const handleDownloadPdf = async () => {
     if (!token) return;
@@ -195,7 +315,7 @@ export default function PublicStatement() {
               </div>
             ) : (
               <div className="space-y-6">
-                <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <Card className="border-blue-100 bg-gradient-to-br from-blue-50 to-cyan-50">
                     <CardHeader className="pb-2">
                       <CardDescription>Total Amount</CardDescription>
@@ -217,13 +337,7 @@ export default function PublicStatement() {
                   <Card className="border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50">
                     <CardHeader className="pb-2">
                       <CardDescription>Accrued Penalties</CardDescription>
-                      <CardTitle className="text-2xl font-black text-slate-900">{formatCurrency(statement.summary.accrued_penalties)}</CardTitle>
-                    </CardHeader>
-                  </Card>
-                  <Card className="border-rose-100 bg-gradient-to-br from-rose-50 to-pink-50">
-                    <CardHeader className="pb-2">
-                      <CardDescription>Schedule Penalties</CardDescription>
-                      <CardTitle className="text-2xl font-black text-slate-900">{formatCurrency(statement.summary.total_penalties)}</CardTitle>
+                      <CardTitle className="text-2xl font-black text-slate-900">{formatCurrency(accruedPenaltiesDisplay)}</CardTitle>
                     </CardHeader>
                   </Card>
                   <Card className="border-indigo-100 bg-gradient-to-br from-indigo-50 to-violet-50">
@@ -231,6 +345,68 @@ export default function PublicStatement() {
                       <CardDescription>Paid Installments</CardDescription>
                       <CardTitle className="text-2xl font-black text-slate-900">{paidInstallments}/{statement.schedule.length}</CardTitle>
                     </CardHeader>
+                  </Card>
+                </section>
+
+                <section>
+                  <Card className="overflow-hidden border-orange-100">
+                    <CardHeader className="border-b bg-orange-50/70">
+                      <CardTitle className="text-xl font-bold text-slate-900">Penalty Information</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-5 p-4 sm:p-6">
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div>
+                          <p className="text-sm text-slate-500">Accrued Penalties</p>
+                          <p className="text-3xl font-black text-orange-600">{formatCurrency(accruedPenaltiesDisplay)}</p>
+                        </div>
+                        <div>
+                          <p className="text-sm text-slate-500">Penalty Rate</p>
+                          <p className="text-3xl font-black text-slate-900">{formatPercent(penaltyRateDisplay)}</p>
+                        </div>
+                        <div>
+                          <p className="text-sm text-slate-500">Contractual Due Date</p>
+                          <p className="text-2xl font-bold text-slate-900">{formatDate(contractualDueDateDisplay)}</p>
+                        </div>
+                        <div>
+                          <p className="text-sm text-slate-500">Grace Period End</p>
+                          <p className="text-2xl font-bold text-slate-900">{formatDate(gracePeriodEndDisplay)}</p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="mb-3 text-lg font-bold text-slate-900">Penalty Accrual History</h3>
+                        {accrualHistoryDisplay.length === 0 ? (
+                          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                            No penalty accrual history available.
+                          </div>
+                        ) : (
+                          <div className="overflow-x-auto rounded-xl border border-slate-200">
+                            <Table>
+                              <TableHeader>
+                                <TableRow>
+                                  <TableHead>Date</TableHead>
+                                  <TableHead className="text-right">Outstanding Balance</TableHead>
+                                  <TableHead className="text-right">Penalty Amount</TableHead>
+                                  <TableHead className="text-right">Days Past Due</TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {accrualHistoryDisplay.map((row) => (
+                                  <TableRow key={`${row.accrual_date}-${row.days_past_due}`}>
+                                    <TableCell>{formatDate(row.accrual_date)}</TableCell>
+                                    <TableCell className="text-right">{formatCurrency(row.outstanding_balance)}</TableCell>
+                                    <TableCell className="text-right font-semibold text-orange-600">
+                                      {formatCurrency(row.penalty_amount)}
+                                    </TableCell>
+                                    <TableCell className="text-right">{row.days_past_due}</TableCell>
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </div>
+                        )}
+                      </div>
+                    </CardContent>
                   </Card>
                 </section>
 

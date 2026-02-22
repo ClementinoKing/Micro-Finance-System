@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Card,
@@ -103,6 +103,36 @@ function getReviewStatusLabel(reviewed: boolean | null): string {
   return 'Needs Review';
 }
 
+function getAssignmentStatusBadgeColor(status: LoanApplicationWithRelations['review_assignment_status']): string {
+  switch (status) {
+    case 'active':
+      return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
+    case 'completed':
+      return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+    case 'reassigned':
+      return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200';
+    case 'cancelled':
+      return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
+    default:
+      return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
+  }
+}
+
+function getAssignmentStatusLabel(status: LoanApplicationWithRelations['review_assignment_status']): string {
+  switch (status) {
+    case 'active':
+      return 'Active';
+    case 'completed':
+      return 'Completed';
+    case 'reassigned':
+      return 'Reassigned';
+    case 'cancelled':
+      return 'Cancelled';
+    default:
+      return 'Unknown';
+  }
+}
+
 function getClientDisplayName(app: LoanApplicationWithRelations): string {
   return `${app.client.first_name} ${app.client.last_name}`;
 }
@@ -111,77 +141,48 @@ export default function MyReviews() {
   const navigate = useNavigate();
   const [applications, setApplications] = useState<LoanApplicationWithRelations[]>([]);
   const [loading, setLoading] = useState(true);
+  const [initialLoadDone, setInitialLoadDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
   const [reviewStatusFilter, setReviewStatusFilter] = useState<ReviewStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(10);
+  const [totalItems, setTotalItems] = useState(0);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [currentPage, statusFilter, reviewStatusFilter, searchQuery]);
 
   const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const appsResult = await fetchMyReviewApplications();
+      const appsResult = await fetchMyReviewApplications({
+        page: currentPage,
+        pageSize: itemsPerPage,
+        status: statusFilter,
+        reviewStatus: reviewStatusFilter,
+        search: searchQuery,
+      });
       if (appsResult.error) {
         setError(appsResult.error.message || 'Failed to load applications');
         setApplications([]);
+        setTotalItems(0);
       } else {
         setApplications(appsResult.data || []);
+        setTotalItems(appsResult.total || 0);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'An error occurred');
       setApplications([]);
+      setTotalItems(0);
     } finally {
       setLoading(false);
+      setInitialLoadDone(true);
     }
   };
-
-  // Filter applications
-  const filteredApplications = useMemo(() => {
-    let filtered = applications;
-
-    // Status filter
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter((app) => app.status === statusFilter);
-    }
-
-    // Review status filter
-    if (reviewStatusFilter !== 'all') {
-      if (reviewStatusFilter === 'reviewed') {
-        filtered = filtered.filter((app) => app.reviewed === true);
-      } else if (reviewStatusFilter === 'needs_review') {
-        filtered = filtered.filter((app) => app.reviewed !== true);
-      }
-    }
-
-    // Search query
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (app) =>
-          app.application_number.toLowerCase().includes(query) ||
-          getClientDisplayName(app).toLowerCase().includes(query) ||
-          app.client.email.toLowerCase().includes(query) ||
-          app.client.main_phone.includes(query)
-      );
-    }
-
-    return filtered;
-  }, [applications, statusFilter, reviewStatusFilter, searchQuery]);
-
-  // Paginate applications
-  const paginatedApplications = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return filteredApplications.slice(startIndex, endIndex);
-  }, [filteredApplications, currentPage, itemsPerPage]);
-
-  const totalPages = Math.ceil(filteredApplications.length / itemsPerPage);
+  const totalPages = Math.ceil(totalItems / itemsPerPage);
 
   // Handle row click - navigate to review detail page
   const handleRowClick = (applicationId: string) => {
@@ -193,7 +194,7 @@ export default function MyReviews() {
     setCurrentPage(1);
   }, [statusFilter, reviewStatusFilter, searchQuery]);
 
-  if (loading) {
+  if (loading || !initialLoadDone) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <PageLoader />
@@ -210,7 +211,7 @@ export default function MyReviews() {
             My Reviews
           </h1>
           <p className="text-sm md:text-base text-muted-foreground">
-            Applications assigned to you for review
+            Applications assigned to you for review, including completed history
           </p>
         </div>
       </div>
@@ -270,17 +271,15 @@ export default function MyReviews() {
       {/* Applications Table */}
       <Card>
         <CardHeader>
-          <CardTitle>Applications ({filteredApplications.length})</CardTitle>
+          <CardTitle>Applications ({totalItems})</CardTitle>
           <CardDescription>
             Click on any row to review the application
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {paginatedApplications.length === 0 ? (
+          {applications.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
-              {applications.length === 0
-                ? 'No applications assigned to you for review'
-                : 'No applications match your filters'}
+              {totalItems === 0 ? 'No applications match your filters' : 'No applications on this page'}
             </div>
           ) : (
             <>
@@ -294,12 +293,13 @@ export default function MyReviews() {
                       <TableHead>Amount</TableHead>
                       <TableHead>Term</TableHead>
                       <TableHead>Status</TableHead>
+                      <TableHead>Assignment</TableHead>
                       <TableHead>Review Status</TableHead>
                       <TableHead>Submitted</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {paginatedApplications.map((app) => (
+                    {applications.map((app) => (
                       <TableRow 
                         key={app.id}
                         onClick={() => handleRowClick(app.id)}
@@ -321,6 +321,16 @@ export default function MyReviews() {
                         <TableCell>{app.product.name}</TableCell>
                         <TableCell>{formatNumber(app.amount)}</TableCell>
                         <TableCell>{app.term} months</TableCell>
+                        <TableCell>
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-full px-2 py-1 text-xs font-medium',
+                              getAssignmentStatusBadgeColor(app.review_assignment_status)
+                            )}
+                          >
+                            {getAssignmentStatusLabel(app.review_assignment_status)}
+                          </span>
+                        </TableCell>
                         <TableCell>
                           <span
                             className={cn(
@@ -352,7 +362,7 @@ export default function MyReviews() {
               <TablePagination
                 currentPage={currentPage}
                 totalPages={totalPages}
-                totalItems={filteredApplications.length}
+                totalItems={totalItems}
                 itemsPerPage={itemsPerPage}
                 onPageChange={setCurrentPage}
                 className="mt-4 flex items-center justify-between"

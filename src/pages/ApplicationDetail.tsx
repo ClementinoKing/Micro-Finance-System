@@ -56,9 +56,58 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { DocumentUploadModal } from '@/components/DocumentUploadModal';
-import { uploadApplicationDocument, fetchDocuments, fetchDocumentsByApplication, getDocumentUrl, deleteDocument, type Document } from '@/lib/documents';
+import { uploadApplicationDocument, fetchDocuments, fetchDocumentsByApplication, deleteDocument, type Document } from '@/lib/documents';
 import { fetchCollaterals, type Collateral } from '@/lib/collaterals';
 import { Trash2, ExternalLink, Shield, CheckCircle2 } from 'lucide-react';
+import { DocumentESignModal } from '@/components/DocumentESignModal';
+import { useDocumentSignedDownload } from '@/hooks/useDocumentSignedDownload';
+
+type GeneratedDocumentSelection =
+  | 'loan-application-form'
+  | 'facility-offer-letter'
+  | 'loan-agreement-form'
+  | 'loan-acknowledgement-form'
+  | 'pledge-of-surety'
+  | 'collateral-handover-collection-note';
+
+interface GeneratedDocumentConfig {
+  documentType: Document['document_type'];
+  filePrefixes: string[];
+  label: string;
+}
+
+const GENERATED_DOCUMENT_CONFIG: Record<GeneratedDocumentSelection, GeneratedDocumentConfig> = {
+  'loan-application-form': {
+    documentType: 'loan_application_form',
+    filePrefixes: ['LOAN-APPLICATION-FORM', 'GROUP-LOAN-APPLICATION-FORM'],
+    label: 'Loan Application Form',
+  },
+  'facility-offer-letter': {
+    documentType: 'facility_offer_letter',
+    filePrefixes: ['FACILITY-OFFER-LETTER'],
+    label: 'Facility Offer Letter',
+  },
+  'loan-agreement-form': {
+    documentType: 'loan_agreement_form',
+    filePrefixes: ['LOAN-AGREEMENT-FORM'],
+    label: 'Loan Agreement Form',
+  },
+  'loan-acknowledgement-form': {
+    documentType: 'loan_acknowledgement_form',
+    filePrefixes: ['LOAN-ACKNOWLEDGEMENT-FORM'],
+    label: 'Loan Acknowledgement Form',
+  },
+  'pledge-of-surety': {
+    documentType: 'pledge_of_surety',
+    filePrefixes: ['PLEDGE-OF-SURETY'],
+    label: 'Pledge of Surety',
+  },
+  'collateral-handover-collection-note': {
+    documentType: 'other',
+    filePrefixes: ['COLLATERAL-HANDOVER-COLLECTION-NOTE'],
+    label: 'Collateral Handover & Collection Note',
+  },
+};
 
 export default function ApplicationDetail() {
   const { id } = useParams<{ id: string }>();
@@ -74,12 +123,28 @@ export default function ApplicationDetail() {
   const [rejectReason, setRejectReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
-  const [selectedDocumentType, setSelectedDocumentType] = useState<'loan-application-form' | 'facility-offer-letter' | 'loan-agreement-form' | 'loan-acknowledgement-form' | 'pledge-of-surety' | 'collateral-handover-collection-note'>('loan-application-form');
+  const [selectedDocumentType, setSelectedDocumentType] = useState<GeneratedDocumentSelection>('loan-application-form');
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loadingDocuments, setLoadingDocuments] = useState(false);
   const [collaterals, setCollaterals] = useState<Collateral[]>([]);
+  const {
+    isModalOpen: isESignModalOpen,
+    isSubmitting: isESignSubmitting,
+    modalMode: eSignModalMode,
+    activeDocumentName,
+    existingSignature,
+    defaultClientFullName,
+    defaultClientIdNumber,
+    startSignedDownload,
+    closeModal: closeESignModal,
+    confirmExistingSignature,
+    submitSignature,
+  } = useDocumentSignedDownload({
+    capturedByUserId: userProfile?.id ?? null,
+    capturedByDisplayName: userProfile?.name ?? null,
+  });
 
   useEffect(() => {
     if (id) {
@@ -129,6 +194,10 @@ export default function ApplicationDetail() {
 
   const handleSubmit = async () => {
     if (!application) return;
+    if (!canManageCreatedFlow(application)) {
+      toast.error('Only the creator, super admin, admin, or head of credit can submit this application');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const { error } = await submitApplication(application.id, false);
@@ -147,6 +216,10 @@ export default function ApplicationDetail() {
 
   const handleAssignReviewer = async (reviewerId: string) => {
     if (!application) return;
+    if (!canManageCreatedFlow(application)) {
+      toast.error('Only the creator, super admin, admin, or head of credit can assign a reviewer');
+      throw new Error('Only the creator, super admin, admin, or head of credit can assign a reviewer');
+    }
     
     const { error } = await reviewApplication(application.id, reviewerId);
     if (error) {
@@ -162,7 +235,14 @@ export default function ApplicationDetail() {
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
 
   const handleApprove = () => {
-    if (!application || !canPerformActionsOnApp(application)) {
+    if (!application) {
+      return;
+    }
+    if (application.reviewed !== true) {
+      toast.error('Application must be reviewed before approval');
+      return;
+    }
+    if (!canApprove) {
       toast.error('You do not have permission to approve this application');
       return;
     }
@@ -171,7 +251,7 @@ export default function ApplicationDetail() {
 
   const handleReject = async () => {
     if (!application) return;
-    if (!canPerformActionsOnApp(application)) {
+    if (!canReject) {
       toast.error('You do not have permission to reject this application');
       setIsRejectModalOpen(false);
       setRejectReason('');
@@ -201,7 +281,12 @@ export default function ApplicationDetail() {
 
   const handleApproveConfirm = async () => {
     if (!application) return;
-    if (!canPerformActionsOnApp(application)) {
+    if (application.reviewed !== true) {
+      toast.error('Application must be reviewed before approval');
+      setIsApproveModalOpen(false);
+      return;
+    }
+    if (!canApprove) {
       toast.error('You do not have permission to approve this application');
       setIsApproveModalOpen(false);
       return;
@@ -275,6 +360,10 @@ export default function ApplicationDetail() {
     expiryDate?: string | null
   ) => {
     if (!application) return;
+    if (!canManageCreatedFlow(application)) {
+      toast.error('Only the creator, super admin, admin, or head of credit can upload documents');
+      return;
+    }
     setIsUploading(true);
     try {
       let uploadedCount = 0;
@@ -321,36 +410,77 @@ export default function ApplicationDetail() {
   };
 
   const handleDownloadDocument = async (document: Document) => {
-    try {
-      const url = await getDocumentUrl(document.file_path);
-      if (url) {
-        window.open(url, '_blank');
-      } else {
-        toast.error('Failed to get document URL');
-      }
-    } catch (error) {
-      toast.error('Failed to download document');
-    }
+    if (!application) return;
+    const fullName = `${application.client?.first_name || ''} ${application.client?.last_name || ''}`.trim();
+    await startSignedDownload(document, {
+      clientFullName: fullName || null,
+      clientIdNumber: application.client?.id_number ?? null,
+    });
   };
 
   const handleGeneratePDF = async () => {
     if (!application) return;
     setIsGeneratingPDF(true);
     try {
-      if (selectedDocumentType === 'facility-offer-letter') {
-        await generateFacilityOfferLetterPDF(application, groupMembers);
-      } else if (selectedDocumentType === 'loan-agreement-form') {
-        await generateLoanAgreementFormPDF(application, groupMembers);
-      } else if (selectedDocumentType === 'loan-acknowledgement-form') {
-        await generateLoanAcknowledgementFormPDF(application, groupMembers);
-      } else if (selectedDocumentType === 'pledge-of-surety') {
-        await generatePledgeOfSuretyPDF(application, groupMembers);
-      } else if (selectedDocumentType === 'collateral-handover-collection-note') {
-        await generateCollateralHandoverCollectionNotePDF(application, groupMembers);
-      } else {
-        await generateLoanApplicationFormPDF(application, groupMembers);
+      const config = GENERATED_DOCUMENT_CONFIG[selectedDocumentType];
+      const applicationNumberPart = (application.application_number || '').toUpperCase();
+      const existingGeneratedDocument = documents.find((document) => {
+        const name = (document.file_name || '').toUpperCase();
+        const hasPrefix = config.filePrefixes.some((prefix) => name.startsWith(prefix));
+        const matchesApplicationNumber = applicationNumberPart ? name.includes(applicationNumberPart) : true;
+        return (
+          document.document_type === config.documentType &&
+          document.mime_type === 'application/pdf' &&
+          hasPrefix &&
+          matchesApplicationNumber
+        );
+      });
+
+      if (existingGeneratedDocument) {
+        const fullName = `${application.client?.first_name || ''} ${application.client?.last_name || ''}`.trim();
+        await startSignedDownload(existingGeneratedDocument, {
+          clientFullName: fullName || null,
+          clientIdNumber: application.client?.id_number ?? null,
+        });
+        return;
       }
-      toast.success('PDF generated successfully');
+
+      let generatedPdf: { blob: Blob; fileName: string };
+      if (selectedDocumentType === 'facility-offer-letter') {
+        generatedPdf = await generateFacilityOfferLetterPDF(application, groupMembers, { autoDownload: false });
+      } else if (selectedDocumentType === 'loan-agreement-form') {
+        generatedPdf = await generateLoanAgreementFormPDF(application, groupMembers, { autoDownload: false });
+      } else if (selectedDocumentType === 'loan-acknowledgement-form') {
+        generatedPdf = await generateLoanAcknowledgementFormPDF(application, groupMembers, { autoDownload: false });
+      } else if (selectedDocumentType === 'pledge-of-surety') {
+        generatedPdf = await generatePledgeOfSuretyPDF(application, groupMembers, { autoDownload: false });
+      } else if (selectedDocumentType === 'collateral-handover-collection-note') {
+        generatedPdf = await generateCollateralHandoverCollectionNotePDF(application, groupMembers, { autoDownload: false });
+      } else {
+        generatedPdf = await generateLoanApplicationFormPDF(application, groupMembers, { autoDownload: false });
+      }
+
+      const generatedFile = new File([generatedPdf.blob], generatedPdf.fileName, {
+        type: 'application/pdf',
+      });
+
+      const { data, error } = await uploadApplicationDocument(
+        application.id,
+        generatedFile,
+        config.documentType,
+        `System generated: ${config.label}`
+      );
+
+      if (error || !data) {
+        throw new Error(error?.message || 'Failed to save generated document for signature workflow');
+      }
+
+      setDocuments((current) => [data, ...current.filter((doc) => doc.id !== data.id)]);
+      const fullName = `${application.client?.first_name || ''} ${application.client?.last_name || ''}`.trim();
+      await startSignedDownload(data, {
+        clientFullName: fullName || null,
+        clientIdNumber: application.client?.id_number ?? null,
+      });
     } catch (error) {
       console.error('Error generating PDF:', error);
       toast.error(error instanceof Error ? error.message : 'Failed to generate PDF. Please try again.');
@@ -380,21 +510,33 @@ export default function ApplicationDetail() {
   }
 
   // Helper function to check if user can perform actions on an application
-  const canPerformActionsOnApp = (app: LoanApplicationWithRelations): boolean => {
+  const canPerformActionsOnApp = (_app: LoanApplicationWithRelations): boolean =>
+    !!userProfile && ['super_admin', 'admin', 'credit_officer', 'head_of_credit'].includes(userProfile.role);
+  const isCreatorForApp = (app: LoanApplicationWithRelations): boolean =>
+    !!userProfile && userProfile.id === app.created_by_user_id;
+  const isAdminOrHeadForApp = !!userProfile && (userProfile.role === 'super_admin' || userProfile.role === 'admin' || userProfile.role === 'head_of_credit');
+  const canManageCreatedFlow = (app: LoanApplicationWithRelations): boolean => isCreatorForApp(app) || isAdminOrHeadForApp;
+
+  const canAssignReviewerOnApp = (app: LoanApplicationWithRelations): boolean => {
     if (!userProfile) return false;
-    const isAdmin = userProfile.role === 'admin';
-    // Check created_by_user_id to determine if user is the creator
-    // submitted_by_user_id tracks who submitted (may differ from creator)
-    const isCreator = userProfile.id === app.created_by_user_id;
-    return isAdmin || isCreator;
+    const canAssignByRole =
+      userProfile.role === 'super_admin' ||
+      userProfile.role === 'admin' ||
+      userProfile.role === 'credit_officer' ||
+      userProfile.role === 'head_of_credit';
+    return canAssignByRole && canManageCreatedFlow(app) && app.status === 'submitted';
   };
 
+  const canApproveDecision = userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || userProfile?.role === 'head_of_credit';
+  const canRejectDecision = userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || userProfile?.role === 'credit_officer' || userProfile?.role === 'head_of_credit';
+
   const canEdit = canPerformActionsOnApp(application) && application.status === 'draft';
-  const canSubmit = canPerformActionsOnApp(application) && application.status === 'draft';
-  const canApprove = canPerformActionsOnApp(application) && application.status === 'under_review';
-  const canReject = canPerformActionsOnApp(application) && application.status === 'under_review';
+  const canSubmit = canPerformActionsOnApp(application) && canManageCreatedFlow(application) && application.status === 'draft';
+  const canUploadApplicationDocuments = canManageCreatedFlow(application);
+  const canApprove = !!canApproveDecision && application.status === 'under_review' && application.reviewed === true;
+  const canReject = !!canRejectDecision && application.status === 'under_review';
   const canCancel = canPerformActionsOnApp(application) && application.status !== 'approved' && application.status !== 'cancelled' && application.status !== 'rejected';
-  const canAssignReviewer = canPerformActionsOnApp(application) && application.status === 'submitted';
+  const canAssignReviewer = canAssignReviewerOnApp(application);
 
   const getStatusBadgeClass = (status: string) => {
     const classes: Record<string, string> = {
@@ -571,7 +713,7 @@ export default function ApplicationDetail() {
                 </Button>
                 <Button
                   onClick={() => setIsUploadModalOpen(true)}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !canUploadApplicationDocuments}
                   variant="outline"
                   size="icon"
                   className="border-green-600 text-green-600 hover:bg-green-50"
@@ -781,6 +923,11 @@ export default function ApplicationDetail() {
                   <div className="text-sm font-medium text-muted-foreground">Processing Fee</div>
                   <div className="text-base">
                     MWK {formatCurrency(application.processing_fee)}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {application.amount > 0
+                      ? `${((application.processing_fee / application.amount) * 100).toFixed(2)}% × MWK ${formatCurrency(application.amount)} = MWK ${formatCurrency(application.processing_fee)}`
+                      : `MWK ${formatCurrency(application.processing_fee)}`}
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -1079,15 +1226,17 @@ export default function ApplicationDetail() {
                 Uploaded documents and generated forms for this application
               </CardDescription>
             </div>
-            <Button
-              onClick={() => setIsUploadModalOpen(true)}
-              variant="outline"
-              size="sm"
-              className="border-green-600 text-green-600 hover:bg-green-50"
-            >
-              <FileText className="h-4 w-4 mr-2" />
-              Upload Document
-            </Button>
+            {canUploadApplicationDocuments && (
+              <Button
+                onClick={() => setIsUploadModalOpen(true)}
+                variant="outline"
+                size="sm"
+                className="border-green-600 text-green-600 hover:bg-green-50"
+              >
+                <FileText className="h-4 w-4 mr-2" />
+                Upload Document
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -1099,7 +1248,11 @@ export default function ApplicationDetail() {
             <div className="text-center py-8 text-muted-foreground">
               <FileText className="h-12 w-12 mx-auto mb-4 opacity-50" />
               <p>No documents uploaded yet</p>
-              <p className="text-sm mt-1">Click "Upload Document" to add documents</p>
+              <p className="text-sm mt-1">
+                {canUploadApplicationDocuments
+                  ? 'Click "Upload Document" to add documents'
+                  : 'Only the creator, super admin, admin, or head of credit can upload documents'}
+              </p>
             </div>
           ) : (
             <div className="space-y-2">
@@ -1172,7 +1325,11 @@ export default function ApplicationDetail() {
       <DocumentUploadModal
         isOpen={isUploadModalOpen}
         onClose={() => setIsUploadModalOpen(false)}
+        entityType="application"
+        entityId={application.id}
+        applicationId={application.id}
         onUpload={handleUploadDocument}
+        onSecureUploadComplete={loadDocuments}
         isLoading={isUploading}
       />
 
@@ -1185,12 +1342,12 @@ export default function ApplicationDetail() {
 
       {/* Reject Modal */}
       {isRejectModalOpen && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-sm"
             onClick={() => setIsRejectModalOpen(false)}
           />
-          <Card className="relative z-50 w-full max-w-md mx-4 shadow-lg">
+          <Card className="relative z-50 w-[calc(100vw-1rem)] max-w-md max-h-[95dvh] overflow-y-auto shadow-lg sm:max-h-[90vh]">
             <CardHeader>
               <CardTitle>Reject Application</CardTitle>
               <CardDescription>
@@ -1210,7 +1367,7 @@ export default function ApplicationDetail() {
                     className="min-h-[100px]"
                   />
                 </div>
-                <div className="flex justify-end gap-3">
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                   <Button
                     variant="outline"
                     onClick={() => {
@@ -1218,6 +1375,7 @@ export default function ApplicationDetail() {
                       setRejectReason('');
                     }}
                     disabled={isSubmitting}
+                    className="w-full sm:w-auto"
                   >
                     Cancel
                   </Button>
@@ -1225,6 +1383,7 @@ export default function ApplicationDetail() {
                     onClick={handleReject}
                     variant="destructive"
                     disabled={isSubmitting || !rejectReason.trim()}
+                    className="w-full sm:w-auto"
                   >
                     {isSubmitting ? 'Rejecting...' : 'Reject Application'}
                   </Button>
@@ -1260,6 +1419,19 @@ export default function ApplicationDetail() {
         cancelText="Keep Application"
         variant="danger"
         isLoading={isSubmitting}
+      />
+
+      <DocumentESignModal
+        isOpen={isESignModalOpen}
+        mode={eSignModalMode}
+        documentName={activeDocumentName}
+        existingSignature={existingSignature}
+        defaultClientFullName={defaultClientFullName}
+        defaultClientIdNumber={defaultClientIdNumber}
+        isSubmitting={isESignSubmitting}
+        onClose={closeESignModal}
+        onConfirmExisting={confirmExistingSignature}
+        onSubmitSignature={submitSignature}
       />
     </div>
   );

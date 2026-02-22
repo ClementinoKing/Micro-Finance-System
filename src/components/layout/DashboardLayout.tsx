@@ -63,7 +63,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           isMobileMenuOpen={isMobileMenuOpen}
         />
         <main className="flex-1 overflow-y-auto bg-background w-full">
-          <div className="container mx-auto p-4 md:p-6">
+          <div className="mx-auto w-full max-w-[1600px] px-3 py-4 sm:px-4 md:px-6">
             {children}
           </div>
         </main>
@@ -74,4 +74,3 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     </div>
   );
 }
-

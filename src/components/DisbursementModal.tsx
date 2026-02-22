@@ -137,10 +137,10 @@ export function DisbursementModal({
 
   const modalContent = (
     <div
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50"
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4"
       onClick={handleBackdropClick}
     >
-      <Card className="w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <Card className="w-[calc(100vw-1rem)] max-w-2xl max-h-[95dvh] overflow-hidden flex flex-col sm:max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -156,7 +156,7 @@ export function DisbursementModal({
         </CardHeader>
         <CardContent className="flex-1 overflow-y-auto">
           <div className="space-y-4 mb-6 p-4 bg-muted rounded-md">
-            <div className="grid grid-cols-2 gap-4 text-sm">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4 text-sm">
               <div>
                 <span className="text-muted-foreground">Loan Number:</span>
                 <p className="font-medium">{loan.loan_number}</p>
@@ -270,18 +270,20 @@ export function DisbursementModal({
               </Field>
             </FieldGroup>
 
-            <div className="flex justify-end gap-2 mt-6 pt-6 border-t">
+            <div className="mt-6 flex flex-col-reverse gap-2 border-t pt-6 sm:flex-row sm:justify-end">
               <Button
                 type="button"
                 variant="outline"
                 onClick={onClose}
                 disabled={isLoading}
+                className="w-full sm:w-auto"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 disabled={isLoading}
+                className="w-full sm:w-auto"
               >
                 {isLoading ? 'Processing...' : 'Disburse Loan'}
               </Button>

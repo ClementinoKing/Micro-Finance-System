@@ -1,11 +1,11 @@
 import { generateReport, type ReportData } from './documentGenerators';
 import { getReportAggregator } from './reportDataAggregators';
-import type { Report } from '@/data/mockReportsData';
+import type { ReportDefinition } from './reports';
 
 export interface GenerateReportParams {
-  report: Report;
+  report: ReportDefinition;
   dateRange: { from: string; to: string };
-  format: 'pdf' | 'csv' | 'excel';
+  format: 'pdf';
   filters?: Record<string, any>;
 }
 
@@ -14,12 +14,12 @@ export interface GenerateReportParams {
  */
 export async function generateReportDocument(
   params: GenerateReportParams
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; fileName?: string; error?: string }> {
   try {
     const { report, dateRange, format } = params;
 
     // Get the appropriate data aggregator for this report
-    const aggregator = getReportAggregator(report.id);
+    const aggregator = getReportAggregator(report.code);
 
     // Aggregate the data
     const reportData: ReportData = await aggregator(dateRange.from, dateRange.to);
@@ -28,13 +28,12 @@ export async function generateReportDocument(
     const reportName = report.name.replace(/\s+/g, '-');
     const dateFromStr = dateRange.from.replace(/-/g, '');
     const dateToStr = dateRange.to.replace(/-/g, '');
-    const extension = format === 'excel' ? 'xlsx' : format;
-    const filename = `${reportName}-${dateFromStr}-${dateToStr}.${extension}`;
+    const filename = `${reportName}-${dateFromStr}-${dateToStr}.${format}`;
 
     // Generate the document
-    generateReport(reportData, format, filename);
+    await generateReport(reportData, format, filename);
 
-    return { success: true };
+    return { success: true, fileName: filename };
   } catch (error: any) {
     console.error('Error generating report:', error);
     return {

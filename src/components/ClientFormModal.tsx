@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -17,12 +17,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { X } from 'lucide-react';
+import { X, Camera, Link2, Paperclip } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Client, CreateClientData, UpdateClientData } from '@/lib/clients';
 import { GoogleMapLocationPicker } from '@/components/GoogleMapLocationPicker';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import countries from 'world-countries';
+import { toast } from '@/lib/toast';
+import { generateSecureDocumentUploadLink } from '@/lib/documents';
+import { SecureUploadLinkCard } from '@/components/SecureUploadLinkCard';
 
 interface ClientFormModalProps {
   isOpen: boolean;
@@ -200,6 +203,10 @@ export function ClientFormModal({
     employment_position: null,
     employment_employee_number: null,
     employment_start_date: null,
+    gross_monthly_income: null,
+    other_income: null,
+    total_gross_income: null,
+    net_take_home_pay: null,
     emergency_contact_name: null,
     emergency_contact_phone: null,
     preferred_contact_method: 'email',
@@ -215,12 +222,17 @@ export function ClientFormModal({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [idAttachmentFile, setIdAttachmentFile] = useState<File | null>(null);
+  const [generatedUploadLink, setGeneratedUploadLink] = useState('');
+  const [generatedLinkExpiresAt, setGeneratedLinkExpiresAt] = useState<string | null>(null);
+  const [isGeneratingLink, setIsGeneratingLink] = useState(false);
   const [mainPhoneCountryCode, setMainPhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
   const [mainPhoneLocal, setMainPhoneLocal] = useState<string>('');
   const [homePhoneCountryCode, setHomePhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
   const [homePhoneLocal, setHomePhoneLocal] = useState<string>('');
   const [emergencyPhoneCountryCode, setEmergencyPhoneCountryCode] = useState<string>(getOptionValueByDialCode(DEFAULT_DIAL_CODE));
   const [emergencyPhoneLocal, setEmergencyPhoneLocal] = useState<string>('');
+  const idAttachmentInputRef = useRef<HTMLInputElement>(null);
+  const idCameraInputRef = useRef<HTMLInputElement>(null);
 
   const applyPhoneValue = (
     field: PhoneFieldName,
@@ -254,6 +266,10 @@ export function ClientFormModal({
       employment_position: data.employment_position || null,
       employment_employee_number: data.employment_employee_number || null,
       employment_start_date: data.employment_start_date || null,
+      gross_monthly_income: data.gross_monthly_income ?? null,
+      other_income: data.other_income ?? null,
+      total_gross_income: data.total_gross_income ?? null,
+      net_take_home_pay: data.net_take_home_pay ?? null,
       emergency_contact_name: data.emergency_contact_name || null,
       emergency_contact_phone: data.emergency_contact_phone || null,
       preferred_contact_method: data.preferred_contact_method || 'email',
@@ -294,6 +310,10 @@ export function ClientFormModal({
           employment_position: client.employment_position,
           employment_employee_number: client.employment_employee_number,
           employment_start_date: client.employment_start_date || null,
+          gross_monthly_income: client.gross_monthly_income ?? null,
+          other_income: client.other_income ?? null,
+          total_gross_income: client.total_gross_income ?? null,
+          net_take_home_pay: client.net_take_home_pay ?? null,
           emergency_contact_name: client.emergency_contact_name,
           emergency_contact_phone: client.emergency_contact_phone,
           preferred_contact_method: client.preferred_contact_method,
@@ -332,6 +352,10 @@ export function ClientFormModal({
           employment_position: null,
           employment_employee_number: null,
           employment_start_date: null,
+          gross_monthly_income: null,
+          other_income: null,
+          total_gross_income: null,
+          net_take_home_pay: null,
           emergency_contact_name: null,
           emergency_contact_phone: null,
           preferred_contact_method: 'email',
@@ -355,6 +379,8 @@ export function ClientFormModal({
       }
       setErrors({});
       setIdAttachmentFile(null);
+      setGeneratedUploadLink('');
+      setGeneratedLinkExpiresAt(null);
       setCurrentStep(0);
     } else {
       // Restore body scroll when modal is closed
@@ -366,6 +392,39 @@ export function ClientFormModal({
       document.body.style.overflow = '';
     };
   }, [isOpen, client]);
+
+  const handleGenerateIdUploadLink = async () => {
+    if (!isEditMode || !client?.id) {
+      toast.error('Save the client first before generating an upload link');
+      return;
+    }
+    if (!formData.id_type) {
+      toast.error('Select ID type before generating link');
+      return;
+    }
+
+    setIsGeneratingLink(true);
+    try {
+      const { data, error } = await generateSecureDocumentUploadLink({
+        entityType: 'client',
+        entityId: client.id,
+        documentType: 'id',
+        idType: formData.id_type,
+        description: 'Client ID attachment',
+        expiresInSeconds: 300,
+      });
+      if (error || !data) {
+        throw new Error(error?.message || 'Failed to generate upload link');
+      }
+      setGeneratedUploadLink(data.url);
+      setGeneratedLinkExpiresAt(data.expiresAt);
+      toast.success('Secure upload link generated');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to generate upload link');
+    } finally {
+      setIsGeneratingLink(false);
+    }
+  };
 
   const validateStep = (step: number): boolean => {
     const newErrors: Record<string, string> = {};
@@ -490,11 +549,10 @@ export function ClientFormModal({
 
   const modalContent = (
     <div 
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50 overflow-hidden p-3 sm:p-4"
-      style={{ margin: 0, padding: 0, position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-start justify-center bg-black/50 overflow-hidden p-2 sm:items-center sm:p-4"
       onClick={handleBackdropClick}
     >
-      <Card className="w-full max-w-5xl h-[calc(100dvh-1.5rem)] sm:h-[92vh] overflow-hidden grid grid-rows-[auto_minmax(0,1fr)]" onClick={(e) => e.stopPropagation()}>
+      <Card className="w-[calc(100vw-1rem)] max-w-5xl h-[calc(100dvh-1rem)] sm:h-[92vh] overflow-hidden grid grid-rows-[auto_minmax(0,1fr)]" onClick={(e) => e.stopPropagation()}>
         <CardHeader className="border-b bg-muted/20">
           <div className="flex items-center justify-between">
             <div>
@@ -567,7 +625,7 @@ export function ClientFormModal({
             {/* Personal Information Step */}
             {activeStepId === 'personal' && (
               <FieldGroup>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <Field>
                     <FieldLabel htmlFor="title">Title</FieldLabel>
                     <Select
@@ -626,7 +684,7 @@ export function ClientFormModal({
                   </Field>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <Field>
                     <FieldLabel htmlFor="first_name">First Name *</FieldLabel>
                     <Input
@@ -677,10 +735,10 @@ export function ClientFormModal({
                   )}
                 </Field>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <Field>
                     <FieldLabel htmlFor="main_phone">Main Phone *</FieldLabel>
-                    <div className="grid grid-cols-[170px_minmax(0,1fr)] gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-[170px_minmax(0,1fr)] gap-2">
                       <SearchableSelect
                         options={COUNTRY_CODE_OPTIONS}
                         value={mainPhoneCountryCode}
@@ -713,7 +771,7 @@ export function ClientFormModal({
 
                   <Field>
                     <FieldLabel htmlFor="home_phone">Home Phone</FieldLabel>
-                    <div className="grid grid-cols-[170px_minmax(0,1fr)] gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-[170px_minmax(0,1fr)] gap-2">
                       <SearchableSelect
                         options={COUNTRY_CODE_OPTIONS}
                         value={homePhoneCountryCode}
@@ -774,7 +832,7 @@ export function ClientFormModal({
             {/* Date of Birth & Identity Step */}
             {activeStepId === 'dob' && (
               <FieldGroup>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <Field>
                     <FieldLabel htmlFor="date_of_birth">Date of Birth</FieldLabel>
                     <Input
@@ -801,7 +859,7 @@ export function ClientFormModal({
                   </Field>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <Field>
                     <FieldLabel htmlFor="marital_status">Marital Status</FieldLabel>
                     <Select
@@ -847,7 +905,7 @@ export function ClientFormModal({
                   </Field>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <Field>
                     <FieldLabel htmlFor="id_type">ID Type</FieldLabel>
                     <Select
@@ -888,10 +946,55 @@ export function ClientFormModal({
 
                 <Field>
                   <FieldLabel htmlFor="id_attachment">ID Attachment</FieldLabel>
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => idAttachmentInputRef.current?.click()}
+                      disabled={isLoading}
+                    >
+                      <Paperclip className="h-3.5 w-3.5 mr-1" />
+                      Choose File
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => idCameraInputRef.current?.click()}
+                      disabled={isLoading}
+                    >
+                      <Camera className="h-3.5 w-3.5 mr-1" />
+                      Open Camera
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleGenerateIdUploadLink()}
+                      disabled={isLoading || isGeneratingLink || !isEditMode}
+                    >
+                      <Link2 className="h-3.5 w-3.5 mr-1" />
+                      {isGeneratingLink ? 'Generating...' : 'Generate Upload Link'}
+                    </Button>
+                  </div>
                   <Input
                     id="id_attachment"
+                    ref={idAttachmentInputRef}
                     type="file"
                     accept=".pdf,image/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setIdAttachmentFile(file);
+                    }}
+                    disabled={isLoading}
+                  />
+                  <input
+                    ref={idCameraInputRef}
+                    type="file"
+                    className="hidden"
+                    accept="image/*"
+                    capture="environment"
                     onChange={(e) => {
                       const file = e.target.files?.[0] || null;
                       setIdAttachmentFile(file);
@@ -901,6 +1004,9 @@ export function ClientFormModal({
                   <p className="text-xs text-muted-foreground mt-1">
                     Attach ID document (PDF or image). Max size depends on storage limits.
                   </p>
+                  {generatedUploadLink && (
+                    <SecureUploadLinkCard url={generatedUploadLink} expiresAt={generatedLinkExpiresAt} />
+                  )}
                 </Field>
               </FieldGroup>
             )}
@@ -1048,6 +1154,84 @@ export function ClientFormModal({
                     disabled={isLoading}
                   />
                 </Field>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
+                  <Field>
+                    <FieldLabel htmlFor="gross_monthly_income">Gross Monthly Income (MWK)</FieldLabel>
+                    <Input
+                      id="gross_monthly_income"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formData.gross_monthly_income ?? ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          gross_monthly_income: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      disabled={isLoading}
+                      placeholder="0.00"
+                    />
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="other_income">Other Income (MWK)</FieldLabel>
+                    <Input
+                      id="other_income"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formData.other_income ?? ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          other_income: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      disabled={isLoading}
+                      placeholder="0.00"
+                    />
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="total_gross_income">Total Gross Income (MWK)</FieldLabel>
+                    <Input
+                      id="total_gross_income"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formData.total_gross_income ?? ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          total_gross_income: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      disabled={isLoading}
+                      placeholder="0.00"
+                    />
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="net_take_home_pay">Net Take Home Pay (MWK)</FieldLabel>
+                    <Input
+                      id="net_take_home_pay"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formData.net_take_home_pay ?? ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          net_take_home_pay: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      disabled={isLoading}
+                      placeholder="0.00"
+                    />
+                  </Field>
+                </div>
               </FieldGroup>
             )}
 
@@ -1071,7 +1255,7 @@ export function ClientFormModal({
 
                 <Field>
                   <FieldLabel htmlFor="emergency_contact_phone">Emergency Contact Phone</FieldLabel>
-                  <div className="grid grid-cols-[170px_minmax(0,1fr)] gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-[170px_minmax(0,1fr)] gap-2">
                     <SearchableSelect
                       options={COUNTRY_CODE_OPTIONS}
                       value={emergencyPhoneCountryCode}
@@ -1123,24 +1307,26 @@ export function ClientFormModal({
               </div>
             </div>
 
-            <div className="shrink-0 flex justify-between gap-2 px-6 py-4 border-t bg-background">
-              <div className="flex gap-2">
+            <div className="shrink-0 flex flex-col gap-2 px-4 py-4 border-t bg-background sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <div className="flex w-full gap-2 sm:w-auto">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={onClose}
                   disabled={isLoading}
+                  className="w-full sm:w-auto"
                 >
                   Cancel
                 </Button>
               </div>
-              <div className="flex gap-2">
+              <div className="flex w-full gap-2 sm:w-auto">
                 {!isFirstStep && (
                   <Button
                     type="button"
                     variant="outline"
                     onClick={handlePrevious}
                     disabled={isLoading}
+                    className="w-full sm:w-auto"
                   >
                     Previous
                   </Button>
@@ -1150,6 +1336,7 @@ export function ClientFormModal({
                     type="button"
                     onClick={handleNext}
                     disabled={isLoading}
+                    className="w-full sm:w-auto"
                   >
                     Next
                   </Button>
@@ -1158,6 +1345,7 @@ export function ClientFormModal({
                     type="button"
                     onClick={handleSubmit}
                     disabled={isLoading}
+                    className="w-full sm:w-auto"
                   >
                     {isLoading
                       ? 'Saving...'
@@ -1171,6 +1359,7 @@ export function ClientFormModal({
                     type="button"
                     onClick={handleSubmit}
                     disabled={isLoading || !hasChanges}
+                    className="w-full sm:w-auto"
                   >
                     {isLoading ? 'Saving...' : 'Save Changes'}
                   </Button>

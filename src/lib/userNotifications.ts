@@ -131,7 +131,7 @@ export async function fetchUserNotifications(
   try {
     const notifications: UserNotification[] = [];
     const userId = userProfile.id;
-    const isAdmin = userProfile.role === 'admin';
+    const isAdmin = userProfile.role === 'admin' || userProfile.role === 'super_admin';
     const creditOfficerLoanType = userProfile.credit_officer_loan_type;
 
     // Fetch all data in parallel for better performance

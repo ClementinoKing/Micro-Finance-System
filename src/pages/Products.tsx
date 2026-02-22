@@ -88,9 +88,9 @@ export default function Products() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
 
-  // Check if user can create/edit products (admin only)
+  // Check if user can create/edit products (super admin and admin)
   const canEdit = useMemo(() => {
-    return userProfile?.role === 'admin';
+    return userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
   }, [userProfile?.role]);
 
   // Fetch products

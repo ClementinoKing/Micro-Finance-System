@@ -29,8 +29,7 @@ export default function SimulationClock() {
   const { userProfile } = useAuth();
   const appEnv = (import.meta.env.VITE_APP_ENV || '').toLowerCase();
   const isStaging = appEnv === 'staging';
-  const isSimulationAdmin = userProfile?.role === 'admin' || userProfile?.role === 'super_admin';
-  const canManageSimulation = isStaging && isSimulationAdmin;
+  const canManageSimulation = isStaging && userProfile?.role === 'super_admin';
 
   const [loading, setLoading] = useState(false);
   const [simulationState, setSimulationState] = useState<SimulationState | null>(null);
@@ -170,7 +169,7 @@ export default function SimulationClock() {
           <CardHeader>
             <CardTitle>Access Restricted</CardTitle>
             <CardDescription>
-              This page is only available to admins in the staging environment.
+              This page is only available to super admins in the staging environment.
             </CardDescription>
           </CardHeader>
           <CardContent />

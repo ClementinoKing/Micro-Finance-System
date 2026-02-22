@@ -1,6 +1,15 @@
 import { jsPDF } from 'jspdf';
 import type { LoanApplicationWithRelations, GroupMember } from './loanApplications';
 
+export interface GeneratedPdfOutput {
+  blob: Blob;
+  fileName: string;
+}
+
+interface GeneratePdfOptions {
+  autoDownload?: boolean;
+}
+
 /* ------------------------- Color Constants ------------------------- */
 const COLORS = {
   primary: { r: 0, g: 51, b: 102 }, // Dark blue - #003366
@@ -24,6 +33,14 @@ const ALIGNMENT = {
   linePadding: 2, // Horizontal padding for values on lines
 };
 
+const TYPE_SCALE = {
+  title: 15.5,
+  subtitle: 11.5,
+  section: 10.5,
+  body: 9.5,
+  small: 8.5,
+};
+
 /* ------------------------- Utilities ------------------------- */
 
 function formatDate(date?: string | null) {
@@ -33,6 +50,17 @@ function formatDate(date?: string | null) {
     day: '2-digit',
     month: 'long',
     year: 'numeric',
+  });
+}
+
+function formatDateTime(date?: string | null) {
+  const value = date ? new Date(date) : new Date();
+  return value.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
@@ -51,6 +79,18 @@ function calculateAge(dateOfBirth?: string | null): string {
     age--;
   }
   return age.toString();
+}
+
+function finalizePdfOutput(
+  doc: jsPDF,
+  fileName: string,
+  options?: GeneratePdfOptions
+): GeneratedPdfOutput {
+  if (options?.autoDownload !== false) {
+    doc.save(fileName);
+  }
+  const blob = doc.output('blob');
+  return { blob, fileName };
 }
 
 /**
@@ -143,7 +183,119 @@ async function addLogoAndContactInfo(
     yPosition += 6;
   });
 
-  return yPosition + 4; // Add some spacing after contact info
+  // Divider line for a cleaner professional separation from body content.
+  doc.setDrawColor(COLORS.border.r, COLORS.border.g, COLORS.border.b);
+  doc.setLineWidth(0.35);
+  doc.line(margin, yPosition + 1, pageWidth - margin, yPosition + 1);
+
+  return yPosition + 7; // Add spacing after divider
+}
+
+function addProfessionalPageDecorations(
+  doc: jsPDF,
+  pageWidth: number,
+  pageHeight: number,
+  margin: number,
+  documentTitle: string,
+  applicationNumber: string | null | undefined
+) {
+  const totalPages = doc.getNumberOfPages();
+  const generatedAt = formatDateTime();
+  const safeApplicationNumber = applicationNumber || 'N/A';
+
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+
+    // Footer divider
+    doc.setDrawColor(COLORS.border.r, COLORS.border.g, COLORS.border.b);
+    doc.setLineWidth(0.3);
+    doc.line(margin, pageHeight - 13, pageWidth - margin, pageHeight - 13);
+
+    // Footer metadata
+    doc.setFontSize(7.5);
+    doc.setFont('times', 'normal');
+    doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
+    doc.text(`Generated: ${generatedAt}`, margin, pageHeight - 8);
+    doc.text(`${documentTitle} | Ref: ${safeApplicationNumber}`, pageWidth / 2, pageHeight - 8, { align: 'center' });
+    doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 8, { align: 'right' });
+
+    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
+  }
+}
+
+function applyDocumentTypography(doc: jsPDF): void {
+  doc.setLineHeightFactor(1.35);
+  doc.setFont('times', 'normal');
+  doc.setFontSize(TYPE_SCALE.body);
+  doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
+}
+
+function drawDocumentTitleBlock(
+  doc: jsPDF,
+  title: string,
+  pageWidth: number,
+  margin: number,
+  y: number,
+  subtitle?: string
+): number {
+  const barHeight = 10;
+  doc.setFillColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
+  doc.rect(margin, y - 5, pageWidth - 2 * margin, barHeight, 'F');
+
+  doc.setFontSize(TYPE_SCALE.title);
+  doc.setFont('times', 'bold');
+  doc.setTextColor(COLORS.white.r, COLORS.white.g, COLORS.white.b);
+  doc.text(title, pageWidth / 2, y + 1.8, { align: 'center' });
+
+  doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
+  let nextY = y + 10;
+
+  if (subtitle) {
+    doc.setFontSize(TYPE_SCALE.small);
+    doc.setFont('times', 'italic');
+    doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
+    doc.text(subtitle, pageWidth / 2, nextY - 1, { align: 'center' });
+    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
+    nextY += 3;
+  }
+
+  return nextY;
+}
+
+function drawBodyParagraph(
+  doc: jsPDF,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  leading: number = 4.8
+): number {
+  const lines = doc.splitTextToSize(text, maxWidth);
+  doc.text(lines, x, y);
+  return y + lines.length * leading;
+}
+
+function drawSignatureLine(
+  doc: jsPDF,
+  label: string,
+  x: number,
+  y: number,
+  width: number,
+  value?: string
+): number {
+  doc.setFontSize(TYPE_SCALE.body);
+  doc.setFont('times', 'bold');
+  doc.text(label, x, y);
+  const labelWidth = doc.getTextWidth(label);
+  const lineX = x + labelWidth + 2;
+  doc.setLineWidth(0.4);
+  doc.setDrawColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
+  doc.line(lineX, y + 1, x + width, y + 1);
+  if (value) {
+    doc.setFont('times', 'normal');
+    doc.text(value, lineX + 2, y - 2);
+  }
+  return y + 7.5;
 }
 
 /**
@@ -196,10 +348,10 @@ function drawSectionHeader(
 ): number {
   // Blue background
   doc.setFillColor(COLORS.mediumLight.r, COLORS.mediumLight.g, COLORS.mediumLight.b);
-  doc.rect(x, y - 4, width, 7, 'F');
+  doc.rect(x, y - 4, width, 8, 'F');
   
   // Title text
-  doc.setFontSize(11);
+  doc.setFontSize(TYPE_SCALE.section);
   doc.setFont('times', 'bold');
   doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
   doc.text(title, x + 2, y);
@@ -207,7 +359,7 @@ function drawSectionHeader(
   // Reset text color
   doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
   
-  return y + ALIGNMENT.sectionSpacing;
+  return y + ALIGNMENT.sectionSpacing + 1;
 }
 
 /**
@@ -283,8 +435,9 @@ function drawTwoColumnField(
  */
 export async function generateGroupLoanApplicationFormPDF(
   application: LoanApplicationWithRelations,
-  groupMembers: GroupMember[]
-) {
+  groupMembers: GroupMember[],
+  options?: GeneratePdfOptions
+): Promise<GeneratedPdfOutput> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -296,16 +449,15 @@ export async function generateGroupLoanApplicationFormPDF(
   try {
     // Add logo and contact information
     yPosition = await addLogoAndContactInfo(doc, yPosition, pageWidth, margin);
+    applyDocumentTypography(doc);
 
-    // Title with blue background
-    doc.setFillColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.rect(margin, yPosition - 5, pageWidth - 2 * margin, 10, 'F');
-    doc.setFontSize(16);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.white.r, COLORS.white.g, COLORS.white.b);
-    doc.text('GROUP LOAN APPLICATION FORM', pageWidth / 2, yPosition + 2, { align: 'center' });
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    yPosition += 10;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'GROUP LOAN APPLICATION FORM',
+      pageWidth,
+      margin,
+      yPosition
+    );
 
     // Application Number
     doc.setFillColor(COLORS.light.r, COLORS.light.g, COLORS.light.b);
@@ -478,18 +630,17 @@ export async function generateGroupLoanApplicationFormPDF(
       9
     );
 
-    // Footer on each page
-    const totalPages = doc.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      doc.setFontSize(8);
-      doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
-      doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    }
+    addProfessionalPageDecorations(
+      doc,
+      pageWidth,
+      pageHeight,
+      margin,
+      'Group Loan Application Form',
+      application.application_number
+    );
 
-    // Save PDF
-    doc.save(`GROUP-LOAN-APPLICATION-FORM-${application.application_number}.pdf`);
+    const fileName = `GROUP-LOAN-APPLICATION-FORM-${application.application_number}.pdf`;
+    return finalizePdfOutput(doc, fileName, options);
   } catch (error) {
     console.error('Error generating PDF:', error);
     throw new Error('Failed to generate PDF. Please try again.');
@@ -498,14 +649,15 @@ export async function generateGroupLoanApplicationFormPDF(
 
 export async function generateLoanApplicationFormPDF(
   application: LoanApplicationWithRelations,
-  groupMembers: GroupMember[] = []
-) {
+  groupMembers: GroupMember[] = [],
+  options?: GeneratePdfOptions
+): Promise<GeneratedPdfOutput> {
   // Check if this is a group loan
   const isGroupLoan = groupMembers.length > 0 || 
     (application.product?.name && application.product.name.toLowerCase().includes('group'));
   
   if (isGroupLoan && groupMembers.length > 0) {
-    return generateGroupLoanApplicationFormPDF(application, groupMembers);
+    return generateGroupLoanApplicationFormPDF(application, groupMembers, options);
   }
   
   const doc = new jsPDF('p', 'mm', 'a4');
@@ -519,16 +671,15 @@ export async function generateLoanApplicationFormPDF(
   try {
     // Add logo and contact information
     yPosition = await addLogoAndContactInfo(doc, yPosition, pageWidth, margin);
+    applyDocumentTypography(doc);
 
-    // Title with blue background
-    doc.setFillColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.rect(margin, yPosition - 5, pageWidth - 2 * margin, 10, 'F');
-    doc.setFontSize(16);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.white.r, COLORS.white.g, COLORS.white.b);
-    doc.text('LOAN APPLICATION FORM', pageWidth / 2, yPosition + 2, { align: 'center' });
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    yPosition += 10;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'LOAN APPLICATION FORM',
+      pageWidth,
+      margin,
+      yPosition
+    );
 
     // Application Number with light blue background
     doc.setFillColor(COLORS.light.r, COLORS.light.g, COLORS.light.b);
@@ -911,7 +1062,8 @@ export async function generateLoanApplicationFormPDF(
     doc.text('Gross Monthly Income: K', margin, yPosition);
     yPosition += 4;
     doc.setDrawColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.line(margin + 50, yPosition + 1, pageWidth - margin, yPosition + 1);
+    const grossIncomeLineY = yPosition + 1;
+    doc.line(margin + 50, grossIncomeLineY, pageWidth - margin, grossIncomeLineY);
     yPosition += 5;
 
     doc.setFontSize(8);
@@ -920,11 +1072,36 @@ export async function generateLoanApplicationFormPDF(
     doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
     yPosition += 6;
 
+    const grossMonthlyIncome =
+      application.client?.gross_monthly_income !== null && application.client?.gross_monthly_income !== undefined
+        ? Number(application.client.gross_monthly_income)
+        : null;
+    const otherIncome =
+      application.client?.other_income !== null && application.client?.other_income !== undefined
+        ? Number(application.client.other_income)
+        : null;
+    const totalGrossIncome =
+      application.client?.total_gross_income !== null && application.client?.total_gross_income !== undefined
+        ? Number(application.client.total_gross_income)
+        : grossMonthlyIncome !== null || otherIncome !== null
+          ? Number(grossMonthlyIncome || 0) + Number(otherIncome || 0)
+          : null;
+    const netTakeHomePay =
+      application.client?.net_take_home_pay !== null && application.client?.net_take_home_pay !== undefined
+        ? Number(application.client.net_take_home_pay)
+        : null;
+
+    if (grossMonthlyIncome !== null) {
+      doc.setFont('times', 'bold');
+      doc.text(formatCurrency(grossMonthlyIncome), margin + 52, grossIncomeLineY - ALIGNMENT.valueOffset);
+      doc.setFont('times', 'normal');
+    }
+
     // Other Income
     yPosition = drawFormField(
       doc,
       'Other Income: K',
-      null,
+      otherIncome !== null ? formatCurrency(otherIncome) : null,
       margin,
       yPosition,
       35,
@@ -936,7 +1113,7 @@ export async function generateLoanApplicationFormPDF(
     yPosition = drawFormField(
       doc,
       'Total Gross Income: K',
-      null,
+      totalGrossIncome !== null ? formatCurrency(totalGrossIncome) : null,
       margin,
       yPosition,
       45,
@@ -948,7 +1125,7 @@ export async function generateLoanApplicationFormPDF(
     yPosition = drawFormField(
       doc,
       'Net Take Home Pay: K',
-      null,
+      netTakeHomePay !== null ? formatCurrency(netTakeHomePay) : null,
       margin,
       yPosition,
       45,
@@ -1053,46 +1230,26 @@ export async function generateLoanApplicationFormPDF(
 
     const declarationLines = doc.splitTextToSize(declarationText, pageWidth - margin * 2);
     doc.text(declarationLines, margin + 2, yPosition);
-    yPosition += declarationLines.length * 4 + 10;
+    yPosition += declarationLines.length * 4.8 + 10;
 
-    // Signature section with light blue background
+    // Signature block (print-ready legal style)
     doc.setFillColor(COLORS.light.r, COLORS.light.g, COLORS.light.b);
-    doc.roundedRect(margin, yPosition - 3, pageWidth - 2 * margin, 25, 2, 2, 'F');
-    
-    doc.setFontSize(10);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('SIGNED', margin + 3, yPosition + 2);
-    doc.setFont('times', 'normal');
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    doc.setLineWidth(0.5);
-    doc.setDrawColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.line(margin + 25, yPosition + 5, pageWidth - margin - 3, yPosition + 5);
-    yPosition += 10;
-
-    doc.text('ON THIS', margin + 3, yPosition + 2);
-    doc.text('DAY OF', margin + 88, yPosition + 2);
-    doc.line(margin + 28, yPosition + 5, margin + 83, yPosition + 5);
-    doc.line(margin + 113, yPosition + 5, margin + 163, yPosition + 5);
-    yPosition += 10;
-
-    doc.text('IN THE YEAR OF', margin + 3, yPosition + 2);
-    doc.line(margin + 43, yPosition + 5, pageWidth - margin - 3, yPosition + 5);
-    yPosition += 18;
+    doc.roundedRect(margin, yPosition - 4, pageWidth - 2 * margin, 28, 2, 2, 'F');
+    yPosition = drawSignatureLine(doc, 'Signed:', margin + 4, yPosition + 2, pageWidth - 2 * margin - 8);
+    yPosition = drawSignatureLine(doc, 'On This Day Of:', margin + 4, yPosition, pageWidth - 2 * margin - 8);
+    yPosition = drawSignatureLine(doc, 'In The Year Of:', margin + 4, yPosition, pageWidth - 2 * margin - 8) + 4;
 
     // OFFICE USE PAGE
     doc.addPage();
     yPosition = margin;
 
-    // Dark blue header bar
-    doc.setFillColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.rect(margin, yPosition - 5, pageWidth - 2 * margin, 10, 'F');
-    doc.setFontSize(12);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.white.r, COLORS.white.g, COLORS.white.b);
-    doc.text('FOR OFFICE USE ONLY', pageWidth / 2, yPosition + 2, { align: 'center' });
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    yPosition += 12;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'FOR OFFICE USE ONLY',
+      pageWidth,
+      margin,
+      yPosition
+    );
 
     // Income Details Verified section
     doc.setFillColor(COLORS.light.r, COLORS.light.g, COLORS.light.b);
@@ -1211,18 +1368,17 @@ export async function generateLoanApplicationFormPDF(
     doc.text('(Date)', sigLine1X + 70, yPosition + 2);
     doc.text('(Date)', sigLine1X + 110, yPosition + 2);
 
-    // Footer on each page
-    const totalPages = doc.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      doc.setFontSize(8);
-      doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
-      doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    }
+    addProfessionalPageDecorations(
+      doc,
+      pageWidth,
+      pageHeight,
+      margin,
+      'Loan Application Form',
+      application.application_number
+    );
 
-    // Save PDF
-    doc.save(`LOAN-APPLICATION-FORM-${application.application_number}.pdf`);
+    const fileName = `LOAN-APPLICATION-FORM-${application.application_number}.pdf`;
+    return finalizePdfOutput(doc, fileName, options);
   } catch (error) {
     console.error('Error generating PDF:', error);
     throw new Error('Failed to generate PDF. Please try again.');
@@ -1251,8 +1407,9 @@ function calculateExpiryDate(approvedAt: string | null, term: number): string {
  */
 export async function generateFacilityOfferLetterPDF(
   application: LoanApplicationWithRelations,
-  _groupMembers: GroupMember[] = []
-) {
+  _groupMembers: GroupMember[] = [],
+  options?: GeneratePdfOptions
+): Promise<GeneratedPdfOutput> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -1264,6 +1421,7 @@ export async function generateFacilityOfferLetterPDF(
   try {
     // Add logo and contact information
     yPosition = await addLogoAndContactInfo(doc, yPosition, pageWidth, margin);
+    applyDocumentTypography(doc);
 
     // ==================== PAGE 1 ====================
     // Date
@@ -1305,21 +1463,18 @@ export async function generateFacilityOfferLetterPDF(
     doc.text('Dear Sir/Madam', margin, yPosition);
     yPosition += 8;
 
-    // Title
-    doc.setFontSize(14);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('FACILITY OFFER LETTER – TERM LOAN FACILITY MK', pageWidth / 2, yPosition, { align: 'center' });
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    yPosition += 10;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'FACILITY OFFER LETTER',
+      pageWidth,
+      margin,
+      yPosition,
+      'Term Loan Facility'
+    );
 
     // Introduction paragraph
-    doc.setFontSize(10);
-    doc.setFont('times', 'normal');
     const introText = 'We refer to your letter requesting for a term loan facility and are pleased to advise that the institution has agreed to grant the facilities subject to the terms and conditions below as well as the general terms and conditions on this offer letter:';
-    const introLines = doc.splitTextToSize(introText, pageWidth - 2 * margin);
-    doc.text(introLines, margin, yPosition);
-    yPosition += introLines.length * 5 + 5;
+    yPosition = drawBodyParagraph(doc, introText, margin, yPosition, pageWidth - 2 * margin, 4.9) + 4;
 
     // Section 1: PARTIES
     yPosition = drawSectionHeader(doc, '1) PARTIES', margin, yPosition, pageWidth - 2 * margin);
@@ -1390,7 +1545,7 @@ export async function generateFacilityOfferLetterPDF(
     for (const term of terms) {
       const termLines = doc.splitTextToSize(term, pageWidth - 2 * margin - 5);
       doc.text(termLines, margin + 5, yPosition);
-      yPosition += termLines.length * 4.5;
+      yPosition += termLines.length * 4.8;
       
       if (yPosition > pageHeight - 30) {
         doc.addPage();
@@ -1406,7 +1561,7 @@ export async function generateFacilityOfferLetterPDF(
       yPosition = margin;
     }
     
-    yPosition = drawSectionHeader(doc, '4) FACILITIY PURPOSE', margin, yPosition, pageWidth - 2 * margin);
+    yPosition = drawSectionHeader(doc, '4) FACILITY PURPOSE', margin, yPosition, pageWidth - 2 * margin);
     
     doc.setFontSize(10);
     doc.setFont('times', 'normal');
@@ -1549,22 +1704,22 @@ export async function generateFacilityOfferLetterPDF(
     const creditBureauText = 'Kindly note that the Institution may submit the Customer\'s account details (both positive and negative) and any outstanding debt at any time to the Credit Reference Bureau Malawi. The Institution shall have the sole right not to notify you of the action taken and the Institution shall not be held liable for the consequences of such action.';
     const creditBureauLines = doc.splitTextToSize(creditBureauText, pageWidth - 2 * margin - 5);
     doc.text(creditBureauLines, margin + 5, yPosition);
-    yPosition += creditBureauLines.length * 4.5 + 5;
+    yPosition += creditBureauLines.length * 4.8 + 5;
     
     const demandText = 'Notwithstanding the foregoing arrangements, the facilities remain repayable on demand and in accordance with normal lending Practice.';
     const demandLines = doc.splitTextToSize(demandText, pageWidth - 2 * margin - 5);
     doc.text(demandLines, margin + 5, yPosition);
-    yPosition += demandLines.length * 4.5 + 5;
+    yPosition += demandLines.length * 4.8 + 5;
     
     const acceptanceText = 'Please note that the extension is subject to the Customer\'s acceptance and acknowledgement of terms and conditions outlined herein above. Kindly provide us with the enclosed duplicate of this letter, signed and initialed on every page by authorized signatories in accordance with a signing mandate lodged with the Institution; as confirmation of the Customer\'s acceptance of all terms and conditions contained therein.';
     const acceptanceLines = doc.splitTextToSize(acceptanceText, pageWidth - 2 * margin - 5);
     doc.text(acceptanceLines, margin + 5, yPosition);
-    yPosition += acceptanceLines.length * 4.5 + 5;
+    yPosition += acceptanceLines.length * 4.8 + 5;
     
     const validityText = 'This Letter of Offer remains valid for 48 hours after which it will lapse unless an extension has been agreed to in writing by the Institution.';
     const validityLines = doc.splitTextToSize(validityText, pageWidth - 2 * margin - 5);
     doc.text(validityLines, margin + 5, yPosition);
-    yPosition += validityLines.length * 4.5 + 10;
+    yPosition += validityLines.length * 4.8 + 10;
 
     // ==================== PAGE 7 ====================
     // Signatures
@@ -1672,18 +1827,17 @@ export async function generateFacilityOfferLetterPDF(
     doc.setFont('times', 'normal');
     doc.line(margin + 20, yPosition + 1, pageWidth - margin, yPosition + 1);
 
-    // Footer on each page
-    const totalPages = doc.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      doc.setFontSize(8);
-      doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
-      doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    }
+    addProfessionalPageDecorations(
+      doc,
+      pageWidth,
+      pageHeight,
+      margin,
+      'Facility Offer Letter',
+      application.application_number
+    );
 
-    // Save PDF
-    doc.save(`FACILITY-OFFER-LETTER-${application.application_number}.pdf`);
+    const fileName = `FACILITY-OFFER-LETTER-${application.application_number}.pdf`;
+    return finalizePdfOutput(doc, fileName, options);
   } catch (error) {
     console.error('Error generating Facility Offer Letter PDF:', error);
     throw new Error('Failed to generate Facility Offer Letter PDF. Please try again.');
@@ -1720,8 +1874,9 @@ function getTitlePrefix(
  */
 export async function generateLoanAgreementFormPDF(
   application: LoanApplicationWithRelations,
-  _groupMembers: GroupMember[] = []
-) {
+  _groupMembers: GroupMember[] = [],
+  options?: GeneratePdfOptions
+): Promise<GeneratedPdfOutput> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -1733,21 +1888,25 @@ export async function generateLoanAgreementFormPDF(
   try {
     // Add logo and contact information
     yPosition = await addLogoAndContactInfo(doc, yPosition, pageWidth, margin);
+    applyDocumentTypography(doc);
 
-    // Title
-    doc.setFontSize(16);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('Loan Agreement Form', pageWidth / 2, yPosition, { align: 'center' });
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    yPosition += 10;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'LOAN AGREEMENT FORM',
+      pageWidth,
+      margin,
+      yPosition
+    );
 
     // Agreement date and parties
-    doc.setFontSize(10);
-    doc.setFont('times', 'normal');
     const agreementDate = application.approved_at ? formatDate(application.approved_at) : formatDate(new Date().toISOString());
-    doc.text(`This AGREEMENT is dated (${agreementDate}) and made between:`, margin, yPosition);
-    yPosition += 8;
+    yPosition = drawBodyParagraph(
+      doc,
+      `This AGREEMENT is dated (${agreementDate}) and made between:`,
+      margin,
+      yPosition,
+      pageWidth - 2 * margin
+    ) + 3;
 
     // Lender
     doc.text('(1) PLATINUM FINANCE LIMITED (Herein referred to as the Lender) registration', margin + 5, yPosition);
@@ -2107,18 +2266,17 @@ export async function generateLoanAgreementFormPDF(
       doc.text(client.main_phone, margin + 42, yPosition - 2);
     }
 
-    // Footer on each page
-    const totalPages = doc.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      doc.setFontSize(8);
-      doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
-      doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    }
+    addProfessionalPageDecorations(
+      doc,
+      pageWidth,
+      pageHeight,
+      margin,
+      'Loan Agreement Form',
+      application.application_number
+    );
 
-    // Save PDF
-    doc.save(`LOAN-AGREEMENT-FORM-${application.application_number}.pdf`);
+    const fileName = `LOAN-AGREEMENT-FORM-${application.application_number}.pdf`;
+    return finalizePdfOutput(doc, fileName, options);
   } catch (error) {
     console.error('Error generating Loan Agreement Form PDF:', error);
     throw new Error('Failed to generate Loan Agreement Form PDF. Please try again.');
@@ -2147,8 +2305,9 @@ function calculateRepaymentStartDate(approvedAt: string | null): string {
  */
 export async function generateLoanAcknowledgementFormPDF(
   application: LoanApplicationWithRelations,
-  _groupMembers: GroupMember[] = []
-) {
+  _groupMembers: GroupMember[] = [],
+  options?: GeneratePdfOptions
+): Promise<GeneratedPdfOutput> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -2160,14 +2319,15 @@ export async function generateLoanAcknowledgementFormPDF(
   try {
     // Add logo and contact information
     yPosition = await addLogoAndContactInfo(doc, yPosition, pageWidth, margin);
+    applyDocumentTypography(doc);
 
-    // Title
-    doc.setFontSize(16);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('LOAN ACKNOWLEDGEMENT FORM', pageWidth / 2, yPosition, { align: 'center' });
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    yPosition += 10;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'LOAN ACKNOWLEDGEMENT FORM',
+      pageWidth,
+      margin,
+      yPosition
+    );
 
     // Acknowledgment statement
     doc.setFontSize(10);
@@ -2355,40 +2515,37 @@ export async function generateLoanAcknowledgementFormPDF(
       doc.text('✓', margin + 5, yPosition);
       const noteLines = doc.splitTextToSize(note, pageWidth - margin - 15);
       doc.text(noteLines, margin + 10, yPosition);
-      yPosition += noteLines.length * 4.5;
+      yPosition += noteLines.length * 5;
     }
     yPosition += 8;
 
     // Signatures section
-    doc.setFontSize(9);
-    doc.setFont('times', 'normal');
-    doc.text('Received by', margin, yPosition);
-    doc.setDrawColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.line(margin + doc.getTextWidth('Received by') + 2, yPosition + 1, margin + 70, yPosition + 1);
-    doc.text('issued by', margin + 75, yPosition);
-    doc.line(margin + 75 + doc.getTextWidth('issued by') + 2, yPosition + 1, pageWidth - margin, yPosition + 1);
-    yPosition += 8;
+    doc.setFillColor(COLORS.light.r, COLORS.light.g, COLORS.light.b);
+    doc.roundedRect(margin, yPosition - 4, pageWidth - 2 * margin, 24, 2, 2, 'F');
+    const leftColX = margin + 4;
+    const rightColX = pageWidth / 2 + 2;
+    const row1Y = yPosition + 2;
+    const row2Y = yPosition + 11;
+    const signatureWidth = pageWidth / 2 - margin - 7;
 
-    doc.text('Date', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Date') + 2, yPosition + 1, margin + 70, yPosition + 1);
+    drawSignatureLine(doc, 'Received by:', leftColX, row1Y, signatureWidth);
+    drawSignatureLine(doc, 'Issued by:', rightColX, row1Y, signatureWidth);
+
     const currentDate = formatDate(new Date().toISOString());
-    doc.text(currentDate, margin + doc.getTextWidth('Date') + 4, yPosition - 2);
-    doc.text('Date', margin + 75, yPosition);
-    doc.line(margin + 75 + doc.getTextWidth('Date') + 2, yPosition + 1, pageWidth - margin, yPosition + 1);
-    doc.text(currentDate, margin + 75 + doc.getTextWidth('Date') + 4, yPosition - 2);
+    drawSignatureLine(doc, 'Date:', leftColX, row2Y, signatureWidth, currentDate);
+    drawSignatureLine(doc, 'Date:', rightColX, row2Y, signatureWidth, currentDate);
 
-    // Footer on each page
-    const totalPages = doc.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      doc.setFontSize(8);
-      doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
-      doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    }
+    addProfessionalPageDecorations(
+      doc,
+      pageWidth,
+      pageHeight,
+      margin,
+      'Loan Acknowledgement Form',
+      application.application_number
+    );
 
-    // Save PDF
-    doc.save(`LOAN-ACKNOWLEDGEMENT-FORM-${application.application_number}.pdf`);
+    const fileName = `LOAN-ACKNOWLEDGEMENT-FORM-${application.application_number}.pdf`;
+    return finalizePdfOutput(doc, fileName, options);
   } catch (error) {
     console.error('Error generating Loan Acknowledgement Form PDF:', error);
     throw new Error('Failed to generate Loan Acknowledgement Form PDF. Please try again.');
@@ -2400,8 +2557,9 @@ export async function generateLoanAcknowledgementFormPDF(
  */
 export async function generatePledgeOfSuretyPDF(
   application: LoanApplicationWithRelations,
-  _groupMembers: GroupMember[] = []
-) {
+  _groupMembers: GroupMember[] = [],
+  options?: GeneratePdfOptions
+): Promise<GeneratedPdfOutput> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -2413,20 +2571,16 @@ export async function generatePledgeOfSuretyPDF(
   try {
     // Add logo and contact information
     yPosition = await addLogoAndContactInfo(doc, yPosition, pageWidth, margin);
+    applyDocumentTypography(doc);
 
-    // Title
-    doc.setFontSize(16);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('PLEDGE OF SURETY', pageWidth / 2, yPosition, { align: 'center' });
-    yPosition += 8;
-
-    // Subtitle
-    doc.setFontSize(12);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    doc.text('Assignment of Collateral', pageWidth / 2, yPosition, { align: 'center' });
-    yPosition += 10;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'PLEDGE OF SURETY',
+      pageWidth,
+      margin,
+      yPosition,
+      'Assignment of Collateral'
+    );
 
     // Collateral Information
     doc.setFontSize(10);
@@ -2474,24 +2628,30 @@ export async function generatePledgeOfSuretyPDF(
     doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
     yPosition += 8;
 
-    doc.setFontSize(9);
-    // Condition 1
-    doc.text('1. Platinum finance limited will register the collateral to show its interest and costs of', margin + 5, yPosition);
-    yPosition += 5;
-    doc.text('registration to be borne by the client (borrower).', margin + 5, yPosition);
-    yPosition += 8;
+    doc.setFontSize(TYPE_SCALE.body);
+    yPosition = drawBodyParagraph(
+      doc,
+      '1. Platinum Finance Limited will register the collateral to show its interest and costs of registration to be borne by the client (borrower).',
+      margin + 5,
+      yPosition,
+      pageWidth - 2 * margin - 5
+    ) + 3;
 
-    // Condition 2
-    doc.text('2. On satisfactory servicing of the loan, Platinum Finance limited will surrender back the', margin + 5, yPosition);
-    yPosition += 5;
-    doc.text('collateral and all costs to be borne by the client (borrower).', margin + 5, yPosition);
-    yPosition += 8;
+    yPosition = drawBodyParagraph(
+      doc,
+      '2. On satisfactory servicing of the loan, Platinum Finance Limited will surrender back the collateral and all costs to be borne by the client (borrower).',
+      margin + 5,
+      yPosition,
+      pageWidth - 2 * margin - 5
+    ) + 3;
 
-    // Condition 3
-    doc.text('3. In event of default exceeding two months Platinum Finance limited will have the', margin + 5, yPosition);
-    yPosition += 5;
-    doc.text('mandate to sell the collateral to realize its losses.', margin + 5, yPosition);
-    yPosition += 8;
+    yPosition = drawBodyParagraph(
+      doc,
+      '3. In event of default exceeding two months, Platinum Finance Limited will have the mandate to sell the collateral to realize its losses.',
+      margin + 5,
+      yPosition,
+      pageWidth - 2 * margin - 5
+    ) + 3;
 
     // Condition 4
     doc.text('4. Agreable surety value after valuation is MK', margin + 5, yPosition);
@@ -2506,50 +2666,34 @@ export async function generatePledgeOfSuretyPDF(
     yPosition += 8;
 
     // Condition 5
-    doc.text('5. In event of legal actions against the borrower arising due to failure to surrender the', margin + 5, yPosition);
-    yPosition += 5;
-    doc.text('surety or in the event of default all such costs will be borne by the client (borrower).', margin + 5, yPosition);
-    yPosition += 12;
+    yPosition = drawBodyParagraph(
+      doc,
+      '5. In event of legal actions against the borrower arising due to failure to surrender the surety or in the event of default, all such costs will be borne by the client (borrower).',
+      margin + 5,
+      yPosition,
+      pageWidth - 2 * margin - 5
+    ) + 6;
 
     // Signatures section
-    doc.setFontSize(10);
-    doc.setFont('times', 'normal');
-    
-    // Borrower
-    doc.text('Name of Borrower:', margin, yPosition);
+    doc.setFillColor(COLORS.light.r, COLORS.light.g, COLORS.light.b);
+    doc.roundedRect(margin, yPosition - 4, pageWidth - 2 * margin, 32, 2, 2, 'F');
     const borrowerName = `${client.first_name || ''} ${client.last_name || ''}`.trim();
-    doc.setDrawColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.line(margin + doc.getTextWidth('Name of Borrower:') + 2, yPosition + 1, margin + 100, yPosition + 1);
-    if (borrowerName) {
-      doc.text(borrowerName, margin + doc.getTextWidth('Name of Borrower:') + 4, yPosition - 2);
-    }
-    yPosition += 8;
+    yPosition = drawSignatureLine(doc, 'Name of Borrower:', margin + 4, yPosition + 2, pageWidth - 2 * margin - 8, borrowerName);
+    yPosition = drawSignatureLine(doc, 'Borrower Signature:', margin + 4, yPosition, pageWidth - 2 * margin - 8);
+    yPosition = drawSignatureLine(doc, 'Name of Lender:', margin + 4, yPosition, pageWidth - 2 * margin - 8, 'PLATINUM FINANCE LIMITED');
+    drawSignatureLine(doc, 'Lender Signature:', margin + 4, yPosition, pageWidth - 2 * margin - 8);
 
-    doc.text('Signature:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Signature:') + 2, yPosition + 1, margin + 100, yPosition + 1);
-    yPosition += 12;
+    addProfessionalPageDecorations(
+      doc,
+      pageWidth,
+      pageHeight,
+      margin,
+      'Pledge Of Surety',
+      application.application_number
+    );
 
-    // Lender
-    doc.text('Name of Lender:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Name of Lender:') + 2, yPosition + 1, margin + 100, yPosition + 1);
-    doc.text('PLATINUM FINANCE LIMITED', margin + doc.getTextWidth('Name of Lender:') + 4, yPosition - 2);
-    yPosition += 8;
-
-    doc.text('Signature:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Signature:') + 2, yPosition + 1, margin + 100, yPosition + 1);
-
-    // Footer on each page
-    const totalPages = doc.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      doc.setFontSize(8);
-      doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
-      doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    }
-
-    // Save PDF
-    doc.save(`PLEDGE-OF-SURETY-${application.application_number}.pdf`);
+    const fileName = `PLEDGE-OF-SURETY-${application.application_number}.pdf`;
+    return finalizePdfOutput(doc, fileName, options);
   } catch (error) {
     console.error('Error generating Pledge of Surety PDF:', error);
     throw new Error('Failed to generate Pledge of Surety PDF. Please try again.');
@@ -2561,8 +2705,9 @@ export async function generatePledgeOfSuretyPDF(
  */
 export async function generateCollateralHandoverCollectionNotePDF(
   application: LoanApplicationWithRelations,
-  _groupMembers: GroupMember[] = []
-) {
+  _groupMembers: GroupMember[] = [],
+  options?: GeneratePdfOptions
+): Promise<GeneratedPdfOutput> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -2574,20 +2719,18 @@ export async function generateCollateralHandoverCollectionNotePDF(
   try {
     // Add logo and contact information
     yPosition = await addLogoAndContactInfo(doc, yPosition, pageWidth, margin);
+    applyDocumentTypography(doc);
 
-    // Title
-    doc.setFontSize(16);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('HANDOVER & COLLECTION NOTE', pageWidth / 2, yPosition, { align: 'center' });
-    yPosition += 10;
+    yPosition = drawDocumentTitleBlock(
+      doc,
+      'HANDOVER & COLLECTION NOTE',
+      pageWidth,
+      margin,
+      yPosition
+    );
 
     // SECTION A: HANDOVER NOTE
-    doc.setFontSize(12);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('SECTION A: HANDOVER NOTE', margin, yPosition);
-    yPosition += 8;
+    yPosition = drawSectionHeader(doc, 'SECTION A: HANDOVER NOTE', margin, yPosition, pageWidth - 2 * margin);
 
     // Item Details subsection
     doc.setFontSize(10);
@@ -2645,31 +2788,14 @@ export async function generateCollateralHandoverCollectionNotePDF(
     doc.text('I confirm that the above-mentioned item(s) have been handed over to me in good working condition.', margin, yPosition);
     yPosition += 8;
 
-    // Name
-    doc.text('Name:', margin, yPosition);
     const clientName = `${client.first_name || ''} ${client.last_name || ''}`.trim();
-    doc.line(margin + doc.getTextWidth('Name:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    if (clientName) {
-      doc.text(clientName, margin + doc.getTextWidth('Name:') + 4, yPosition - 2);
-    }
-    yPosition += 6;
-
-    // Designation / Department
-    doc.text('Designation / Department:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Designation / Department:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Signature
-    doc.text('Signature:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Signature:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Date
-    doc.text('Date:', margin, yPosition);
     const handoverDate = formatDate(new Date().toISOString());
-    doc.line(margin + doc.getTextWidth('Date:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    doc.text(handoverDate, margin + doc.getTextWidth('Date:') + 4, yPosition - 2);
-    yPosition += 6;
+    const handoverSignatureWidth = pageWidth - 2 * margin - 8;
+    yPosition = drawSignatureLine(doc, 'Name:', margin + 4, yPosition, handoverSignatureWidth, clientName);
+    yPosition = drawSignatureLine(doc, 'Designation / Department:', margin + 4, yPosition, handoverSignatureWidth);
+    yPosition = drawSignatureLine(doc, 'Signature:', margin + 4, yPosition, handoverSignatureWidth);
+    yPosition = drawSignatureLine(doc, 'Date:', margin + 4, yPosition, handoverSignatureWidth, handoverDate);
+    yPosition += 1;
 
     // Remarks
     doc.text('Remarks (if any):', margin, yPosition);
@@ -2685,11 +2811,7 @@ export async function generateCollateralHandoverCollectionNotePDF(
     }
 
     // SECTION B: COLLECTION NOTE
-    doc.setFontSize(12);
-    doc.setFont('times', 'bold');
-    doc.setTextColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
-    doc.text('SECTION B: COLLECTION NOTE', margin, yPosition);
-    yPosition += 8;
+    yPosition = drawSectionHeader(doc, 'SECTION B: COLLECTION NOTE', margin, yPosition, pageWidth - 2 * margin);
 
     // Item Return Confirmation subsection
     doc.setFontSize(10);
@@ -2703,25 +2825,11 @@ export async function generateCollateralHandoverCollectionNotePDF(
     doc.text('I confirm that the above-mentioned item(s) have been returned to the organization.', margin, yPosition);
     yPosition += 8;
 
-    // Name
-    doc.text('Name:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Name:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Designation / Department
-    doc.text('Designation / Department:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Designation / Department:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Date
-    doc.text('Date:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Date:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Signature
-    doc.text('Signature:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Signature:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 8;
+    const collectionSignatureWidth = pageWidth - 2 * margin - 8;
+    yPosition = drawSignatureLine(doc, 'Name:', margin + 4, yPosition, collectionSignatureWidth);
+    yPosition = drawSignatureLine(doc, 'Designation / Department:', margin + 4, yPosition, collectionSignatureWidth);
+    yPosition = drawSignatureLine(doc, 'Date:', margin + 4, yPosition, collectionSignatureWidth);
+    yPosition = drawSignatureLine(doc, 'Signature:', margin + 4, yPosition, collectionSignatureWidth) + 1;
 
     // Condition of Item Upon Return subsection
     doc.setFontSize(10);
@@ -2764,28 +2872,12 @@ export async function generateCollateralHandoverCollectionNotePDF(
     doc.text('Authorized By', margin, yPosition);
     yPosition += 6;
 
-    doc.setFontSize(9);
-    doc.setFont('times', 'normal');
-    
-    // Name
-    doc.text('Name:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Name:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Designation
-    doc.text('Designation:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Designation:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Signature
-    doc.text('Signature:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Signature:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 6;
-
-    // Date
-    doc.text('Date:', margin, yPosition);
-    doc.line(margin + doc.getTextWidth('Date:') + 2, yPosition + 1, margin + 80, yPosition + 1);
-    yPosition += 10;
+    const authorizedSignatureWidth = pageWidth - 2 * margin - 8;
+    yPosition = drawSignatureLine(doc, 'Name:', margin + 4, yPosition, authorizedSignatureWidth);
+    yPosition = drawSignatureLine(doc, 'Designation:', margin + 4, yPosition, authorizedSignatureWidth);
+    yPosition = drawSignatureLine(doc, 'Signature:', margin + 4, yPosition, authorizedSignatureWidth);
+    const authDate = formatDate(new Date().toISOString());
+    yPosition = drawSignatureLine(doc, 'Date:', margin + 4, yPosition, authorizedSignatureWidth, authDate) + 2;
 
     // Organization / Department Stamp
     doc.setFontSize(10);
@@ -2829,18 +2921,17 @@ export async function generateCollateralHandoverCollectionNotePDF(
     doc.line(margin + doc.getTextWidth('Date Issued:') + 2, yPosition + 1, margin + 80, yPosition + 1);
     doc.text(issuedDate, margin + doc.getTextWidth('Date Issued:') + 4, yPosition - 2);
 
-    // Footer on each page
-    const totalPages = doc.getNumberOfPages();
-    for (let i = 1; i <= totalPages; i++) {
-      doc.setPage(i);
-      doc.setFontSize(8);
-      doc.setTextColor(COLORS.textMuted.r, COLORS.textMuted.g, COLORS.textMuted.b);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
-      doc.setTextColor(COLORS.text.r, COLORS.text.g, COLORS.text.b);
-    }
+    addProfessionalPageDecorations(
+      doc,
+      pageWidth,
+      pageHeight,
+      margin,
+      'Collateral Handover & Collection Note',
+      application.application_number
+    );
 
-    // Save PDF
-    doc.save(`COLLATERAL-HANDOVER-COLLECTION-NOTE-${application.application_number}.pdf`);
+    const fileName = `COLLATERAL-HANDOVER-COLLECTION-NOTE-${application.application_number}.pdf`;
+    return finalizePdfOutput(doc, fileName, options);
   } catch (error) {
     console.error('Error generating Collateral Handover & Collection Note PDF:', error);
     throw new Error('Failed to generate Collateral Handover & Collection Note PDF. Please try again.');

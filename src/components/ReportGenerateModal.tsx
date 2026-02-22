@@ -9,26 +9,21 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Input } from '@/components/ui/input';
+  Input
+} from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { X } from 'lucide-react';
-import type { Report } from '@/data/mockReportsData';
+import type { ReportDefinition } from '@/lib/reports';
 
 interface ReportGenerateModalProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirm: (params: {
     dateRange: { from: string; to: string };
-    format: 'pdf' | 'csv' | 'excel';
+    format: 'pdf';
     filters?: Record<string, any>;
   }) => void | Promise<void>;
-  report: Report;
+  report: ReportDefinition;
   isLoading?: boolean;
 }
 
@@ -39,7 +34,6 @@ export function ReportGenerateModal({
   report,
   isLoading = false,
 }: ReportGenerateModalProps) {
-  const [format, setFormat] = useState<'pdf' | 'csv' | 'excel'>('pdf');
   const [dateFrom, setDateFrom] = useState(
     new Date(new Date().setMonth(new Date().getMonth() - 1)).toISOString().split('T')[0]
   );
@@ -54,7 +48,7 @@ export function ReportGenerateModal({
           from: dateFrom,
           to: dateTo,
         },
-        format,
+        format: 'pdf',
       });
     } catch (error) {
       // Error is handled by the parent component
@@ -64,7 +58,7 @@ export function ReportGenerateModal({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/50 backdrop-blur-sm"
@@ -72,7 +66,7 @@ export function ReportGenerateModal({
       />
 
       {/* Modal */}
-      <Card className="relative z-50 w-full max-w-md mx-4 shadow-lg">
+      <Card className="relative z-50 w-[calc(100vw-1rem)] max-w-md max-h-[95dvh] overflow-hidden shadow-lg sm:max-h-[90vh]">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -96,7 +90,7 @@ export function ReportGenerateModal({
           {/* Date Range */}
           <div className="space-y-2">
             <Label>Date Range</Label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3">
               <div>
                 <Label htmlFor="date-from" className="text-xs text-muted-foreground">
                   From
@@ -127,38 +121,23 @@ export function ReportGenerateModal({
           {/* Export Format */}
           <div className="space-y-2">
             <Label>Export Format</Label>
-            <Select value={format} onValueChange={(value) => setFormat(value as 'pdf' | 'csv' | 'excel')} disabled={isLoading}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {report.export_formats.includes('pdf') && (
-                  <SelectItem value="pdf">PDF</SelectItem>
-                )}
-                {report.export_formats.includes('csv') && (
-                  <SelectItem value="csv">CSV</SelectItem>
-                )}
-                {report.export_formats.includes('excel') && (
-                  <SelectItem value="excel">Excel</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
+            <Input value="PDF" disabled />
           </div>
 
           {/* Actions */}
-          <div className="flex gap-2 pt-4">
+          <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row">
             <Button
               variant="outline"
               onClick={onClose}
               disabled={isLoading}
-              className="flex-1"
+              className="w-full sm:flex-1"
             >
               Cancel
             </Button>
             <Button
               onClick={handleConfirm}
               disabled={isLoading || !dateFrom || !dateTo}
-              className="flex-1"
+              className="w-full sm:flex-1"
             >
               {isLoading ? (
                 <>
@@ -176,4 +155,3 @@ export function ReportGenerateModal({
     document.body
   );
 }
-

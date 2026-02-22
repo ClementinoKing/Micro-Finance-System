@@ -1,7 +1,25 @@
 import { getCurrentUserNetworkAware, supabase } from './supabase';
-import { compressFile, isImageFile, getCompressionStats } from './fileCompression';
+import { compressFile, isImageFile, isPdfFile, getCompressionStats } from './fileCompression';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+
+export interface GenerateSecureUploadLinkPayload {
+  entityType: 'client' | 'application' | 'loan';
+  entityId: string;
+  applicationId?: string | null;
+  documentType: Document['document_type'];
+  description?: string | null;
+  idType?: 'national_id' | 'passport' | 'drivers_license' | null;
+  expiryDate?: string | null;
+  expiresInSeconds?: number;
+}
+
+export interface SecureUploadLinkResponse {
+  linkId: string;
+  url: string;
+  expiresAt: string;
+  expiresInSeconds: number;
+}
 
 export interface Document {
   id: string;
@@ -135,12 +153,14 @@ async function uploadFileToStorage(
     let originalSize = file.size;
     let compressedSize = file.size;
 
-    // Compress file if enabled and it's an image
-    if (compress && isImageFile(file)) {
+    // Compress file if enabled and it's an image or PDF
+    if (compress && (isImageFile(file) || isPdfFile(file))) {
       fileToUpload = await compressFile(file, {
-        maxSizeMB: 1, // Compress images to max 1MB
-        maxWidthOrHeight: 1920, // Max dimension 1920px
+        maxSizeMB: isPdfFile(file) ? 8 : 0.75,
+        maxWidthOrHeight: 1600,
         useWebWorker: true,
+        initialQuality: 0.82,
+        maxIteration: 12,
       });
       compressedSize = fileToUpload.size;
 
@@ -218,6 +238,35 @@ export async function uploadApplicationDocument(
     const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
+    }
+
+    const { data: applicationRow, error: applicationError } = await supabase
+      .from('loan_applications')
+      .select('id, created_by_user_id, deleted_at')
+      .eq('id', applicationId)
+      .maybeSingle();
+
+    if (applicationError || !applicationRow || applicationRow.deleted_at !== null) {
+      return { data: null, error: { message: applicationError?.message || 'Application not found' } };
+    }
+
+    const { data: actorProfile, error: actorError } = await supabase
+      .from('users')
+      .select('role, status, deleted_at')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (actorError || !actorProfile || actorProfile.deleted_at !== null || actorProfile.status !== 'active') {
+      return { data: null, error: { message: actorError?.message || 'Unable to verify uploader role' } };
+    }
+
+    const canUploadForApplication =
+      applicationRow.created_by_user_id === user.id ||
+      actorProfile.role === 'super_admin' ||
+      actorProfile.role === 'admin' ||
+      actorProfile.role === 'head_of_credit';
+    if (!canUploadForApplication) {
+      return { data: null, error: { message: 'Only the creator, super admin, admin, or head of credit can upload application documents' } };
     }
 
     // Generate unique file path
@@ -299,6 +348,85 @@ export async function getDocumentUrl(filePath: string): Promise<string | null> {
     return data.publicUrl || null;
   } catch (error) {
     return null;
+  }
+}
+
+/**
+ * Generate a one-time secure upload link for external document upload.
+ */
+export async function generateSecureDocumentUploadLink(
+  payload: GenerateSecureUploadLinkPayload
+): Promise<{ data: SecureUploadLinkResponse | null; error: any }> {
+  try {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !sessionData.session?.access_token) {
+      return { data: null, error: sessionError ?? { message: 'User session not found' } };
+    }
+
+    const response = await fetch(`${supabaseUrl}/functions/v1/r2-generate-upload-link`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sessionData.session.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result?.url) {
+      return { data: null, error: { message: result?.error || 'Failed to generate secure upload link' } };
+    }
+
+    return {
+      data: {
+        linkId: result.linkId,
+        url: result.url,
+        expiresAt: result.expiresAt,
+        expiresInSeconds: Number(result.expiresInSeconds || 300),
+      },
+      error: null,
+    };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Upload a file to a one-time secure upload link token.
+ */
+export async function uploadViaSecureLink(
+  token: string,
+  file: File
+): Promise<{ data: { success: boolean; documentId?: string } | null; error: any }> {
+  try {
+    let fileToUpload = file;
+    if (isImageFile(file) || isPdfFile(file)) {
+      fileToUpload = await compressFile(file, {
+        maxSizeMB: isPdfFile(file) ? 8 : 0.75,
+        maxWidthOrHeight: 1600,
+        useWebWorker: true,
+        initialQuality: 0.82,
+        maxIteration: 12,
+      });
+    }
+
+    const form = new FormData();
+    form.append('token', token);
+    form.append('file', fileToUpload);
+
+    const response = await fetch(`${supabaseUrl}/functions/v1/r2-public-upload-by-link`, {
+      method: 'POST',
+      body: form,
+    });
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return { data: null, error: { message: result?.error || 'Upload failed' } };
+    }
+
+    return { data: { success: true, documentId: result?.documentId }, error: null };
+  } catch (error) {
+    return { data: null, error };
   }
 }
 

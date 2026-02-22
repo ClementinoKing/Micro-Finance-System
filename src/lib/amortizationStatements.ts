@@ -31,10 +31,27 @@ export interface PublicStatementData {
     total_outstanding: number;
     accrued_penalties: number;
     total_penalties: number;
+    penalties_accrued_total: number;
+    penalties_paid_total: number;
+    penalties_outstanding_total: number;
+    overdue_penalty_count: number;
+    last_penalty_accrual_date: string | null;
     next_payment_date: string | null;
     monthly_payment: number;
     term_months: number;
     interest_rate: number;
+    days_overdue: number;
+  };
+  penalty_info: {
+    penalty_rate: number;
+    contractual_due_date: string | null;
+    grace_period_end: string | null;
+    accrual_history: Array<{
+      accrual_date: string;
+      outstanding_balance: number;
+      penalty_amount: number;
+      days_past_due: number;
+    }>;
   };
   schedule: PublicStatementScheduleRow[];
 }

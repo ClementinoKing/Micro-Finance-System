@@ -372,10 +372,10 @@ export function Header({ onMobileMenuToggle, isMobileMenuOpen = false }: HeaderP
         )}
 
         {/* Right Side Actions - Search, Notifications, User Menu */}
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
           {/* Search Bar */}
-          <div className="relative" ref={searchContainerRef}>
-            <form onSubmit={handleSearch} className="max-w-2xl w-full">
+          <div className="relative w-[42vw] min-w-[130px] sm:w-[260px] lg:w-[420px]" ref={searchContainerRef}>
+            <form onSubmit={handleSearch} className="w-full">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 {isSearching && (
@@ -384,7 +384,7 @@ export function Header({ onMobileMenuToggle, isMobileMenuOpen = false }: HeaderP
                 <Input
                   ref={searchInputRef}
                   type="search"
-                  placeholder="Search clients, loans, applications..."
+                  placeholder="Search..."
                   value={searchQuery}
                   onChange={handleSearchInputChange}
                   onKeyDown={handleKeyDown}

@@ -49,3 +49,6 @@ verify_jwt = false
 
 [functions.daily-loan-evaluation]
 verify_jwt = false
+
+[functions.r2-public-upload-by-link]
+verify_jwt = false

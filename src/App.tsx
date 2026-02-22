@@ -1,4 +1,4 @@
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
 import { Toaster } from 'sonner'
 import { useEffect, useState, lazy, Suspense } from 'react'
 import { DashboardLayout } from './components/layout/DashboardLayout'
@@ -10,6 +10,8 @@ const Login = lazy(() => import('./pages/Login'))
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
 const MfaVerify = lazy(() => import('./pages/MfaVerify'))
 const PublicStatement = lazy(() => import('./pages/PublicStatement'))
+const SecureUpload = lazy(() => import('./pages/SecureUpload'))
+const NetworkError = lazy(() => import('./pages/NetworkError'))
 const NotFound = lazy(() => import('./pages/NotFound'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Applications = lazy(() => import('./pages/Applications'))
@@ -36,9 +38,13 @@ const Reports = lazy(() => import('./pages/Reports'))
 const Documents = lazy(() => import('./pages/Documents'))
 const Communications = lazy(() => import('./pages/Communications'))
 const Notifications = lazy(() => import('./pages/Notifications'))
+const Actions = lazy(() => import('./pages/Actions'))
 
 function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
+  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine))
+  const navigate = useNavigate()
+  const location = useLocation()
 
   useEffect(() => {
     // Force default theme to light on first load (no system theme fallback).
@@ -66,6 +72,42 @@ function App() {
 
     return () => observer.disconnect()
   }, [])
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true)
+    const handleOffline = () => setIsOnline(false)
+
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    const isNetworkErrorPage = location.pathname === '/network-error'
+    const fromState =
+      typeof location.state === 'object' &&
+      location.state !== null &&
+      'from' in location.state &&
+      typeof (location.state as { from?: string }).from === 'string'
+        ? (location.state as { from: string }).from
+        : null
+
+    if (!isOnline && !isNetworkErrorPage) {
+      navigate('/network-error', {
+        replace: true,
+        state: { from: `${location.pathname}${location.search}${location.hash}` },
+      })
+      return
+    }
+
+    if (isOnline && isNetworkErrorPage) {
+      navigate(fromState || '/dashboard', { replace: true })
+    }
+  }, [isOnline, location.pathname, location.search, location.hash, location.state, navigate])
 
   return (
     <>
@@ -114,6 +156,22 @@ function App() {
           element={
             <Suspense fallback={<PageLoader />}>
               <PublicStatement />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/secure-upload/:token"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <SecureUpload />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/network-error"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <NetworkError />
             </Suspense>
           }
         />
@@ -244,6 +302,18 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Products />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/actions"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <Actions />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>

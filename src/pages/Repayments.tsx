@@ -131,6 +131,29 @@ function getPaymentMethodLabel(method: string): string {
   }
 }
 
+function getPaymentStateLabel(state: string | null | undefined): string {
+  return state === 'partial' ? 'Partially Paid' : 'Fully Paid';
+}
+
+function getPaymentStateBadgeColor(state: string | null | undefined): string {
+  return state === 'partial'
+    ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200'
+    : 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+}
+
+function getEffectivePaymentState(repayment: RepaymentWithRelations): 'full' | 'partial' {
+  const isAutoPayroll =
+    repayment.payment_method === 'payroll_deduction' &&
+    repayment.status === 'confirmed' &&
+    (repayment.repayment_number.startsWith('AUTO-') || repayment.schedule?.status === 'paid');
+
+  if (isAutoPayroll) {
+    return 'full';
+  }
+
+  return repayment.payment_state === 'partial' ? 'partial' : 'full';
+}
+
 // Get display name: group name for group loans, client name for individual loans
 function getClientDisplayName(repayment: RepaymentWithRelations): string {
   // Check if it's a group loan (has application with group_name)
@@ -343,6 +366,7 @@ export default function Repayments() {
       'Principal Amount': formatNumber(repayment.principal_amount),
       'Interest Amount': formatNumber(repayment.interest_amount),
       'Penalty Amount': formatNumber(repayment.penalty_amount),
+      'Payment State': getPaymentStateLabel(getEffectivePaymentState(repayment)),
       'Payment Method': getPaymentMethodLabel(repayment.payment_method),
       'Status': getStatusLabel(repayment.status),
       'Receipt Number': repayment.receipt_number || 'N/A',
@@ -404,8 +428,8 @@ export default function Repayments() {
       } else {
         toast.success(
           createdRepayments.length > 1
-            ? `${createdRepayments.length} repayments recorded as pending admin confirmation`
-            : 'Repayment recorded as pending admin confirmation'
+            ? `${createdRepayments.length} repayments recorded as pending confirmation`
+            : 'Repayment recorded as pending confirmation'
         );
       }
 
@@ -445,9 +469,8 @@ export default function Repayments() {
   };
 
   // Handle loan navigation
-  const handleLoanClick = (_loanId: string) => {
-    navigate(`/loans`);
-    // Could scroll to loan or open loan detail modal
+  const handleLoanClick = (loanId: string) => {
+    navigate(`/loans/${loanId}`);
   };
 
   // Reset to first page when filters change
@@ -475,7 +498,7 @@ export default function Repayments() {
             Track and manage loan repayment transactions
           </p>
         </div>
-        <Button onClick={() => setIsFormModalOpen(true)}>
+        <Button onClick={() => setIsFormModalOpen(true)} className="w-full sm:w-auto">
           <Plus className="h-4 w-4 mr-2" />
           Record Repayment
         </Button>
@@ -492,8 +515,8 @@ export default function Repayments() {
       {/* Filters and Actions Bar */}
       <div className="flex flex-col gap-3">
         {/* Filters Row */}
-        <div className="flex flex-wrap items-end gap-3 p-4 bg-muted/30 rounded-lg border">
-          <div className="flex-1 min-w-[200px]">
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-4">
+          <div className="w-full sm:min-w-[200px] sm:flex-1">
             <Input
               placeholder="Search repayments..."
               value={searchQuery}
@@ -502,7 +525,7 @@ export default function Repayments() {
             />
           </div>
           <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as FilterStatus)}>
-            <SelectTrigger className="w-[140px] h-9">
+            <SelectTrigger className="h-9 w-full sm:w-[140px]">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -514,7 +537,7 @@ export default function Repayments() {
             </SelectContent>
           </Select>
           <Select value={paymentMethodFilter} onValueChange={(value) => setPaymentMethodFilter(value as FilterPaymentMethod)}>
-            <SelectTrigger className="w-[160px] h-9">
+            <SelectTrigger className="h-9 w-full sm:w-[160px]">
               <SelectValue placeholder="Payment Method" />
             </SelectTrigger>
             <SelectContent>
@@ -531,7 +554,7 @@ export default function Repayments() {
               <X className="h-4 w-4" />
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={handleExport} className="h-9">
+          <Button variant="outline" size="sm" onClick={handleExport} className="h-9 w-full sm:w-auto">
             <Download className="h-4 w-4 mr-2" />
             Export
           </Button>
@@ -547,7 +570,7 @@ export default function Repayments() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border">
+          <div className="rounded-md border overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -597,6 +620,7 @@ export default function Repayments() {
                       <ArrowUpDown className="h-4 w-4" />
                     </div>
                   </TableHead>
+                  <TableHead>Payment State</TableHead>
                   <TableHead
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => handleSort('status')}
@@ -612,7 +636,7 @@ export default function Repayments() {
               <TableBody>
                 {paginatedRepayments.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                       No repayments found
                     </TableCell>
                   </TableRow>
@@ -668,6 +692,16 @@ export default function Repayments() {
                             <span
                               className={cn(
                                 'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                                getPaymentStateBadgeColor(getEffectivePaymentState(repayment))
+                              )}
+                            >
+                              {getPaymentStateLabel(getEffectivePaymentState(repayment))}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <span
+                              className={cn(
+                                'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
                                 getStatusBadgeColor(repayment.status)
                               )}
                             >
@@ -676,7 +710,7 @@ export default function Repayments() {
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center justify-end gap-2">
-                              {userProfile?.role === 'admin' && repayment.status === 'pending' && (
+                              {(userProfile?.role === 'super_admin' || userProfile?.role === 'admin') && repayment.status === 'pending' && (
                                 <Button
                                   variant="ghost"
                                   size="icon"
@@ -700,7 +734,7 @@ export default function Repayments() {
                         </TableRow>
                         {isExpanded && (
                           <TableRow className="bg-muted/25">
-                            <TableCell colSpan={8}>
+                            <TableCell colSpan={9}>
                               <div className="grid gap-4 p-3 sm:grid-cols-2 lg:grid-cols-4">
                                 <div>
                                   <p className="text-xs text-muted-foreground">Principal</p>
@@ -717,8 +751,16 @@ export default function Repayments() {
                                   </p>
                                 </div>
                                 <div>
+                                  <p className="text-xs text-muted-foreground">Received Amount</p>
+                                  <p className="font-medium">{formatNumber(repayment.received_amount ?? repayment.amount)}</p>
+                                </div>
+                                <div>
                                   <p className="text-xs text-muted-foreground">Payment Method</p>
                                   <p className="font-medium">{getPaymentMethodLabel(repayment.payment_method)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Payment State</p>
+                                  <p className="font-medium">{getPaymentStateLabel(getEffectivePaymentState(repayment))}</p>
                                 </div>
                                 <div>
                                   <p className="text-xs text-muted-foreground">Recorded By</p>
@@ -762,8 +804,8 @@ export default function Repayments() {
 
       {/* Repayment Detail Modal - Placeholder for future implementation */}
       {isDetailModalOpen && viewingRepayment && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <Card className="w-full max-w-2xl max-h-[90vh] overflow-y-auto m-4">
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4">
+          <Card className="w-[calc(100vw-1rem)] max-w-2xl max-h-[95dvh] overflow-y-auto sm:max-h-[90vh]">
             <CardHeader>
               <CardTitle>Repayment Details</CardTitle>
               <CardDescription>{viewingRepayment.repayment_number}</CardDescription>
@@ -789,7 +831,11 @@ export default function Repayments() {
                   <p className="text-sm font-medium text-muted-foreground">Amount</p>
                   <p className="text-base">{formatCurrency(viewingRepayment.amount)}</p>
                 </div>
-                <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Received Amount</p>
+                  <p className="text-base">{formatCurrency(viewingRepayment.received_amount ?? viewingRepayment.amount)}</p>
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Principal</p>
                     <p className="text-base">{formatCurrency(viewingRepayment.principal_amount)}</p>
@@ -806,6 +852,10 @@ export default function Repayments() {
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">Payment Method</p>
                   <p className="text-base">{getPaymentMethodLabel(viewingRepayment.payment_method)}</p>
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Payment State</p>
+                  <p className="text-base">{getPaymentStateLabel(getEffectivePaymentState(viewingRepayment))}</p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">Status</p>
@@ -850,8 +900,8 @@ export default function Repayments() {
                 )}
               </div>
             </CardContent>
-            <div className="flex justify-end gap-2 p-6 border-t">
-              <Button variant="outline" onClick={() => setIsDetailModalOpen(false)}>
+            <div className="flex flex-col-reverse gap-2 border-t p-4 sm:flex-row sm:justify-end sm:p-6">
+              <Button variant="outline" onClick={() => setIsDetailModalOpen(false)} className="w-full sm:w-auto">
                 Close
               </Button>
             </div>

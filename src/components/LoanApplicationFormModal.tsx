@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -18,8 +19,9 @@ import {
 } from '@/components/ui/select';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
-import { X, Search } from 'lucide-react';
+import { X, Search, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { supabase } from '@/lib/supabase';
 import type {
   LoanApplication,
   CreateLoanApplicationData,
@@ -54,16 +56,23 @@ interface LoanApplicationFormModalProps {
   isLoading?: boolean;
 }
 
-type StepType = 'product' | 'client' | 'amount' | 'collateral' | 'details' | 'review';
+type StepType = 'product' | 'group_name' | 'client' | 'amount' | 'collateral' | 'details' | 'review';
 
 const STEPS: { id: StepType; label: string }[] = [
   { id: 'product', label: 'Product Selection' },
+  { id: 'group_name', label: 'Group Name' },
   { id: 'client', label: 'Client Selection' },
   { id: 'amount', label: 'Amount & Terms' },
   { id: 'collateral', label: 'Collateral' },
   { id: 'details', label: 'Additional Details' },
   { id: 'review', label: 'Review & Submit' },
 ];
+
+const DEFAULT_PROCESSING_FEE_RATE = 5;
+
+function calculateProcessingFee(amount: number, ratePercent: number): number {
+  return Math.round((Math.max(0, amount) * Math.max(0, ratePercent)) * 100) / 10000;
+}
 
 export function LoanApplicationFormModal({
   isOpen,
@@ -76,10 +85,12 @@ export function LoanApplicationFormModal({
   const [currentStep, setCurrentStep] = useState<number>(0);
   const [clients, setClients] = useState<Client[]>([]);
   const [products, setProducts] = useState<LoanProduct[]>([]);
+  const [activeLoanCounts, setActiveLoanCounts] = useState<Record<string, number>>({});
   const [clientSearchQuery, setClientSearchQuery] = useState<string>('');
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<LoanProduct | null>(null);
   const [amountDisplay, setAmountDisplay] = useState<string>('');
+  const [processingFeeRate, setProcessingFeeRate] = useState<number>(DEFAULT_PROCESSING_FEE_RATE);
   
   // Group loan members (for group loans only)
   interface GroupMember {
@@ -131,22 +142,35 @@ export function LoanApplicationFormModal({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const visibleSteps: { id: StepType; label: string }[] =
-    selectedProduct?.requires_collateral
-      ? STEPS
-      : STEPS.filter((step) => step.id !== 'collateral');
+  const visibleSteps: { id: StepType; label: string }[] = STEPS
+    .filter((step) => {
+      if (step.id === 'group_name' && !selectedProduct?.requires_group) return false;
+      if (step.id === 'collateral' && !selectedProduct?.requires_collateral) return false;
+      return true;
+    })
+    .map((step) => {
+      if (step.id === 'client' && selectedProduct?.requires_group) {
+        return { ...step, label: 'Select Members' };
+      }
+      return step;
+    });
 
   // Load clients and products
   useEffect(() => {
     if (isOpen) {
       loadClients();
       loadProducts();
+      loadActiveLoanCounts();
     }
   }, [isOpen]);
 
   // Load form data when editing
   useEffect(() => {
-    if (isOpen && application) {
+      if (isOpen && application) {
+      const derivedRate = application.amount > 0
+        ? (application.processing_fee / application.amount) * 100
+        : (application.product?.processing_fee ?? DEFAULT_PROCESSING_FEE_RATE);
+      setProcessingFeeRate(Number.isFinite(derivedRate) ? derivedRate : DEFAULT_PROCESSING_FEE_RATE);
       setFormData({
         client_id: application.client_id,
         product_id: application.product_id,
@@ -240,6 +264,7 @@ export function LoanApplicationFormModal({
         repayment_end_date: null,
       });
       setAmountDisplay('');
+      setProcessingFeeRate(DEFAULT_PROCESSING_FEE_RATE);
       setSelectedClient(null);
       setSelectedProduct(null);
       setClientSearchQuery('');
@@ -295,6 +320,71 @@ export function LoanApplicationFormModal({
     if (data) {
       setClients(data);
     }
+  };
+
+  const loadActiveLoanCounts = async () => {
+    const { data: activeLoans } = await supabase
+      .from('loans')
+      .select('id,client_id,application_id')
+      .is('deleted_at', null)
+      .in('status', ['active', 'grace_period', 'penalized']);
+
+    if (!activeLoans) return;
+
+    const { data: clientIdentityRows } = await supabase
+      .from('clients')
+      .select('id,id_number')
+      .is('deleted_at', null);
+
+    const { data: memberRows } = await supabase
+      .from('group_members')
+      .select('application_id,national_id');
+
+    const normalizeId = (value: string | null | undefined): string => (value || '').replace(/\s+/g, '').toUpperCase();
+
+    const clientIdByNationalId = new Map<string, string>();
+    (clientIdentityRows || []).forEach((row: { id: string; id_number: string | null }) => {
+      const normalized = normalizeId(row.id_number);
+      if (!normalized) return;
+      clientIdByNationalId.set(normalized, row.id);
+    });
+
+    const membersByApplication = new Map<string, Set<string>>();
+    (memberRows || []).forEach((row: { national_id: string | null; application_id: string | null }) => {
+      if (!row.national_id || !row.application_id) return;
+      const mappedClientId = clientIdByNationalId.get(normalizeId(row.national_id));
+      if (!mappedClientId) return;
+      const existing = membersByApplication.get(row.application_id) || new Set<string>();
+      existing.add(mappedClientId);
+      membersByApplication.set(row.application_id, existing);
+    });
+
+    const loansByClient = new Map<string, Set<string>>();
+    activeLoans.forEach((loan: { id: string; client_id: string | null; application_id: string | null }) => {
+      if (loan.client_id) {
+        const direct = loansByClient.get(loan.client_id) || new Set<string>();
+        direct.add(loan.id);
+        loansByClient.set(loan.client_id, direct);
+      }
+
+      if (loan.application_id) {
+        const groupMembersForLoan = membersByApplication.get(loan.application_id);
+        if (groupMembersForLoan) {
+          groupMembersForLoan.forEach((memberClientId) => {
+            const memberSet = loansByClient.get(memberClientId) || new Set<string>();
+            memberSet.add(loan.id);
+            loansByClient.set(memberClientId, memberSet);
+          });
+        }
+      }
+    });
+
+    const counts: Record<string, number> = {};
+    loansByClient.forEach((loanIds, clientId) => {
+      counts[clientId] = loanIds.size;
+    });
+
+    setActiveLoanCounts(counts);
   };
 
   const loadProducts = async () => {
@@ -371,24 +461,28 @@ export function LoanApplicationFormModal({
 
   // Calculate loan terms when product, amount, or term changes
   useEffect(() => {
-    if (selectedProduct && formData.amount > 0 && formData.term > 0) {
+    if (selectedProduct && formData.term > 0) {
+      const groupAmount = groupMembers.reduce((sum, member) => sum + member.amount, 0);
+      const effectiveAmount = selectedProduct.requires_group && groupMembers.length > 0
+        ? groupAmount
+        : formData.amount;
       const terms = calculateLoanTerms(
-        formData.amount,
+        effectiveAmount,
         formData.term,
         selectedProduct.interest_rate,
-        selectedProduct.processing_fee,
+        processingFeeRate,
         selectedProduct.interest_method
       );
       setFormData((prev) => ({
         ...prev,
         interest_rate: selectedProduct.interest_rate,
-        processing_fee: selectedProduct.processing_fee,
+        processing_fee: calculateProcessingFee(effectiveAmount, processingFeeRate),
         monthly_payment: terms.monthly_payment,
         total_interest: terms.total_interest,
         total_amount: terms.total_amount,
       }));
     }
-  }, [selectedProduct, formData.amount, formData.term]);
+  }, [selectedProduct, formData.amount, formData.term, groupMembers, processingFeeRate]);
 
   const validateStep = (step: number): boolean => {
     const newErrors: Record<string, string> = {};
@@ -397,6 +491,10 @@ export function LoanApplicationFormModal({
     if (stepId === 'product') {
       if (!formData.product_id) {
         newErrors.product_id = 'Please select a loan product';
+      }
+    } else if (stepId === 'group_name') {
+      if (!formData.group_name || !formData.group_name.trim()) {
+        newErrors.group_name = 'Group name is required for group loans';
       }
     } else if (stepId === 'client') {
       if (selectedProduct?.requires_group) {
@@ -427,6 +525,9 @@ export function LoanApplicationFormModal({
         }
       }
     } else if (stepId === 'amount') {
+      if (processingFeeRate < 0 || processingFeeRate > 100) {
+        newErrors.processing_fee = 'Processing fee rate must be between 0 and 100';
+      }
       // For group loans, amounts are validated in the client step
       // Only validate amount for non-group loans
       if (!selectedProduct?.requires_group) {
@@ -478,12 +579,6 @@ export function LoanApplicationFormModal({
     } else if (stepId === 'details') {
       // Validate based on product requirements
       if (selectedProduct) {
-        if (selectedProduct.requires_group) {
-          // Group loan: validate group_name is required
-          if (!formData.group_name || !formData.group_name.trim()) {
-            newErrors.group_name = 'Group name is required for group loans';
-          }
-        }
         if (selectedProduct.requires_employee_number && !formData.employee_number) {
           newErrors.employee_number = 'Employee number is required for this product';
         }
@@ -578,7 +673,7 @@ export function LoanApplicationFormModal({
             totalGroupAmount,
             formData.term,
             selectedProduct.interest_rate,
-            selectedProduct.processing_fee,
+            processingFeeRate,
             selectedProduct.interest_method
           );
           
@@ -596,7 +691,7 @@ export function LoanApplicationFormModal({
             amount: totalGroupAmount,
             term: formData.term,
             interest_rate: selectedProduct.interest_rate,
-            processing_fee: selectedProduct.processing_fee,
+            processing_fee: calculateProcessingFee(totalGroupAmount, processingFeeRate),
             monthly_payment: terms.monthly_payment,
             total_interest: terms.total_interest,
             total_amount: terms.total_amount,
@@ -689,15 +784,6 @@ export function LoanApplicationFormModal({
     .map((member) => `${member.client.first_name} ${member.client.last_name}`)
     .join(', ');
 
-  const stepHints: Record<StepType, string> = {
-    product: 'Choose the best-fit product and review its constraints before proceeding.',
-    client: 'Select the borrower profile or build the group members list for group lending.',
-    amount: 'Set amount and term to calculate repayment projections instantly.',
-    collateral: 'Capture all pledged assets and verify required thresholds.',
-    details: 'Complete required compliance and repayment-related details.',
-    review: 'Validate all information before creating the application record.',
-  };
-
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget && !isLoading) {
       onClose();
@@ -706,11 +792,10 @@ export function LoanApplicationFormModal({
 
   const modalContent = (
     <div
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50 overflow-hidden p-3 sm:p-4"
-      style={{ margin: 0, padding: 0, position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-start justify-center bg-black/50 overflow-hidden p-2 sm:items-center sm:p-4"
       onClick={handleBackdropClick}
     >
-      <Card className="w-full max-w-6xl h-[calc(100dvh-1.5rem)] sm:h-[92vh] overflow-hidden grid grid-rows-[auto_minmax(0,1fr)]" onClick={(e) => e.stopPropagation()}>
+      <Card className="w-[calc(100vw-1rem)] max-w-6xl h-[calc(100dvh-1rem)] sm:h-[92vh] overflow-hidden grid grid-rows-[auto_minmax(0,1fr)]" onClick={(e) => e.stopPropagation()}>
         <CardHeader className="border-b bg-muted/20">
           <div className="flex items-center justify-between">
             <div>
@@ -766,12 +851,6 @@ export function LoanApplicationFormModal({
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5">
               <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
                 <div className="space-y-4">
-                  <Card className="border-dashed">
-                    <CardContent className="pt-6 pb-5">
-                      <p className="text-sm text-muted-foreground">{stepHints[activeStepId]}</p>
-                    </CardContent>
-                  </Card>
-
             {/* Step 1: Product Selection */}
             {activeStepId === 'product' && (
               <FieldGroup>
@@ -786,7 +865,7 @@ export function LoanApplicationFormModal({
                         ...formData,
                         product_id: value,
                         interest_rate: product?.interest_rate || 0,
-                        processing_fee: product?.processing_fee || 0,
+                        processing_fee: 0,
                         // Reset amount and term when product changes
                         amount: 0,
                         term: 0,
@@ -795,6 +874,7 @@ export function LoanApplicationFormModal({
                         total_amount: 0,
                       });
                       setAmountDisplay('');
+                      setProcessingFeeRate(product?.processing_fee ?? DEFAULT_PROCESSING_FEE_RATE);
                       setErrors({ ...errors, product_id: '' });
                     }}
                     disabled={isLoading}
@@ -817,7 +897,7 @@ export function LoanApplicationFormModal({
                     <div className="mt-2 p-3 bg-muted rounded-md text-sm space-y-1">
                       <div><strong>Type:</strong> {selectedProduct.type}</div>
                       <div><strong>Interest Rate:</strong> {selectedProduct.interest_rate}%</div>
-                      <div><strong>Processing Fee:</strong> {selectedProduct.processing_fee.toLocaleString()}</div>
+                      <div><strong>Processing Fee Rate:</strong> {processingFeeRate}%</div>
                       <div>
                         <strong>Amount Range:</strong> {selectedProduct.min_amount.toLocaleString()} - {selectedProduct.max_amount.toLocaleString()}
                       </div>
@@ -867,72 +947,103 @@ export function LoanApplicationFormModal({
               </FieldGroup>
             )}
 
-            {/* Step 2: Client Selection */}
+            {/* Step 2: Group Name (group loans only) */}
+            {activeStepId === 'group_name' && (
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="group_name">
+                    Group Name *
+                  </FieldLabel>
+                  <Input
+                    id="group_name"
+                    type="text"
+                    value={formData.group_name || ''}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        group_name: e.target.value,
+                      })
+                    }
+                    placeholder="Enter group loan name"
+                    disabled={isLoading}
+                    className={cn(errors.group_name && 'border-destructive')}
+                  />
+                  {errors.group_name && (
+                    <p className="text-sm text-destructive">{errors.group_name}</p>
+                  )}
+                </Field>
+              </FieldGroup>
+            )}
+
+            {/* Step 3: Client Selection */}
             {activeStepId === 'client' && (
               <FieldGroup>
                 {selectedProduct?.requires_group ? (
                   // Group Loan: Multiple Clients
                   <div className="space-y-4">
-                    <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-sm text-blue-800">
-                      <strong>Group Loan:</strong> Add {selectedProduct.min_group_size || 0} - {selectedProduct.max_group_size || 0} members. Each member will have their own loan.
-                    </div>
-
                     {/* Existing Group Members */}
                     {groupMembers.length > 0 && (
                       <div className="space-y-3">
                         <FieldLabel>Group Members ({groupMembers.length})</FieldLabel>
-                        {groupMembers.map((member, index) => (
-                          <div key={member.id} className="p-4 border rounded-md bg-muted/50">
-                            <div className="flex items-start justify-between mb-2">
-                              <div className="flex-1">
-                                <div className="font-medium">
-                                  {member.client.first_name} {member.client.last_name}
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                          {groupMembers.map((member, index) => (
+                            <div key={member.id} className="p-3 border rounded-md bg-muted/40">
+                              <div className="flex items-start justify-between gap-2 mb-2">
+                                <div className="min-w-0">
+                                  <div className="font-medium truncate">
+                                    {member.client.first_name} {member.client.last_name}
+                                  </div>
+                                  <div className="text-xs text-muted-foreground truncate">
+                                    {member.client.email}
+                                  </div>
+                                  {(activeLoanCounts[member.client.id] || 0) > 0 && (
+                                    <span className="mt-1 inline-flex items-center rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 whitespace-nowrap">
+                                      {activeLoanCounts[member.client.id]} active loan{activeLoanCounts[member.client.id] > 1 ? 's' : ''}
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="text-sm text-muted-foreground">
-                                  {member.client.email} • {member.client.main_phone}
-                                </div>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => removeClientFromGroup(member.id)}
+                                  className="h-7 w-7 text-destructive hover:text-destructive"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
                               </div>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => removeClientFromGroup(member.id)}
-                                className="text-destructive hover:text-destructive"
-                              >
-                                <X className="h-4 w-4" />
-                              </Button>
+                              <Field>
+                                <FieldLabel htmlFor={`group_member_${index}_amount`} className="text-xs">
+                                  Amount *
+                                </FieldLabel>
+                                <Input
+                                  id={`group_member_${index}_amount`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={member.amountDisplay}
+                                  onChange={(e) => updateGroupMemberAmount(member.id, e.target.value)}
+                                  onBlur={() => {
+                                    if (member.amount > 0) {
+                                      updateGroupMemberAmount(member.id, member.amount.toString());
+                                    }
+                                  }}
+                                  placeholder="0"
+                                  className={cn('h-9', errors[`group_member_${index}_amount`] && 'border-destructive')}
+                                />
+                                {errors[`group_member_${index}_amount`] && (
+                                  <p className="text-xs text-destructive">{errors[`group_member_${index}_amount`]}</p>
+                                )}
+                              </Field>
                             </div>
-                            <Field>
-                              <FieldLabel htmlFor={`group_member_${index}_amount`}>
-                                Loan Amount for {member.client.first_name} *
-                              </FieldLabel>
-                              <Input
-                                id={`group_member_${index}_amount`}
-                                type="text"
-                                inputMode="numeric"
-                                value={member.amountDisplay}
-                                onChange={(e) => updateGroupMemberAmount(member.id, e.target.value)}
-                                onBlur={() => {
-                                  if (member.amount > 0) {
-                                    updateGroupMemberAmount(member.id, member.amount.toString());
-                                  }
-                                }}
-                                placeholder="0"
-                                className={cn(errors[`group_member_${index}_amount`] && 'border-destructive')}
-                              />
-                              {errors[`group_member_${index}_amount`] && (
-                                <p className="text-sm text-destructive">{errors[`group_member_${index}_amount`]}</p>
-                              )}
-                            </Field>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
                     )}
 
                     {/* Add New Member */}
                     <div className="border-t pt-4 space-y-3">
                       <Field>
-                        <FieldLabel htmlFor="group_client_search">Filter Clients to Add (Optional)</FieldLabel>
+                        <FieldLabel htmlFor="group_client_search">Search Client</FieldLabel>
                         <div className="relative">
                           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                           <Input
@@ -960,13 +1071,18 @@ export function LoanApplicationFormModal({
                                 onClick={() => addClientToGroup(client)}
                                 className="w-full text-left px-3 py-2 hover:bg-muted transition-colors border-b last:border-b-0 min-h-[44px]"
                               >
-                                <div className="flex items-center justify-between gap-3 text-sm leading-tight">
-                                  <span className="font-medium truncate">
+                                <div className="flex items-center gap-3 text-sm leading-tight">
+                                  <span className="w-[32%] font-medium truncate">
                                     {client.first_name} {client.last_name}
                                   </span>
-                                  <span className="text-xs text-muted-foreground text-right truncate">
+                                  <span className="flex-1 text-xs text-muted-foreground truncate">
                                     {client.email}
                                   </span>
+                                  {(activeLoanCounts[client.id] || 0) > 0 && (
+                                    <span className="ml-auto inline-flex items-center rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 whitespace-nowrap">
+                                      {activeLoanCounts[client.id]} active loan{activeLoanCounts[client.id] > 1 ? 's' : ''}
+                                    </span>
+                                  )}
                                 </div>
                               </button>
                             ))
@@ -983,7 +1099,7 @@ export function LoanApplicationFormModal({
                   // Single Client Selection
                   <div className="space-y-3">
                     <Field>
-                      <FieldLabel htmlFor="client_search">Filter Clients (Optional)</FieldLabel>
+                      <FieldLabel htmlFor="client_search">Search Client</FieldLabel>
                       <div className="relative">
                         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                         <Input
@@ -1024,13 +1140,18 @@ export function LoanApplicationFormModal({
                                 selectedClient?.id === client.id && 'bg-primary/10 border-primary'
                               )}
                             >
-                              <div className="flex items-center justify-between gap-3 text-sm leading-tight">
-                                <span className="font-medium truncate">
+                              <div className="flex items-center gap-3 text-sm leading-tight">
+                                <span className="w-[32%] font-medium truncate">
                                   {client.first_name} {client.last_name}
                                 </span>
-                                <span className="text-xs text-muted-foreground text-right truncate">
+                                <span className="flex-1 text-xs text-muted-foreground truncate">
                                   {client.email}
                                 </span>
+                                {(activeLoanCounts[client.id] || 0) > 0 && (
+                                  <span className="ml-auto inline-flex items-center rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 whitespace-nowrap">
+                                    {activeLoanCounts[client.id]} active loan{activeLoanCounts[client.id] > 1 ? 's' : ''}
+                                  </span>
+                                )}
                               </div>
                             </button>
                           ))
@@ -1097,7 +1218,7 @@ export function LoanApplicationFormModal({
                   </Field>
                 ) : (
                   // Single loan: show amount and term
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                     <Field>
                       <FieldLabel htmlFor="amount">Loan Amount *</FieldLabel>
                     <Input
@@ -1171,11 +1292,10 @@ export function LoanApplicationFormModal({
                   </Field>
                   </div>
                 )}
-
                 {!selectedProduct?.requires_group && formData.monthly_payment > 0 && (
                   <div className="mt-4 p-4 bg-primary/5 rounded-md">
                     <h4 className="font-medium mb-2">Loan Summary</h4>
-                    <div className="grid grid-cols-2 gap-2 text-sm">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-2 text-sm">
                       <div>Monthly Payment:</div>
                       <div className="font-medium">{formData.monthly_payment.toLocaleString()}</div>
                       <div>Total Interest:</div>
@@ -1189,19 +1309,24 @@ export function LoanApplicationFormModal({
                 {selectedProduct?.requires_group && groupMembers.length > 0 && (
                   <div className="mt-4 p-4 bg-primary/5 rounded-md">
                     <h4 className="font-medium mb-2">Group Loan Summary</h4>
-                    <div className="space-y-2 text-sm">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-sm">
                       {groupMembers.map((member) => {
                         const terms = calculateLoanTerms(
                           member.amount,
                           formData.term,
                           selectedProduct.interest_rate,
-                          selectedProduct.processing_fee,
+                          processingFeeRate,
                           selectedProduct.interest_method
                         );
                         return (
-                          <div key={member.id} className="border-b pb-2 last:border-b-0">
-                            <div className="font-medium">{member.client.first_name} {member.client.last_name}</div>
-                            <div className="grid grid-cols-2 gap-2 mt-1 text-xs">
+                          <div key={member.id} className="rounded-md border bg-background/70 p-3">
+                            <div className="font-medium truncate">{member.client.first_name} {member.client.last_name}</div>
+                            {(activeLoanCounts[member.client.id] || 0) > 0 && (
+                              <span className="mt-1 inline-flex items-center rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 whitespace-nowrap">
+                                {activeLoanCounts[member.client.id]} active loan{activeLoanCounts[member.client.id] > 1 ? 's' : ''}
+                              </span>
+                            )}
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-2 mt-2 text-xs">
                               <div>Amount:</div>
                               <div>{member.amount.toLocaleString()}</div>
                               <div>Monthly Payment:</div>
@@ -1231,8 +1356,8 @@ export function LoanApplicationFormModal({
             {/* Step 5: Additional Details - Conditional based on product */}
             {activeStepId === 'details' && (
               <FieldGroup>
-                {/* Employee Number - Required if product requires it */}
-                {(selectedProduct?.requires_employee_number || formData.employee_number) && (
+                {/* Employee Number - only when required by selected product */}
+                {selectedProduct?.requires_employee_number && (
                   <Field>
                     <FieldLabel htmlFor="employee_number">
                       Employee Number {selectedProduct?.requires_employee_number && '*'}
@@ -1252,49 +1377,8 @@ export function LoanApplicationFormModal({
                   </Field>
                 )}
 
-                {/* National ID - Auto-filled from client(s) */}
-                {selectedProduct?.requires_group ? (
-                  // Group loan: show array of national IDs
-                  <Field>
-                    <FieldLabel>National IDs (from group members)</FieldLabel>
-                    <div className="space-y-2">
-                      {groupMembers.map((member) => (
-                        <div key={member.id} className="p-3 border rounded-md bg-muted/50">
-                          <div className="text-sm font-medium mb-1">
-                            {member.client.first_name} {member.client.last_name}
-                          </div>
-                          <Input
-                            value={member.client.id_number || 'Not provided'}
-                            disabled
-                            className="bg-background"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </Field>
-                ) : (
-                  // Single loan: show single national ID (auto-filled)
-                  <Field>
-                    <FieldLabel htmlFor="national_id">National ID</FieldLabel>
-                    <Input
-                      id="national_id"
-                      value={formData.national_id || ''}
-                      onChange={(e) =>
-                        setFormData({ ...formData, national_id: e.target.value || null })
-                      }
-                      disabled={isLoading}
-                      placeholder={selectedClient?.id_number ? selectedClient.id_number : 'Auto-filled from client'}
-                    />
-                    {selectedClient?.id_number && (
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Auto-filled from client record
-                      </p>
-                    )}
-                  </Field>
-                )}
-
-                {/* PSM Verification - Required if product requires it */}
-                {(selectedProduct?.requires_psm_verification || formData.psm_verified !== null) && (
+                {/* PSM Verification - only when required by selected product */}
+                {selectedProduct?.requires_psm_verification && (
                   <Field>
                     <div className="flex items-center space-x-2">
                       <Checkbox
@@ -1334,70 +1418,8 @@ export function LoanApplicationFormModal({
                   </Field>
                 )}
 
-                {/* Payroll Deduction - Not available for group loans */}
-                {!selectedProduct?.requires_group && (
-                  <Field>
-                    <div className="flex items-center space-x-2">
-                      <Checkbox
-                        id="payroll_deduction"
-                        checked={formData.payroll_deduction === true}
-                        onCheckedChange={(checked) =>
-                          setFormData({ ...formData, payroll_deduction: checked ? true : null })
-                        }
-                        disabled={isLoading}
-                      />
-                      <FieldLabel htmlFor="payroll_deduction" className="cursor-pointer">
-                        Payroll Deduction
-                      </FieldLabel>
-                    </div>
-                  </Field>
-                )}
-
-                {/* Employer ID - Show if payroll deduction is checked */}
-                {formData.payroll_deduction && (
-                  <Field>
-                    <FieldLabel htmlFor="employer_id">Employer ID</FieldLabel>
-                    <Input
-                      id="employer_id"
-                      value={formData.employer_id || ''}
-                      onChange={(e) =>
-                        setFormData({ ...formData, employer_id: e.target.value || null })
-                      }
-                      disabled={isLoading}
-                    />
-                  </Field>
-                )}
-
-                {/* Collateral fields removed - now handled in dedicated collateral step */}
-
-                {/* Group Name - Required for group loans */}
-                {selectedProduct?.requires_group && (
-                  <Field>
-                    <FieldLabel htmlFor="group_name">
-                      Group Name *
-                    </FieldLabel>
-                    <Input
-                      id="group_name"
-                      type="text"
-                      value={formData.group_name || ''}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          group_name: e.target.value,
-                        })
-                      }
-                      placeholder="Enter group loan name"
-                      disabled={isLoading}
-                      className={cn(errors.group_name && 'border-destructive')}
-                    />
-                    {errors.group_name && (
-                      <p className="text-sm text-destructive">{errors.group_name}</p>
-                    )}
-                  </Field>
-                )}
-
                 {/* Group Deposit - Required if product requires deposit */}
-                {(selectedProduct?.requires_deposit || formData.group_deposit) && (
+                {selectedProduct?.requires_deposit && (
                   <Field>
                     <FieldLabel htmlFor="group_deposit">
                       Deposit Amount {selectedProduct?.requires_deposit && '*'}
@@ -1463,26 +1485,15 @@ export function LoanApplicationFormModal({
                 {/* Notes - Always available */}
                 <Field>
                   <FieldLabel htmlFor="notes">Notes</FieldLabel>
-                  <Input
+                  <Textarea
                     id="notes"
                     value={formData.notes || ''}
                     onChange={(e) =>
                       setFormData({ ...formData, notes: e.target.value || null })
                     }
                     disabled={isLoading}
-                  />
-                </Field>
-
-                {/* Internal Notes - Always available */}
-                <Field>
-                  <FieldLabel htmlFor="internal_notes">Internal Notes</FieldLabel>
-                  <Input
-                    id="internal_notes"
-                    value={formData.internal_notes || ''}
-                    onChange={(e) =>
-                      setFormData({ ...formData, internal_notes: e.target.value || null })
-                    }
-                    disabled={isLoading}
+                    rows={4}
+                    placeholder="Enter notes"
                   />
                 </Field>
 
@@ -1505,14 +1516,19 @@ export function LoanApplicationFormModal({
                               member.amount,
                               formData.term,
                               selectedProduct.interest_rate,
-                              selectedProduct.processing_fee,
+                              processingFeeRate,
                               selectedProduct.interest_method
                             );
                             return (
                               <div key={member.id} className="border-b pb-2 last:border-b-0">
                                 <div><strong>{member.client.first_name} {member.client.last_name}</strong></div>
                                 <div className="text-muted-foreground">{member.client.email} • {member.client.main_phone}</div>
-                                <div className="mt-1 grid grid-cols-2 gap-2">
+                                {(activeLoanCounts[member.client.id] || 0) > 0 && (
+                                  <span className="mt-1 inline-flex items-center rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 whitespace-nowrap">
+                                    {activeLoanCounts[member.client.id]} active loan{activeLoanCounts[member.client.id] > 1 ? 's' : ''}
+                                  </span>
+                                )}
+                                <div className="mt-1 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-2">
                                   <div>Loan Amount:</div>
                                   <div>{member.amount.toLocaleString()}</div>
                                   <div>Monthly Payment:</div>
@@ -1569,7 +1585,7 @@ export function LoanApplicationFormModal({
                           <strong>Interest Rate:</strong> {formData.interest_rate}%
                         </div>
                         <div>
-                          <strong>Processing Fee:</strong> {formData.processing_fee.toLocaleString()}
+                          <strong>Processing Fee:</strong> {formData.processing_fee.toLocaleString()} ({processingFeeRate}%)
                         </div>
                         <div>
                           <strong>Monthly Payment:</strong> {formData.monthly_payment.toLocaleString()}
@@ -1733,6 +1749,11 @@ export function LoanApplicationFormModal({
                       <CardDescription>Live summary as you fill the form</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-3 text-sm">
+                      {selectedProduct?.requires_group && (
+                        <div className="p-2.5 rounded-md border border-blue-200 bg-blue-50 text-blue-800 text-xs">
+                          <strong>Group Loan:</strong> Add {selectedProduct.min_group_size || 0} - {selectedProduct.max_group_size || 0} members. Each member will have their own loan.
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-muted-foreground">Product</span>
                         <span className="font-medium text-right">{selectedProduct?.name || '-'}</span>
@@ -1759,6 +1780,19 @@ export function LoanApplicationFormModal({
                         <span className="text-muted-foreground">Collateral Items</span>
                         <span className="font-medium">{collaterals.length}</span>
                       </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Processing Fee</span>
+                          <span className="font-medium">
+                            {formData.processing_fee > 0 ? formData.processing_fee.toLocaleString() : '-'}
+                          </span>
+                        </div>
+                        {effectiveLoanAmount > 0 && formData.processing_fee > 0 && (
+                          <div className="text-xs text-muted-foreground">
+                            {processingFeeRate.toFixed(2)}% x {effectiveLoanAmount.toLocaleString()} = {formData.processing_fee.toLocaleString()}
+                          </div>
+                        )}
+                      </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-muted-foreground">Monthly Payment</span>
                         <span className="font-medium">{formData.monthly_payment > 0 ? formData.monthly_payment.toLocaleString() : '-'}</span>
@@ -1777,30 +1811,32 @@ export function LoanApplicationFormModal({
               </div>
             </div>
 
-            <div className="shrink-0 flex justify-between gap-2 px-6 py-4 border-t bg-background">
-              <div className="flex gap-2">
+            <div className="shrink-0 flex flex-col gap-2 px-4 py-4 border-t bg-background sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <div className="flex w-full gap-2 sm:w-auto">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={onClose}
                   disabled={isLoading}
+                  className="w-full sm:w-auto"
                 >
                   Cancel
                 </Button>
               </div>
-              <div className="flex gap-2">
+              <div className="flex w-full gap-2 sm:w-auto">
                 {!isFirstStep && (
                   <Button
                     type="button"
                     variant="outline"
                     onClick={handlePrevious}
                     disabled={isLoading}
+                    className="w-full sm:w-auto"
                   >
                     Previous
                   </Button>
                 )}
                 {!isLastStep ? (
-                  <Button type="button" onClick={handleNext} disabled={isLoading}>
+                  <Button type="button" onClick={handleNext} disabled={isLoading} className="w-full sm:w-auto">
                     Next
                   </Button>
                 ) : (
@@ -1808,6 +1844,7 @@ export function LoanApplicationFormModal({
                     type="button"
                     onClick={handleSubmit}
                     disabled={isLoading}
+                    className="w-full sm:w-auto"
                   >
                     {isLoading ? 'Saving...' : isEditMode ? 'Update Application' : 'Create Application'}
                   </Button>

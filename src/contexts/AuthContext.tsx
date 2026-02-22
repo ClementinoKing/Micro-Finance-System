@@ -6,7 +6,7 @@ export interface UserProfile {
   id: string
   name: string
   email: string
-  role: 'super_admin' | 'admin' | 'credit_officer'
+  role: 'super_admin' | 'admin' | 'credit_officer' | 'head_of_credit'
   credit_officer_loan_type: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null
   status: 'active' | 'inactive' | 'suspended'
 }

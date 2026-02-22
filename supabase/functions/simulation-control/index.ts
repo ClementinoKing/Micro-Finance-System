@@ -60,7 +60,7 @@ function resolveAction(req: Request, requestBody: Record<string, unknown>): stri
   return req.method === 'GET' ? 'state' : '';
 }
 
-async function requireAdminUser(req: Request, serviceClient: ReturnType<typeof createClient>) {
+async function requireSuperAdminUser(req: Request, serviceClient: ReturnType<typeof createClient>) {
   const authHeader = req.headers.get('Authorization');
   if (!authHeader) {
     throw new Error('Missing authorization header');
@@ -86,7 +86,7 @@ async function requireAdminUser(req: Request, serviceClient: ReturnType<typeof c
     throw new Error('Forbidden');
   }
 
-  if (requester.role !== 'admin' && requester.role !== 'super_admin') {
+  if (requester.role !== 'super_admin') {
     throw new Error('Insufficient permissions');
   }
 
@@ -202,7 +202,7 @@ serve(async (req) => {
   });
 
   try {
-    await requireAdminUser(req, serviceClient);
+    await requireSuperAdminUser(req, serviceClient);
 
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
     const action = resolveAction(req, body as Record<string, unknown>);

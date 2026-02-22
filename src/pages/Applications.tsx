@@ -361,6 +361,12 @@ export default function Applications() {
     if (selectedIds.size === 0) return;
     
     try {
+      const selectedApps = applications.filter((app) => selectedIds.has(app.id));
+      const unauthorized = selectedApps.filter((app) => !canManageCreatedFlow(app));
+      if (unauthorized.length > 0) {
+        toast.error('Only the creator, super admin, admin, or head of credit can assign selected applications');
+        return;
+      }
       const promises = Array.from(selectedIds).map((id) => reviewApplication(id, reviewerId));
       await Promise.all(promises);
       toast.success(`Assigned ${selectedIds.size} application(s) to reviewer`);
@@ -393,18 +399,31 @@ export default function Applications() {
 
   // Handle create
   const handleCreate = () => {
+    if (!userProfile || !['super_admin', 'admin', 'credit_officer', 'head_of_credit'].includes(userProfile.role)) {
+      toast.error('Only super admin, admin, head of credit, and credit officers can create applications');
+      return;
+    }
     setEditingApplication(null);
     setIsFormModalOpen(true);
   };
 
-  // Helper function to check if user can perform actions on an application
-  const canPerformActionsOnApp = (app: LoanApplicationWithRelations): boolean => {
+  // Helper: only these roles can perform application CRUD actions
+  const canPerformActionsOnApp = (_app: LoanApplicationWithRelations): boolean =>
+    !!userProfile && ['super_admin', 'admin', 'credit_officer', 'head_of_credit'].includes(userProfile.role);
+
+  const isCreatorForApp = (app: LoanApplicationWithRelations): boolean =>
+    !!userProfile && userProfile.id === app.created_by_user_id;
+  const isAdminOrHead = !!userProfile && (userProfile.role === 'super_admin' || userProfile.role === 'admin' || userProfile.role === 'head_of_credit');
+  const canManageCreatedFlow = (app: LoanApplicationWithRelations): boolean => isCreatorForApp(app) || isAdminOrHead;
+
+  const canAssignReviewerOnApp = (app: LoanApplicationWithRelations): boolean => {
     if (!userProfile) return false;
-    const isAdmin = userProfile.role === 'admin';
-    // Check created_by_user_id to determine if user is the creator
-    // submitted_by_user_id tracks who submitted (may differ from creator)
-    const isCreator = userProfile.id === app.created_by_user_id;
-    return isAdmin || isCreator;
+    const canAssignByRole =
+      userProfile.role === 'super_admin' ||
+      userProfile.role === 'admin' ||
+      userProfile.role === 'credit_officer' ||
+      userProfile.role === 'head_of_credit';
+    return canAssignByRole && canManageCreatedFlow(app) && app.status === 'submitted';
   };
 
   // Handle edit
@@ -458,8 +477,8 @@ export default function Applications() {
   const handleSubmit = async (id: string) => {
     const application = applications.find(app => app.id === id);
     if (!application) return;
-    if (!canPerformActionsOnApp(application)) {
-      toast.error('You do not have permission to submit this application');
+    if (!canPerformActionsOnApp(application) || !canManageCreatedFlow(application)) {
+      toast.error('Only the creator, super admin, admin, or head of credit can submit this application');
       return;
     }
     const { error } = await submitApplication(id);
@@ -502,7 +521,7 @@ export default function Applications() {
   const openAssignReviewerModal = (applicationId: string) => {
     const application = applications.find(app => app.id === applicationId);
     if (!application) return;
-    if (!canPerformActionsOnApp(application)) {
+    if (!canAssignReviewerOnApp(application)) {
       toast.error('You do not have permission to assign a reviewer to this application');
       return;
     }
@@ -577,10 +596,12 @@ export default function Applications() {
             List and manage loan applications
           </p>
         </div>
-        <Button onClick={handleCreate}>
-          <Plus className="h-4 w-4 mr-2" />
-          Create Application
-        </Button>
+        {userProfile && ['super_admin', 'admin', 'credit_officer', 'head_of_credit'].includes(userProfile.role) && (
+          <Button onClick={handleCreate} className="w-full sm:w-auto">
+            <Plus className="h-4 w-4 mr-2" />
+            Create Application
+          </Button>
+        )}
       </div>
 
       {error && (
@@ -594,8 +615,8 @@ export default function Applications() {
       {/* Filters and Actions Bar - Compact Modern Design */}
       <div className="flex flex-col gap-3">
         {/* Filters Row */}
-        <div className="flex flex-wrap items-end gap-3 p-4 bg-muted/30 rounded-lg border">
-          <div className="flex-1 min-w-[200px]">
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-4">
+          <div className="w-full sm:min-w-[200px] sm:flex-1">
             <Input
               placeholder="Search applications..."
               value={searchQuery}
@@ -604,7 +625,7 @@ export default function Applications() {
             />
           </div>
           <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as FilterStatus)}>
-            <SelectTrigger className="w-[140px] h-9">
+            <SelectTrigger className="h-9 w-full sm:w-[140px]">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -618,7 +639,7 @@ export default function Applications() {
             </SelectContent>
           </Select>
           <Select value={productFilter} onValueChange={setProductFilter}>
-            <SelectTrigger className="w-[160px] h-9">
+            <SelectTrigger className="h-9 w-full sm:w-[160px]">
               <SelectValue placeholder="Product" />
             </SelectTrigger>
             <SelectContent>
@@ -635,7 +656,7 @@ export default function Applications() {
               <X className="h-4 w-4" />
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={handleExport} className="h-9">
+          <Button variant="outline" size="sm" onClick={handleExport} className="h-9 w-full sm:w-auto">
             <Download className="h-4 w-4 mr-2" />
             Export
           </Button>
@@ -643,7 +664,7 @@ export default function Applications() {
 
         {/* Bulk Actions Row */}
         {selectedIds.size > 0 && (
-          <div className="flex items-center gap-3 px-4 py-2 bg-primary/5 rounded-lg border border-primary/20">
+          <div className="flex flex-col items-start gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-2 sm:flex-row sm:items-center">
             <span className="text-sm font-medium text-primary">
               {selectedIds.size} selected
             </span>
@@ -651,7 +672,7 @@ export default function Applications() {
               onValueChange={handleBulkAssign}
               value=""
             >
-              <SelectTrigger className="w-[180px] h-8">
+              <SelectTrigger className="h-8 w-full sm:w-[180px]">
                 <SelectValue placeholder="Assign Reviewer" />
               </SelectTrigger>
               <SelectContent>
@@ -756,13 +777,14 @@ export default function Applications() {
                 ) : (
                   paginatedApplications.map((app) => {
                     const isSelected = selectedIds.has(app.id);
-                    // Check if current user can perform actions (admin or creator)
+                    // Check if current user can perform actions by role
                     const canPerformActions = canPerformActionsOnApp(app);
+                    const isCreator = isCreatorForApp(app);
                     
                     const canEdit = canPerformActions && app.status === 'draft';
                     const canDelete = canPerformActions && app.status === 'draft';
-                    const canSubmit = canPerformActions && app.status === 'draft';
-                    const canAssignReviewer = canPerformActions && app.status === 'submitted';
+                    const canSubmit = canPerformActions && (isCreator || isAdminOrHead) && app.status === 'draft';
+                    const canAssignReviewer = canAssignReviewerOnApp(app);
                     const canCancel = canPerformActions && app.status !== 'approved' && app.status !== 'cancelled' && app.status !== 'rejected';
                     
                     return (

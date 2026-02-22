@@ -11,10 +11,10 @@ import {
   type StatementScheduleRow,
 } from '../_shared/amortizationStatements.ts';
 
-const PAGE_WIDTH = 842;
-const PAGE_HEIGHT = 595;
-const MARGIN_X = 20;
-const MARGIN_BOTTOM = 24;
+const PAGE_WIDTH = 595;
+const PAGE_HEIGHT = 842;
+const MARGIN_X = 28;
+const MARGIN_BOTTOM = 28;
 
 function formatCurrency(value: number): string {
   return `MWK ${Number(value || 0).toLocaleString('en-US', {
@@ -34,13 +34,6 @@ function formatDate(value: string | null): string {
   });
 }
 
-function formatCompact(value: number): string {
-  return `MWK ${new Intl.NumberFormat('en-US', {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  }).format(Number(value || 0))}`;
-}
-
 function drawTextRight(page: PDFPage, text: string, xRight: number, y: number, font: PDFFont, size: number, color = rgb(0.1, 0.12, 0.16)) {
   const width = font.widthOfTextAtSize(text, size);
   page.drawText(text, {
@@ -58,6 +51,8 @@ async function tryLoadLogo(pdfDoc: PDFDocument): Promise<PDFImage | null> {
 
   const candidates = [
     configured,
+    publicAppUrl ? `${publicAppUrl}/svg/Platinum_favicon.svg` : '',
+    publicAppUrl ? `${publicAppUrl}/svg/Platinum_favicon.png` : '',
     publicAppUrl ? `${publicAppUrl}/img/Platinum%20Finance%20LTD%20Logo.png` : '',
     'https://platinumfinancelimited.com/img/Platinum%20Finance%20LTD%20Logo.png',
   ].filter(Boolean) as string[];
@@ -92,21 +87,21 @@ async function tryLoadLogo(pdfDoc: PDFDocument): Promise<PDFImage | null> {
 function drawHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, statement: StatementData, logo: PDFImage | null) {
   page.drawRectangle({
     x: 0,
-    y: PAGE_HEIGHT - 110,
+    y: PAGE_HEIGHT - 120,
     width: PAGE_WIDTH,
-    height: 110,
+    height: 120,
     color: rgb(0.04, 0.15, 0.36),
   });
 
-  const topY = PAGE_HEIGHT - 46;
+  const topY = PAGE_HEIGHT - 48;
 
   if (logo) {
-    const scaled = logo.scale(0.22);
-    const logoW = Math.min(110, scaled.width);
+    const scaled = logo.scale(0.2);
+    const logoW = Math.min(68, scaled.width);
     const logoH = (scaled.height / scaled.width) * logoW;
     page.drawImage(logo, {
       x: MARGIN_X,
-      y: PAGE_HEIGHT - 94,
+      y: PAGE_HEIGHT - 98,
       width: logoW,
       height: logoH,
     });
@@ -120,7 +115,7 @@ function drawHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, s
     });
     page.drawText('PF', {
       x: MARGIN_X + 17,
-      y: PAGE_HEIGHT - 56,
+      y: PAGE_HEIGHT - 58,
       font: fonts.bold,
       size: 22,
       color: rgb(0.9, 0.96, 1),
@@ -128,23 +123,23 @@ function drawHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, s
   }
 
   page.drawText('Platinum Finance Limited', {
-    x: MARGIN_X + 128,
+    x: MARGIN_X + 84,
     y: topY,
     font: fonts.bold,
-    size: 20,
+    size: 18,
     color: rgb(0.94, 0.97, 1),
   });
 
-  page.drawText('Loan Amortization Statement', {
-    x: MARGIN_X + 128,
-    y: topY - 24,
+  page.drawText('Operational Amortization Statement', {
+    x: MARGIN_X + 84,
+    y: topY - 22,
     font: fonts.regular,
-    size: 12,
+    size: 11,
     color: rgb(0.74, 0.83, 0.97),
   });
 
   const rightX = PAGE_WIDTH - MARGIN_X;
-  drawTextRight(page, `Loan No: ${statement.loan_number}`, rightX, topY - 1, fonts.bold, 11, rgb(0.92, 0.97, 1));
+  drawTextRight(page, `Loan No: ${statement.loan_number}`, rightX, topY + 1, fonts.bold, 10, rgb(0.92, 0.97, 1));
   drawTextRight(
     page,
     `Generated: ${new Date().toLocaleString('en-US', {
@@ -155,15 +150,15 @@ function drawHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, s
       minute: '2-digit',
     })}`,
     rightX,
-    topY - 23,
+    topY - 18,
     fonts.regular,
-    10,
+    9,
     rgb(0.79, 0.88, 0.98),
   );
 }
 
 function drawSummary(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, statement: StatementData) {
-  const contentTop = PAGE_HEIGHT - 134;
+  const contentTop = PAGE_HEIGHT - 150;
 
   page.drawText(`Client: ${statement.client_name}`, {
     x: MARGIN_X,
@@ -174,29 +169,29 @@ function drawSummary(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, 
   });
 
   page.drawText('Figures are in Malawi Kwacha (MWK).', {
-    x: PAGE_WIDTH - 265,
+    x: PAGE_WIDTH - 210,
     y: contentTop,
     font: fonts.regular,
-    size: 10,
+    size: 9,
     color: rgb(0.38, 0.43, 0.52),
   });
 
   const cards = [
     { label: 'Total Amount', value: formatCurrency(statement.summary.total_amount), accent: rgb(0.9, 0.95, 1) },
     { label: 'Outstanding', value: formatCurrency(statement.summary.total_outstanding), accent: rgb(0.95, 0.95, 0.99) },
-    { label: 'Accrued Penalties', value: formatCurrency(statement.summary.accrued_penalties), accent: rgb(1, 0.95, 0.89) },
+    { label: 'Current Penalties', value: formatCurrency(statement.summary.penalties_outstanding_total), accent: rgb(1, 0.95, 0.89) },
     { label: 'Total Paid', value: formatCurrency(statement.summary.total_paid), accent: rgb(0.91, 0.98, 0.93) },
-    { label: 'Monthly Payment', value: formatCurrency(statement.summary.monthly_payment), accent: rgb(0.91, 0.97, 0.98) },
-    { label: 'Portfolio Snapshot', value: formatCompact(statement.summary.total_outstanding), accent: rgb(0.96, 0.94, 1) },
+    { label: 'Penalties Paid', value: formatCurrency(statement.summary.penalties_paid_total), accent: rgb(0.91, 0.97, 0.98) },
+    { label: 'Penalty Accruals', value: formatCurrency(statement.summary.penalties_accrued_total), accent: rgb(0.96, 0.94, 1) },
   ];
 
-  const cardGap = 12;
-  const cardW = (PAGE_WIDTH - MARGIN_X * 2 - cardGap * 2) / 3;
-  const cardH = 72;
+  const cardGap = 10;
+  const cardW = (PAGE_WIDTH - MARGIN_X * 2 - cardGap) / 2;
+  const cardH = 62;
 
   cards.forEach((card, index) => {
-    const row = Math.floor(index / 3);
-    const col = index % 3;
+    const row = Math.floor(index / 2);
+    const col = index % 2;
     const x = MARGIN_X + col * (cardW + cardGap);
     const y = contentTop - 20 - row * (cardH + 10);
 
@@ -214,20 +209,20 @@ function drawSummary(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, 
       x: x + 12,
       y: y - 24,
       font: fonts.regular,
-      size: 9,
+      size: 8.5,
       color: rgb(0.36, 0.42, 0.52),
     });
 
     page.drawText(card.value, {
       x: x + 12,
-      y: y - 48,
+      y: y - 43,
       font: fonts.bold,
-      size: 14,
+      size: 12,
       color: rgb(0.08, 0.12, 0.17),
     });
   });
 
-  return contentTop - 20 - 2 * (cardH + 10);
+  return contentTop - 20 - 3 * (cardH + 10);
 }
 
 function drawTableHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, y: number, columns: Array<{ key: string; label: string; width: number; align?: 'left' | 'right' }>) {
@@ -259,19 +254,19 @@ function drawTableHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont
 
 function drawScheduleTable(pdfDoc: PDFDocument, fonts: { regular: PDFFont; bold: PDFFont }, rows: StatementScheduleRow[]) {
   const columns: Array<{ key: string; label: string; width: number; align?: 'left' | 'right' }> = [
-    { key: 'num', label: '#', width: 30 },
-    { key: 'due', label: 'Due Date', width: 75 },
-    { key: 'principal', label: 'Principal', width: 102, align: 'right' },
-    { key: 'interest', label: 'Interest', width: 94, align: 'right' },
-    { key: 'penalty', label: 'Penalty', width: 90, align: 'right' },
-    { key: 'total', label: 'Installment', width: 102, align: 'right' },
-    { key: 'paid', label: 'Paid', width: 95, align: 'right' },
-    { key: 'status', label: 'Status', width: 70 },
-    { key: 'balance', label: 'Balance', width: 124, align: 'right' },
+    { key: 'num', label: '#', width: 22 },
+    { key: 'due', label: 'Due Date', width: 66 },
+    { key: 'principal', label: 'Principal', width: 72, align: 'right' },
+    { key: 'interest', label: 'Interest', width: 64, align: 'right' },
+    { key: 'penalty', label: 'Penalty', width: 62, align: 'right' },
+    { key: 'total', label: 'Total', width: 72, align: 'right' },
+    { key: 'paid', label: 'Paid', width: 62, align: 'right' },
+    { key: 'status', label: 'Status', width: 50 },
+    { key: 'balance', label: 'Balance', width: 69, align: 'right' },
   ];
 
-  const rowHeight = 20;
-  const tableTopStart = PAGE_HEIGHT - 34;
+  const rowHeight = 18;
+  const tableTopStart = PAGE_HEIGHT - 42;
   let currentPage = pdfDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
   let y = tableTopStart;
 
@@ -279,7 +274,7 @@ function drawScheduleTable(pdfDoc: PDFDocument, fonts: { regular: PDFFont; bold:
     x: MARGIN_X,
     y,
     font: fonts.bold,
-    size: 13,
+    size: 12,
     color: rgb(0.08, 0.12, 0.18),
   });
   y -= 12;
@@ -295,7 +290,7 @@ function drawScheduleTable(pdfDoc: PDFDocument, fonts: { regular: PDFFont; bold:
         x: MARGIN_X,
         y,
         font: fonts.bold,
-        size: 13,
+        size: 12,
         color: rgb(0.08, 0.12, 0.18),
       });
       y -= 12;
@@ -333,12 +328,12 @@ function drawScheduleTable(pdfDoc: PDFDocument, fonts: { regular: PDFFont; bold:
       const color = col.key === 'penalty' ? rgb(0.66, 0.4, 0.08) : rgb(0.11, 0.14, 0.2);
 
       if (col.align === 'right') {
-        drawTextRight(currentPage, text, cursorX + col.width - 6, textY, fonts.regular, 7.4, color);
+        drawTextRight(currentPage, text, cursorX + col.width - 6, textY, fonts.regular, 7, color);
       } else {
         currentPage.drawText(text, {
           x: cursorX + 6,
           y: textY,
-          size: 7.4,
+          size: 7,
           font: fonts.regular,
           color,
         });
@@ -391,21 +386,21 @@ async function buildStatementPdf(statement: StatementData): Promise<Uint8Array> 
     x: MARGIN_X,
     y: summaryBottomY - 14,
     font: regular,
-    size: 10,
+    size: 9,
     color: rgb(0.28, 0.34, 0.43),
   });
   coverPage.drawText(`Interest Rate: ${statement.summary.interest_rate}%`, {
-    x: MARGIN_X + 170,
+    x: MARGIN_X + 145,
     y: summaryBottomY - 14,
     font: regular,
-    size: 10,
+    size: 9,
     color: rgb(0.28, 0.34, 0.43),
   });
   coverPage.drawText(`Next Payment Date: ${formatDate(statement.summary.next_payment_date)}`, {
-    x: MARGIN_X + 320,
+    x: MARGIN_X + 275,
     y: summaryBottomY - 14,
     font: regular,
-    size: 10,
+    size: 9,
     color: rgb(0.28, 0.34, 0.43),
   });
 

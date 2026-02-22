@@ -26,16 +26,17 @@ export function TablePagination({
   const to = totalItems === 0 ? 0 : Math.min(safeCurrentPage * itemsPerPage, totalItems);
 
   return (
-    <div className={cn('mt-3 flex items-center justify-between gap-3', className)}>
+    <div className={cn('mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between', className)}>
       <div className="text-xs sm:text-sm text-muted-foreground">
         Showing {from} to {to} of {totalItems}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start">
         <Button
           variant="outline"
           size="sm"
           onClick={() => onPageChange(Math.max(1, safeCurrentPage - 1))}
           disabled={safeCurrentPage === 1}
+          className="h-8 px-2.5 sm:h-9 sm:px-3"
         >
           <ChevronLeft className="h-4 w-4 mr-1" />
           Prev
@@ -48,6 +49,7 @@ export function TablePagination({
           size="sm"
           onClick={() => onPageChange(Math.min(safeTotalPages, safeCurrentPage + 1))}
           disabled={safeCurrentPage === safeTotalPages}
+          className="h-8 px-2.5 sm:h-9 sm:px-3"
         >
           Next
           <ChevronRight className="h-4 w-4 ml-1" />

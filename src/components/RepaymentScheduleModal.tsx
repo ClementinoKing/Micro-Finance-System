@@ -188,14 +188,14 @@ export function RepaymentScheduleModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <Card className="w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
+      <Card className="w-[calc(100vw-1rem)] max-w-4xl max-h-[95dvh] overflow-hidden flex flex-col sm:max-h-[90vh]">
         <CardHeader className="flex-shrink-0">
           <div className="flex items-center justify-between">
             <div>
@@ -236,6 +236,7 @@ export function RepaymentScheduleModal({
                   <h3 className="text-lg font-semibold mb-3 text-red-600">
                     Overdue Payments ({overdueSchedules.length})
                   </h3>
+                  <div className="overflow-x-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -301,6 +302,7 @@ export function RepaymentScheduleModal({
                       })}
                     </TableBody>
                   </Table>
+                  </div>
                   <TablePagination
                     currentPage={overdueCurrentPage}
                     totalPages={overdueTotalPages}
@@ -313,6 +315,7 @@ export function RepaymentScheduleModal({
 
               <div>
                 <h3 className="text-lg font-semibold mb-3">All Payments</h3>
+                <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -366,6 +369,7 @@ export function RepaymentScheduleModal({
                     ))}
                   </TableBody>
                 </Table>
+                </div>
                 <TablePagination
                   currentPage={allCurrentPage}
                   totalPages={allTotalPages}

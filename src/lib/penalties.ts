@@ -71,18 +71,18 @@ export async function fetchPenaltyAccrualsByDateRange(
 }
 
 /**
- * Calculate monthly penalty for a specific date
- * Uses missed repayment schedules as the penalty base.
+ * Calculate monthly penalty for a specific date.
+ * Uses maturity-based aging and principal+interest outstanding as penalty base.
  */
 export async function calculatePenalty(
   loanId: string,
   date: string
 ): Promise<{ data: PenaltyCalculation | null; error: any }> {
   try {
-    // Fetch loan details
+    // Fetch loan-level values used by maturity-based penalty rules.
     const { data: loan, error: loanError } = await supabase
       .from('loans')
-      .select('penalty_rate')
+      .select('penalty_rate, grace_period_days, contractual_due_date, outstanding_principal, outstanding_interest, accrued_penalties, product_id')
       .eq('id', loanId)
       .single();
 
@@ -90,44 +90,61 @@ export async function calculatePenalty(
       return { data: null, error: loanError || { message: 'Loan not found' } };
     }
 
-    // Base penalty on currently missed repayments
-    const calcDate = new Date(date);
-    const dateOnly = calcDate.toISOString().split('T')[0];
-    const { data: missedSchedules, error: scheduleError } = await supabase
-      .from('repayment_schedules')
-      .select('due_date, total_amount, paid_amount, status')
-      .eq('loan_id', loanId)
-      .lt('due_date', dateOnly)
-      .in('status', ['pending', 'overdue', 'partial']);
-
-    if (scheduleError) {
-      return { data: null, error: scheduleError };
+    // Prefer product settings when available (same precedence as evaluator).
+    let productPenaltyRate: number | null = null;
+    let productGraceDays: number | null = null;
+    if (loan.product_id) {
+      const { data: product } = await supabase
+        .from('loan_products')
+        .select('penalty_rate, grace_period_days')
+        .eq('id', loan.product_id)
+        .single();
+      productPenaltyRate = Number(product?.penalty_rate ?? NaN);
+      productGraceDays = Number(product?.grace_period_days ?? NaN);
     }
 
-    const schedules = missedSchedules || [];
-    const outstandingBalance = schedules.reduce((sum, schedule) => {
-      const remaining = Math.max(0, (schedule.total_amount || 0) - (schedule.paid_amount || 0));
-      return sum + remaining;
-    }, 0);
+    const calcDate = new Date(date);
+    const asOfDate = calcDate.toISOString().split('T')[0];
+    const principalInterestOutstanding = Math.max(
+      0,
+      Number(loan.outstanding_principal || 0) + Number(loan.outstanding_interest || 0)
+    );
+    const { data: historyRows } = await supabase
+      .from('penalty_accruals')
+      .select('penalty_amount')
+      .eq('loan_id', loanId);
+    const accruedFromHistory = (historyRows || []).reduce(
+      (sum, row) => sum + Number(row.penalty_amount || 0),
+      0
+    );
+    const accruedPenalties = Math.max(
+      0,
+      Number(loan.accrued_penalties || 0),
+      accruedFromHistory
+    );
+    const compoundedOutstanding = principalInterestOutstanding + accruedPenalties;
+    const penaltyRate = Number.isFinite(productPenaltyRate)
+      ? Number(productPenaltyRate)
+      : Number(loan.penalty_rate || 5.0);
+    const graceDays = Number.isFinite(productGraceDays)
+      ? Number(productGraceDays)
+      : Number(loan.grace_period_days || 5);
 
-    const oldestDueDate = schedules.reduce<Date | null>((oldest, schedule) => {
-      const due = new Date(schedule.due_date);
-      if (!oldest || due.getTime() < oldest.getTime()) return due;
-      return oldest;
-    }, null);
-    const daysPastDue = oldestDueDate
-      ? Math.max(0, Math.floor((calcDate.getTime() - oldestDueDate.getTime()) / (1000 * 60 * 60 * 24)))
+    const contractualDueDate = loan.contractual_due_date ? new Date(`${loan.contractual_due_date}T00:00:00`) : null;
+    const daysPastDue = (compoundedOutstanding <= 0 || !contractualDueDate || asOfDate < loan.contractual_due_date)
+      ? 0
+      : Math.max(0, Math.floor((calcDate.getTime() - contractualDueDate.getTime()) / (1000 * 60 * 60 * 24)));
+
+    // Grace starts on the contractual due date; monthly penalty compounds on accrued penalties.
+    const monthlyPenalty = daysPastDue >= graceDays
+      ? (compoundedOutstanding * penaltyRate / 100)
       : 0;
-
-    // Monthly penalty: outstanding missed repayment balance x penalty rate
-    const penaltyRate = loan.penalty_rate || 5.0;
-    const monthlyPenalty = (outstandingBalance * penaltyRate / 100);
 
     return {
       data: {
         loan_id: loanId,
         date,
-        outstanding_balance: outstandingBalance,
+        outstanding_balance: compoundedOutstanding,
         penalty_rate: penaltyRate,
         monthly_penalty: monthlyPenalty,
         days_past_due: daysPastDue,

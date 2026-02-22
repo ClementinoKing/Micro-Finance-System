@@ -54,7 +54,7 @@ export function ProductFormModal({
     name: '',
     code: '',
     interest_rate: 0,
-    processing_fee: 0,
+    processing_fee: 5,
     interest_method: 'simple_compound',
     min_amount: 0,
     max_amount: 0,
@@ -126,7 +126,7 @@ export function ProductFormModal({
           name: '',
           code: '',
           interest_rate: 0,
-          processing_fee: 0,
+          processing_fee: 5,
           interest_method: 'simple_compound',
           min_amount: 0,
           max_amount: 0,
@@ -183,8 +183,8 @@ export function ProductFormModal({
       newErrors.interest_rate = 'Interest rate must be between 0 and 100';
     }
 
-    if (candidate.processing_fee < 0) {
-      newErrors.processing_fee = 'Processing fee must be greater than or equal to 0';
+    if (candidate.processing_fee < 0 || candidate.processing_fee > 100) {
+      newErrors.processing_fee = 'Processing fee rate must be between 0 and 100';
     }
 
     if (!candidate.interest_method) {
@@ -298,7 +298,7 @@ export function ProductFormModal({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/50"
@@ -306,7 +306,7 @@ export function ProductFormModal({
       />
 
       {/* Modal */}
-      <Card className="relative z-50 w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
+      <Card className="relative z-50 w-[calc(100vw-1rem)] max-w-4xl max-h-[95dvh] overflow-hidden flex flex-col sm:max-h-[90vh]">
         <CardHeader className="flex-shrink-0">
           <div className="flex items-center justify-between">
             <div>
@@ -479,12 +479,13 @@ export function ProductFormModal({
                 </FieldGroup>
 
                 <FieldGroup>
-                  <FieldLabel htmlFor="processing_fee">Processing Fee *</FieldLabel>
+                  <FieldLabel htmlFor="processing_fee">Processing Fee Rate (%) *</FieldLabel>
                   <Input
                     id="processing_fee"
                     type="number"
                     step="0.01"
                     min="0"
+                    max="100"
                     value={formData.processing_fee || ''}
                     onChange={(e) =>
                       setFormData({
@@ -492,7 +493,7 @@ export function ProductFormModal({
                         processing_fee: parseFloat(e.target.value) || 0,
                       })
                     }
-                    placeholder="0.00"
+                    placeholder="5.00"
                   />
                   {errors.processing_fee && (
                     <p className="text-sm text-destructive mt-1">{errors.processing_fee}</p>
@@ -521,7 +522,7 @@ export function ProductFormModal({
                   )}
                 </FieldGroup>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <FieldGroup>
                     <FieldLabel htmlFor="min_amount">Min Amount *</FieldLabel>
                     <Input
@@ -565,7 +566,7 @@ export function ProductFormModal({
                   </FieldGroup>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <FieldGroup>
                     <FieldLabel htmlFor="min_term">Min Term (months) *</FieldLabel>
                     <Input
@@ -630,7 +631,7 @@ export function ProductFormModal({
             {/* Penalties Tab */}
             {activeTab === 'penalties' && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                   <FieldGroup>
                     <FieldLabel htmlFor="penalty_rate">Penalty Rate (%)</FieldLabel>
                     <Input
@@ -819,7 +820,7 @@ export function ProductFormModal({
                   </div>
 
                   {formData.requires_group && (
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                       <FieldGroup>
                         <FieldLabel htmlFor="min_group_size">Min Group Size</FieldLabel>
                         <Input
@@ -906,12 +907,13 @@ export function ProductFormModal({
             )}
 
             {/* Form Actions */}
-            <div className="flex justify-end gap-3 pt-4 border-t">
+            <div className="flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
               <Button
                 type="button"
                 variant="outline"
                 onClick={onClose}
                 disabled={isLoading}
+                className="w-full sm:w-auto"
               >
                 Cancel
               </Button>
@@ -922,6 +924,7 @@ export function ProductFormModal({
                   handleSubmit(e as any);
                 }}
                 disabled={isLoading}
+                className="w-full sm:w-auto"
               >
                 {isLoading
                   ? 'Saving...'

@@ -21,6 +21,7 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const loginBackground = "/svg/Background%20Pattern.svg"
 
   // Redirect if already logged in
   useEffect(() => {
@@ -70,8 +71,12 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <div className={cn("flex flex-col gap-6 w-full max-w-4xl")}>
+    <div className="relative min-h-screen flex items-center justify-center bg-background p-4">
+      <div
+        className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-50"
+        style={{ backgroundImage: `url(${loginBackground})` }}
+      />
+      <div className={cn("relative z-10 flex flex-col gap-6 w-full max-w-4xl")}>
         <Card className="overflow-hidden p-0">
           <CardContent className="grid p-0 md:grid-cols-2 md:items-center">
             <form 
@@ -149,18 +154,27 @@ export default function Login() {
                 </FieldDescription>
               </FieldGroup>
             </form>
-            <div className="relative hidden md:block min-h-[600px] overflow-hidden">
-              <img
-                src="https://images.pexels.com/photos/6801648/pexels-photo-6801648.jpeg?auto=compress&cs=tinysrgb&w=1200&h=800&fit=crop"
-                alt="Finance and banking"
-                className="absolute inset-0 w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-br from-primary/80 via-primary/60 to-secondary/80" />
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-center p-8 text-white">
-                  <h2 className="text-3xl font-bold mb-3">Welcome</h2>
-                  <p className="text-lg text-white/90">Your financial future starts here</p>
+            <div className="relative hidden md:flex min-h-[600px] items-center justify-center overflow-hidden bg-[#2f53a4] p-8">
+              <div className="pointer-events-none absolute -left-20 -top-16 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
+              <div className="pointer-events-none absolute -bottom-20 -right-16 h-64 w-64 rounded-full bg-white/10 blur-2xl" />
+              <div className="relative text-center text-white">
+                <div className="mx-auto mb-5 flex h-28 w-28 items-center justify-center">
+                  <img
+                    src="/svg/Platinum_favicon.svg"
+                    alt="Platinum Finance Limited"
+                    className="h-full w-full object-contain"
+                  />
                 </div>
+                <h2 className="whitespace-nowrap text-xl font-semibold leading-none tracking-tight">
+                  Platinum Finance Limited
+                </h2>
+                <p className="mt-2.5 whitespace-nowrap text-sm font-medium leading-none text-white/95">
+                  Microfinance Core Banking &amp; Loan Management System
+                </p>
+                <div className="mx-auto mt-4 h-px w-24 bg-white/35" />
+                <p className="mt-3 whitespace-nowrap text-sm italic font-medium tracking-wide text-white/85">
+                  Powering Smart Lending Operations
+                </p>
               </div>
             </div>
           </CardContent>

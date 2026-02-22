@@ -505,15 +505,14 @@ export function SendCommunicationModal({
 
   const modalContent = (
     <div
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50"
-      style={{ margin: 0, padding: 0, position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <Card className="w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+      <Card className="w-[calc(100vw-1rem)] max-w-2xl max-h-[95dvh] overflow-y-auto sm:max-h-[90vh]">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -581,7 +580,7 @@ export function SendCommunicationModal({
                 )}
               </Field>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
                 <Field>
                   <FieldLabel>
                     Communication Type <span className="text-destructive">*</span>
@@ -737,16 +736,17 @@ export function SendCommunicationModal({
               </Field>
             </FieldGroup>
 
-            <div className="flex justify-end gap-3 pt-4">
+            <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end">
               <Button
                 type="button"
                 variant="outline"
                 onClick={onClose}
                 disabled={isSubmitting}
+                className="w-full sm:w-auto"
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
                 {isSubmitting ? 'Sending...' : 'Send Communication'}
               </Button>
             </div>

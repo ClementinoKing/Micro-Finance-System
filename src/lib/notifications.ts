@@ -134,6 +134,23 @@ export async function fetchReviewAssignments(): Promise<{
   error: any;
 }> {
   try {
+    const { data: assignments, error: assignmentsError } = await supabase
+      .from('review_assignments')
+      .select('application_id, reviewer_user_id, assigned_at')
+      .eq('status', 'active')
+      .order('assigned_at', { ascending: false });
+
+    if (assignmentsError) {
+      return { data: null, error: assignmentsError };
+    }
+
+    if (!assignments || assignments.length === 0) {
+      return { data: [], error: null };
+    }
+
+    const applicationIds = Array.from(new Set(assignments.map((a) => a.application_id)));
+    const reviewerIds = Array.from(new Set(assignments.map((a) => a.reviewer_user_id)));
+
     const { data: applications, error: appError } = await supabase
       .from('loan_applications')
       .select(`
@@ -141,22 +158,12 @@ export async function fetchReviewAssignments(): Promise<{
         client:clients(*),
         product:loan_products(*)
       `)
-      .eq('status', 'under_review')
-      .is('deleted_at', null)
-      .order('reviewed_at', { ascending: false });
+      .in('id', applicationIds)
+      .is('deleted_at', null);
 
     if (appError) {
       return { data: null, error: appError };
     }
-
-    if (!applications || applications.length === 0) {
-      return { data: [], error: null };
-    }
-
-    // Fetch reviewer user info
-    const reviewerIds = [
-      ...new Set(applications.map((app) => app.reviewed_by_user_id).filter(Boolean)),
-    ];
 
     let reviewers: User[] = [];
     if (reviewerIds.length > 0) {
@@ -170,12 +177,20 @@ export async function fetchReviewAssignments(): Promise<{
     }
 
     const userMap = new Map(reviewers.map((user) => [user.id, user]));
+    const appMap = new Map((applications || []).map((app: any) => [app.id, app as LoanApplicationWithRelations]));
 
-    const result: ReviewAssignment[] = applications.map((app) => ({
-      application: app as LoanApplicationWithRelations,
-      reviewer: app.reviewed_by_user_id ? userMap.get(app.reviewed_by_user_id) || null : null,
-      reviewed_at: app.reviewed_at,
-    }));
+    const result: ReviewAssignment[] = assignments
+      .map((assignment) => {
+        const app = appMap.get(assignment.application_id);
+        if (!app) return null;
+
+        return {
+          application: app,
+          reviewer: userMap.get(assignment.reviewer_user_id) || null,
+          reviewed_at: assignment.assigned_at,
+        } as ReviewAssignment;
+      })
+      .filter((item): item is ReviewAssignment => item !== null);
 
     return { data: result, error: null };
   } catch (error) {

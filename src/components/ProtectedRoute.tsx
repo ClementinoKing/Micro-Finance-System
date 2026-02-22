@@ -30,7 +30,7 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
   // Check if user has access to this route based on their role
   // If profile is not loaded yet, allow access to dashboard only
   // Admin-only routes require profile to be loaded
-  const adminOnlyRoutes = ['/admin', '/audit-log']
+  const adminOnlyRoutes = ['/admin', '/audit-log', '/actions']
   if (adminOnlyRoutes.includes(location.pathname)) {
     // Admin routes require profile to be loaded
     if (!userProfile) {

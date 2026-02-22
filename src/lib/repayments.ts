@@ -33,10 +33,12 @@ export interface Repayment {
   schedule_id: string | null;
   payment_date: string;
   amount: number;
+  received_amount: number;
   principal_amount: number;
   interest_amount: number;
   penalty_amount: number;
   payment_method: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque' | 'payroll_deduction';
+  payment_state: 'full' | 'partial';
   reference_number: string | null;
   receipt_number: string | null;
   status: 'pending' | 'confirmed' | 'reversed' | 'failed';
@@ -65,10 +67,12 @@ export interface CreateRepaymentData {
   schedule_id?: string | null;
   payment_date: string; // ISO date string
   amount: number;
+  received_amount?: number;
   principal_amount: number;
   interest_amount: number;
   penalty_amount?: number;
   payment_method: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque' | 'payroll_deduction';
+  payment_state?: 'full' | 'partial';
   reference_number?: string | null;
   receipt_number?: string | null;
   notes?: string | null;
@@ -261,7 +265,9 @@ export async function createRepayment(
       .insert({
         ...repaymentData,
         repayment_number,
+        received_amount: repaymentData.received_amount ?? repaymentData.amount,
         penalty_amount: repaymentData.penalty_amount ?? 0,
+        payment_state: repaymentData.payment_state ?? 'full',
         status: repaymentData.status || 'pending',
         recorded_by_user_id: user.id,
       })
@@ -293,7 +299,7 @@ export async function processRepayment(
 }
 
 /**
- * Confirm a repayment (admin only)
+ * Confirm a repayment (super admin/admin)
  * Updates repayment status to 'confirmed' and sets confirmed_by_user_id
  */
 export async function confirmRepayment(

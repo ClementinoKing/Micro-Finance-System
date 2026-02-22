@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Checkbox } from '@/components/ui/checkbox';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { CreateRoleData, Role, UpdateRoleData } from '@/lib/roles';
@@ -19,11 +20,19 @@ interface RoleFormModalProps {
 
 export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = false }: RoleFormModalProps) {
   const isEditMode = !!role;
+  const loanTypeOptions: Array<{ value: 'civil' | 'business' | 'contract' | 'private_employee' | 'group'; label: string }> = [
+    { value: 'business', label: 'Business' },
+    { value: 'contract', label: 'Private' },
+    { value: 'group', label: 'Group' },
+    { value: 'civil', label: 'Civil' },
+    { value: 'private_employee', label: 'Private Employee' },
+  ];
   const [formData, setFormData] = useState({
     code: '',
     name: '',
-    app_role: 'credit_officer' as 'super_admin' | 'admin' | 'credit_officer',
+    app_role: 'admin' as 'admin' | 'credit_officer' | 'head_of_credit',
     loan_type: null as 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null,
+    loan_types: [] as Array<'civil' | 'business' | 'contract' | 'private_employee' | 'group'>,
     status: 'active' as 'active' | 'inactive',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -32,19 +41,30 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
     if (isOpen) {
       document.body.style.overflow = 'hidden';
       if (role) {
+        const normalizedRoleType: 'admin' | 'credit_officer' | 'head_of_credit' =
+          role.app_role === 'credit_officer'
+            ? 'credit_officer'
+            : role.app_role === 'head_of_credit'
+              ? 'head_of_credit'
+              : 'admin';
+        const normalizedLoanTypes = role.loan_types && role.loan_types.length > 0
+          ? role.loan_types
+          : (role.loan_type ? [role.loan_type] : []);
         setFormData({
           code: role.code,
           name: role.name,
-          app_role: role.app_role,
-          loan_type: role.loan_type,
+          app_role: normalizedRoleType,
+          loan_type: normalizedLoanTypes[0] || null,
+          loan_types: normalizedLoanTypes,
           status: role.status,
         });
       } else {
         setFormData({
           code: '',
           name: '',
-          app_role: 'credit_officer',
+          app_role: 'admin',
           loan_type: null,
+          loan_types: [],
           status: 'active',
         });
       }
@@ -63,9 +83,6 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
     const nextErrors: Record<string, string> = {};
     if (!formData.name.trim()) nextErrors.name = 'Name is required';
     if (!formData.code.trim()) nextErrors.code = 'Code is required';
-    if (formData.app_role === 'credit_officer' && !formData.loan_type) {
-      nextErrors.loan_type = 'Loan type is required for credit officer roles';
-    }
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   };
@@ -78,7 +95,8 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
         code: formData.code.trim(),
         name: formData.name.trim(),
         app_role: formData.app_role,
-        loan_type: formData.app_role === 'credit_officer' ? formData.loan_type : null,
+        loan_type: formData.app_role === 'credit_officer' ? (formData.loan_types[0] || null) : null,
+        loan_types: formData.app_role === 'credit_officer' ? formData.loan_types : [],
         status: formData.status,
       });
     } else {
@@ -86,7 +104,8 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
         code: formData.code.trim(),
         name: formData.name.trim(),
         app_role: formData.app_role,
-        loan_type: formData.app_role === 'credit_officer' ? formData.loan_type : null,
+        loan_type: formData.app_role === 'credit_officer' ? (formData.loan_types[0] || null) : null,
+        loan_types: formData.app_role === 'credit_officer' ? formData.loan_types : [],
         status: formData.status,
       });
     }
@@ -94,8 +113,8 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50">
-      <Card className="w-full max-w-xl max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-[9999] flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4">
+      <Card className="w-[calc(100vw-1rem)] max-w-xl max-h-[95dvh] overflow-y-auto sm:max-h-[90vh]">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -134,11 +153,12 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
                 <FieldLabel htmlFor="app-role">Role Type *</FieldLabel>
                 <Select
                   value={formData.app_role}
-                  onValueChange={(value: 'super_admin' | 'admin' | 'credit_officer') =>
+                  onValueChange={(value: 'admin' | 'credit_officer' | 'head_of_credit') =>
                     setFormData((prev) => ({
                       ...prev,
                       app_role: value,
                       loan_type: value === 'credit_officer' ? prev.loan_type : null,
+                      loan_types: value === 'credit_officer' ? prev.loan_types : [],
                     }))
                   }
                   disabled={isLoading || !!role?.is_system}
@@ -147,34 +167,54 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="z-[10000]">
-                    <SelectItem value="super_admin">Super Admin</SelectItem>
                     <SelectItem value="admin">Admin</SelectItem>
                     <SelectItem value="credit_officer">Credit Officer</SelectItem>
+                    <SelectItem value="head_of_credit">Head of Credit</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
               {formData.app_role === 'credit_officer' && (
                 <Field>
-                  <FieldLabel htmlFor="loan-type">Specialization *</FieldLabel>
-                  <Select
-                    value={formData.loan_type ?? ''}
-                    onValueChange={(value: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | '') =>
-                      setFormData((prev) => ({ ...prev, loan_type: value ? value : null }))
-                    }
-                    disabled={isLoading || !!role?.is_system}
-                  >
-                    <SelectTrigger id="loan-type">
-                      <SelectValue placeholder="Select specialization" />
-                    </SelectTrigger>
-                    <SelectContent className="z-[10000]">
-                      <SelectItem value="business">Business</SelectItem>
-                      <SelectItem value="contract">Private</SelectItem>
-                      <SelectItem value="group">Group</SelectItem>
-                      <SelectItem value="civil">Civil</SelectItem>
-                      <SelectItem value="private_employee">Private Employee</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {errors.loan_type && <p className="text-sm text-destructive">{errors.loan_type}</p>}
+                  <FieldLabel>Portfolios</FieldLabel>
+                  <div className="rounded-md border p-3 space-y-2">
+                    <label className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={formData.loan_types.length === 0}
+                        onCheckedChange={(checked) => {
+                          if (checked) {
+                            setFormData((prev) => ({ ...prev, loan_types: [], loan_type: null }));
+                          }
+                        }}
+                        disabled={isLoading || !!role?.is_system}
+                      />
+                      <span>None (default)</span>
+                    </label>
+                    {loanTypeOptions.map((option) => {
+                      const checked = formData.loan_types.includes(option.value);
+                      return (
+                        <label key={option.value} className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(nextChecked) => {
+                              setFormData((prev) => {
+                                const current = new Set(prev.loan_types);
+                                if (nextChecked) current.add(option.value);
+                                else current.delete(option.value);
+                                const next = Array.from(current) as Array<'civil' | 'business' | 'contract' | 'private_employee' | 'group'>;
+                                return {
+                                  ...prev,
+                                  loan_types: next,
+                                  loan_type: next[0] || null,
+                                };
+                              });
+                            }}
+                            disabled={isLoading || !!role?.is_system}
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </Field>
               )}
               <Field>
@@ -194,11 +234,11 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
                 </Select>
               </Field>
             </FieldGroup>
-            <div className="flex justify-end gap-2 mt-6">
-              <Button type="button" variant="outline" onClick={onClose} disabled={isLoading}>
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button type="button" variant="outline" onClick={onClose} disabled={isLoading} className="w-full sm:w-auto">
                 Cancel
               </Button>
-              <Button type="submit" disabled={isLoading}>
+              <Button type="submit" disabled={isLoading} className="w-full sm:w-auto">
                 {isLoading ? 'Saving...' : isEditMode ? 'Update Role' : 'Create Role'}
               </Button>
             </div>
@@ -209,4 +249,3 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
     document.body
   );
 }
-

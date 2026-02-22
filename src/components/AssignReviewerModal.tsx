@@ -18,7 +18,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { X, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { fetchUsers, type User } from '@/lib/users';
+import type { User } from '@/lib/users';
 import { toast } from '@/lib/toast';
 import { supabase } from '@/lib/supabase';
 
@@ -36,14 +36,14 @@ export function AssignReviewerModal({
   applicationId: _applicationId,
 }: AssignReviewerModalProps) {
   const [selectedReviewerId, setSelectedReviewerId] = useState<string>('');
-  const [creditOfficers, setCreditOfficers] = useState<User[]>([]);
+  const [reviewers, setReviewers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (isOpen) {
-      loadCreditOfficers();
+      loadReviewers();
       setSelectedReviewerId('');
       setErrors({});
       document.body.style.overflow = 'hidden';
@@ -56,34 +56,25 @@ export function AssignReviewerModal({
     };
   }, [isOpen]);
 
-  const loadCreditOfficers = async () => {
+  const loadReviewers = async () => {
     setLoading(true);
     try {
-      // Get the current authenticated user
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
-      
-      if (userError || !user) {
-        toast.error('Failed to get current user');
-        return;
-      }
-
-      const { data, error } = await fetchUsers();
+      const { data, error } = await supabase.rpc('list_assignable_reviewers', {});
       if (error) {
-        toast.error(`Failed to load credit officers: ${error.message || 'Unknown error'}`);
+        const message = error.message || 'Unknown error';
+        if (message.toLowerCase().includes('schema cache') || message.toLowerCase().includes('could not find the function')) {
+          toast.error('Reviewer service is not deployed yet. Please run database migrations.');
+        } else {
+          toast.error(`Failed to load reviewers: ${message}`);
+        }
         return;
       }
 
-      // Filter to only credit officers with active status, excluding the current user
-      const officers = (data || []).filter(
-        (userItem) => 
-          userItem.role === 'credit_officer' && 
-          userItem.status === 'active' &&
-          userItem.id !== user.id // Exclude current user
-      );
-      setCreditOfficers(officers);
+      const officers = (data || []) as User[];
+      setReviewers(officers);
     } catch (error) {
-      toast.error('Failed to load credit officers');
-      console.error('Error loading credit officers:', error);
+      toast.error('Failed to load reviewers');
+      console.error('Error loading reviewers:', error);
     } finally {
       setLoading(false);
     }
@@ -93,7 +84,7 @@ export function AssignReviewerModal({
     const newErrors: Record<string, string> = {};
 
     if (!selectedReviewerId) {
-      newErrors.reviewerId = 'Please select a credit officer';
+      newErrors.reviewerId = 'Please select a reviewer';
     }
 
     setErrors(newErrors);
@@ -138,7 +129,7 @@ export function AssignReviewerModal({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/50 backdrop-blur-sm"
@@ -146,13 +137,13 @@ export function AssignReviewerModal({
       />
 
       {/* Modal */}
-      <Card className="relative z-50 w-full max-w-md mx-4 shadow-lg">
+      <Card className="relative z-50 w-[calc(100vw-1rem)] max-w-md max-h-[95dvh] overflow-hidden shadow-lg sm:max-h-[90vh]">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
               <CardTitle>Assign Reviewer</CardTitle>
               <CardDescription>
-                Select a credit officer to review this application
+                Select a reviewer to review this application
               </CardDescription>
             </div>
             <Button
@@ -165,20 +156,20 @@ export function AssignReviewerModal({
             </Button>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-y-auto">
           <form onSubmit={handleSubmit}>
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="reviewer">
-                  Credit Officer <span className="text-destructive">*</span>
+                  Reviewer <span className="text-destructive">*</span>
                 </FieldLabel>
                 {loading ? (
                   <div className="flex items-center justify-center py-8">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
-                ) : creditOfficers.length === 0 ? (
+                ) : reviewers.length === 0 ? (
                   <div className="text-center py-8 text-muted-foreground">
-                    <p>No active credit officers available</p>
+                    <p>No active reviewers available</p>
                   </div>
                 ) : (
                   <Select
@@ -198,10 +189,10 @@ export function AssignReviewerModal({
                       id="reviewer"
                       className={cn(errors.reviewerId && 'border-destructive')}
                     >
-                      <SelectValue placeholder="Select a credit officer" />
+                      <SelectValue placeholder="Select a reviewer" />
                     </SelectTrigger>
                     <SelectContent>
-                      {creditOfficers.map((officer) => {
+                      {reviewers.map((officer) => {
                         const getLoanTypeLabel = (type: string | null): string => {
                           const labels: Record<string, string> = {
                             civil: 'Civil Servant',
@@ -217,9 +208,14 @@ export function AssignReviewerModal({
                           ? getLoanTypeLabel(officer.credit_officer_loan_type)
                           : 'All Types';
                         
+                        const roleLabel =
+                          officer.role === 'head_of_credit'
+                            ? 'Head of Credit'
+                            : 'Credit Officer';
+
                         return (
                           <SelectItem key={officer.id} value={officer.id}>
-                            {officer.name} - {portfolio}
+                            {officer.name} - {roleLabel} - {portfolio}
                           </SelectItem>
                         );
                       })}
@@ -232,16 +228,17 @@ export function AssignReviewerModal({
               </Field>
             </FieldGroup>
 
-            <div className="flex justify-end gap-3 mt-6">
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button
                 type="button"
                 variant="outline"
                 onClick={onClose}
                 disabled={submitting}
+                className="w-full sm:w-auto"
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={submitting || loading || creditOfficers.length === 0}>
+              <Button type="submit" disabled={submitting || loading || reviewers.length === 0} className="w-full sm:w-auto">
                 {submitting ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -259,4 +256,3 @@ export function AssignReviewerModal({
     document.body
   );
 }
-

@@ -39,9 +39,12 @@ import {
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 import type { Document } from '@/lib/documents';
-import { fetchAllDocuments, deleteDocument, getDocumentUrl } from '@/lib/documents';
+import { fetchAllDocuments, deleteDocument } from '@/lib/documents';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { TablePagination } from '@/components/ui/TablePagination';
+import { DocumentESignModal } from '@/components/DocumentESignModal';
+import { useDocumentSignedDownload } from '@/hooks/useDocumentSignedDownload';
+import { useAuth } from '@/contexts/AuthContext';
 
 type FilterDocumentType = 'all' | Document['document_type'];
 type FilterEntityType = 'all' | Document['entity_type'];
@@ -104,6 +107,7 @@ function getEntityTypeLabel(type: string): string {
 }
 
 export default function Documents() {
+  const { userProfile } = useAuth();
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -247,20 +251,22 @@ export default function Documents() {
     }
   };
 
-  const handleDownload = async (document: Document) => {
-    try {
-      const url = await getDocumentUrl(document.file_path);
-      if (url) {
-        // Open in new tab for download
-        window.open(url, '_blank');
-        toast.success(`Downloading ${document.name}...`);
-      } else {
-        toast.error('Failed to get document URL');
-      }
-    } catch (error) {
-      toast.error('Failed to download document');
-    }
-  };
+  const {
+    isModalOpen: isESignModalOpen,
+    isSubmitting: isESignSubmitting,
+    modalMode: eSignModalMode,
+    activeDocumentName,
+    existingSignature,
+    defaultClientFullName,
+    defaultClientIdNumber,
+    startSignedDownload,
+    closeModal: closeESignModal,
+    confirmExistingSignature,
+    submitSignature,
+  } = useDocumentSignedDownload({
+    capturedByUserId: userProfile?.id ?? null,
+    capturedByDisplayName: userProfile?.name ?? null,
+  });
 
   const clearFilters = () => {
     setDocumentTypeFilter('all');
@@ -461,7 +467,7 @@ export default function Documents() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => handleDownload(doc)}
+                            onClick={() => startSignedDownload(doc)}
                             title="Download"
                           >
                             <Download className="h-4 w-4" />
@@ -510,6 +516,19 @@ export default function Documents() {
         cancelText="Cancel"
         variant="danger"
         isLoading={isDeleting}
+      />
+
+      <DocumentESignModal
+        isOpen={isESignModalOpen}
+        mode={eSignModalMode}
+        documentName={activeDocumentName}
+        existingSignature={existingSignature}
+        defaultClientFullName={defaultClientFullName}
+        defaultClientIdNumber={defaultClientIdNumber}
+        isSubmitting={isESignSubmitting}
+        onClose={closeESignModal}
+        onConfirmExisting={confirmExistingSignature}
+        onSubmitSignature={submitSignature}
       />
     </div>
   );

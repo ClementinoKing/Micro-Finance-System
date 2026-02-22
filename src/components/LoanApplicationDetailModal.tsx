@@ -84,12 +84,30 @@ export function LoanApplicationDetailModal({
 
   if (!isOpen || !application) return null;
 
-  const canEdit = application.status === 'draft';
-  const canSubmit = application.status === 'draft';
-  const canApprove = application.status === 'under_review' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
-  const canReject = application.status === 'under_review' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
-  const canCancel = application.status !== 'approved' && application.status !== 'cancelled';
-  const canAssignReviewer = application.status === 'submitted' && (userProfile?.role === 'admin' || userProfile?.role === 'credit_officer');
+  const canCrud =
+    userProfile?.role === 'super_admin' ||
+    userProfile?.role === 'admin' ||
+    userProfile?.role === 'credit_officer' ||
+    userProfile?.role === 'head_of_credit';
+  const isCreator = !!userProfile && userProfile.id === application.created_by_user_id;
+  const isAdminOrHead =
+    userProfile?.role === 'super_admin' ||
+    userProfile?.role === 'admin' ||
+    userProfile?.role === 'head_of_credit';
+  const canEdit = application.status === 'draft' && !!canCrud;
+  const canSubmit = application.status === 'draft' && !!canCrud && (isCreator || isAdminOrHead);
+  const canApprove =
+    application.status === 'under_review' &&
+    application.reviewed === true &&
+    (userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || userProfile?.role === 'head_of_credit');
+  const canReject =
+    application.status === 'under_review' &&
+    (userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || userProfile?.role === 'credit_officer' || userProfile?.role === 'head_of_credit');
+  const canCancel = application.status !== 'approved' && application.status !== 'cancelled' && !!canCrud;
+  const canAssignReviewer =
+    application.status === 'submitted' &&
+    (isCreator || isAdminOrHead) &&
+    (userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || userProfile?.role === 'credit_officer' || userProfile?.role === 'head_of_credit');
 
   const getStatusBadgeClass = (status: string) => {
     const classes: Record<string, string> = {
@@ -123,11 +141,10 @@ export function LoanApplicationDetailModal({
 
   const modalContent = (
     <div
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50"
-      style={{ margin: 0, padding: 0, position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4"
       onClick={handleBackdropClick}
     >
-      <Card className="w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <Card className="w-[calc(100vw-1rem)] max-w-4xl max-h-[95dvh] overflow-hidden flex flex-col sm:max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -151,7 +168,7 @@ export function LoanApplicationDetailModal({
             {/* Client Information */}
             <div>
               <h3 className="font-semibold mb-2">Client Information</h3>
-              <div className="grid grid-cols-2 gap-4 p-4 bg-muted rounded-md">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4 p-4 bg-muted rounded-md">
                 <div>
                   <div className="text-sm text-muted-foreground">Name</div>
                   <div className="font-medium">
@@ -176,7 +193,7 @@ export function LoanApplicationDetailModal({
             {/* Loan Details */}
             <div>
               <h3 className="font-semibold mb-2">Loan Details</h3>
-              <div className="grid grid-cols-2 gap-4 p-4 bg-muted rounded-md">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4 p-4 bg-muted rounded-md">
                 <div>
                   <div className="text-sm text-muted-foreground">Product</div>
                   <div className="font-medium">
@@ -198,6 +215,11 @@ export function LoanApplicationDetailModal({
                 <div>
                   <div className="text-sm text-muted-foreground">Processing Fee</div>
                   <div className="font-medium">{application.processing_fee.toLocaleString()}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {application.amount > 0
+                      ? `${((application.processing_fee / application.amount) * 100).toFixed(2)}% × ${application.amount.toLocaleString()} = ${application.processing_fee.toLocaleString()}`
+                      : application.processing_fee.toLocaleString()}
+                  </div>
                 </div>
                 <div>
                   <div className="text-sm text-muted-foreground">Monthly Payment</div>
@@ -223,7 +245,7 @@ export function LoanApplicationDetailModal({
               application.notes) && (
               <div>
                 <h3 className="font-semibold mb-2">Additional Information</h3>
-                <div className="grid grid-cols-2 gap-4 p-4 bg-muted rounded-md">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4 p-4 bg-muted rounded-md">
                   {application.employee_number && (
                     <div>
                       <div className="text-sm text-muted-foreground">Employee Number</div>
@@ -313,18 +335,18 @@ export function LoanApplicationDetailModal({
         </CardContent>
 
         {/* Action Buttons */}
-        <div className="border-t p-4 flex items-center justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>
+        <div className="border-t p-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+          <Button variant="outline" onClick={onClose} className="w-full sm:w-auto">
             Close
           </Button>
           {canEdit && onEdit && (
-            <Button variant="outline" onClick={onEdit}>
+            <Button variant="outline" onClick={onEdit} className="w-full sm:w-auto">
               <Edit className="h-4 w-4 mr-2" />
               Edit
             </Button>
           )}
           {canSubmit && onSubmit && (
-            <Button onClick={onSubmit}>
+            <Button onClick={onSubmit} className="w-full sm:w-auto">
               <Send className="h-4 w-4 mr-2" />
               Submit
             </Button>
@@ -332,13 +354,14 @@ export function LoanApplicationDetailModal({
           {canAssignReviewer && onAssignReviewer && (
             <Button
               onClick={onAssignReviewer}
+              className="w-full sm:w-auto"
             >
               <Eye className="h-4 w-4 mr-2" />
               Assign Reviewer
             </Button>
           )}
           {canApprove && onApprove && (
-            <Button onClick={onApprove} className="bg-green-600 hover:bg-green-700">
+            <Button onClick={onApprove} className="w-full bg-green-600 hover:bg-green-700 sm:w-auto">
               <CheckCircle className="h-4 w-4 mr-2" />
               Approve
             </Button>
@@ -352,13 +375,14 @@ export function LoanApplicationDetailModal({
                 }
               }}
               variant="destructive"
+              className="w-full sm:w-auto"
             >
               <XCircle className="h-4 w-4 mr-2" />
               Reject
             </Button>
           )}
           {canCancel && onCancel && (
-            <Button onClick={onCancel} variant="outline">
+            <Button onClick={onCancel} variant="outline" className="w-full sm:w-auto">
               <Ban className="h-4 w-4 mr-2" />
               Cancel
             </Button>

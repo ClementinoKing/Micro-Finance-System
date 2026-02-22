@@ -45,7 +45,7 @@ export function ConfirmRepaymentModal({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/50 backdrop-blur-sm"
@@ -53,7 +53,7 @@ export function ConfirmRepaymentModal({
       />
 
       {/* Modal */}
-      <Card className="relative z-50 w-full max-w-md mx-4 shadow-lg">
+      <Card className="relative z-50 w-[calc(100vw-1rem)] max-w-md max-h-[95dvh] overflow-hidden shadow-lg sm:max-h-[90vh]">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -78,7 +78,7 @@ export function ConfirmRepaymentModal({
             </Button>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 overflow-y-auto">
           <div className="p-4 bg-muted rounded-lg space-y-2">
             <p className="text-sm font-medium text-muted-foreground">
               Are you sure you want to confirm this repayment?
@@ -104,7 +104,7 @@ export function ConfirmRepaymentModal({
             </div>
           </div>
 
-          <div className="flex gap-3 pt-2">
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row">
             <Button
               variant="outline"
               onClick={onClose}
@@ -137,4 +137,3 @@ export function ConfirmRepaymentModal({
     document.body
   );
 }
-

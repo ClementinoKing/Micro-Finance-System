@@ -11,6 +11,10 @@ export interface Client {
   employment_position: string | null;
   employment_employee_number: string | null;
   employment_start_date: string | null;
+  gross_monthly_income: number | null;
+  other_income: number | null;
+  total_gross_income: number | null;
+  net_take_home_pay: number | null;
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
   preferred_contact_method: 'email' | 'phone' | 'sms';
@@ -47,6 +51,10 @@ export interface CreateClientData {
   employment_position?: string | null;
   employment_employee_number?: string | null;
   employment_start_date?: string | null;
+  gross_monthly_income?: number | null;
+  other_income?: number | null;
+  total_gross_income?: number | null;
+  net_take_home_pay?: number | null;
   emergency_contact_name?: string | null;
   emergency_contact_phone?: string | null;
   preferred_contact_method?: 'email' | 'phone' | 'sms';
@@ -77,6 +85,10 @@ export interface UpdateClientData {
   employment_position?: string | null;
   employment_employee_number?: string | null;
   employment_start_date?: string | null;
+  gross_monthly_income?: number | null;
+  other_income?: number | null;
+  total_gross_income?: number | null;
+  net_take_home_pay?: number | null;
   emergency_contact_name?: string | null;
   emergency_contact_phone?: string | null;
   preferred_contact_method?: 'email' | 'phone' | 'sms';
@@ -264,7 +276,7 @@ export async function updateClient(
 
 /**
  * Soft delete a client (set deleted_at)
- * Only admins can delete clients
+ * Only admins and super admins can delete clients
  * Uses regular supabase client - RLS policies handle permissions
  */
 export async function deleteClient(id: string): Promise<{ error: any }> {
@@ -280,7 +292,7 @@ export async function deleteClient(id: string): Promise<{ error: any }> {
       };
     }
 
-    // Verify user is admin (only admins can delete clients)
+    // Verify user has elevated role for deletion.
     const { data: userProfile, error: profileError } = await supabase
       .from('users')
       .select('role')
@@ -288,10 +300,11 @@ export async function deleteClient(id: string): Promise<{ error: any }> {
       .is('deleted_at', null)
       .single();
 
-    if (profileError || !userProfile || userProfile.role !== 'admin') {
+    const canDelete = userProfile?.role === 'admin' || userProfile?.role === 'super_admin';
+    if (profileError || !userProfile || !canDelete) {
       return {
         error: {
-          message: 'Only administrators can delete clients',
+          message: 'Only admins and super admins can delete clients',
         },
       };
     }
@@ -311,4 +324,3 @@ export async function deleteClient(id: string): Promise<{ error: any }> {
     return { error };
   }
 }
-

@@ -20,10 +20,23 @@ export interface StatementSummary {
   total_outstanding: number;
   accrued_penalties: number;
   total_penalties: number;
+  penalties_accrued_total: number;
+  penalties_paid_total: number;
+  penalties_outstanding_total: number;
+  overdue_penalty_count: number;
+  last_penalty_accrual_date: string | null;
   next_payment_date: string | null;
   monthly_payment: number;
   term_months: number;
   interest_rate: number;
+  days_overdue: number;
+}
+
+export interface StatementPenaltyAccrualRow {
+  accrual_date: string;
+  outstanding_balance: number;
+  penalty_amount: number;
+  days_past_due: number;
 }
 
 export interface StatementScheduleRow {
@@ -43,6 +56,12 @@ export interface StatementData {
   client_name: string;
   loan_number: string;
   summary: StatementSummary;
+  penalty_info: {
+    penalty_rate: number;
+    contractual_due_date: string | null;
+    grace_period_end: string | null;
+    accrual_history: StatementPenaltyAccrualRow[];
+  };
   schedule: StatementScheduleRow[];
 }
 
@@ -176,10 +195,14 @@ export async function fetchStatementData(
       total_paid,
       total_outstanding,
       accrued_penalties,
+      penalty_rate,
+      grace_period_days,
+      contractual_due_date,
       next_payment_date,
       monthly_payment,
       term_months,
       interest_rate,
+      days_overdue,
       client:clients(first_name, last_name)
     `)
     .eq('id', link.loan_id)
@@ -208,6 +231,91 @@ export async function fetchStatementData(
     (sum, row) => sum + Number(row.penalty_amount || 0),
     0,
   );
+  const overduePenaltyCount = typedSchedules.filter((row) => {
+    return Number(row.penalty_amount || 0) > 0 && row.status === 'overdue';
+  }).length;
+  const schedulePenaltyOutstanding = typedSchedules.reduce((sum, row) => {
+    const totalAmount = Number(row.total_amount || 0);
+    const paidAmount = Number(row.paid_amount || 0);
+    const penaltyAmount = Number(row.penalty_amount || 0);
+    if (totalAmount <= 0 || penaltyAmount <= 0) return sum;
+    const paidPenaltyShare = (paidAmount * penaltyAmount) / totalAmount;
+    return sum + Math.max(0, penaltyAmount - paidPenaltyShare);
+  }, 0);
+
+  const { data: penaltyAccrualRows, error: penaltyAccrualError } = await adminClient
+    .from('penalty_accruals')
+    .select('accrual_date, outstanding_balance, penalty_amount, days_past_due')
+    .eq('loan_id', link.loan_id);
+
+  if (penaltyAccrualError) {
+    throw new Error(`Failed to fetch penalty accruals: ${penaltyAccrualError.message}`);
+  }
+
+  const typedPenaltyAccrualRows = (
+    penaltyAccrualRows ||
+    []
+  ) as Array<{
+    accrual_date: string | null;
+    outstanding_balance: number | null;
+    penalty_amount: number | null;
+    days_past_due: number | null;
+  }>;
+  const penaltiesAccruedTotal = typedPenaltyAccrualRows.reduce(
+    (sum, row) => sum + Number(row.penalty_amount || 0),
+    0,
+  );
+  const lastPenaltyAccrualDate = typedPenaltyAccrualRows.reduce<string | null>((latest, row) => {
+    const value = row.accrual_date;
+    if (!value) return latest;
+    if (!latest) return value;
+    return value > latest ? value : latest;
+  }, null);
+
+  const { data: repaymentPenaltyRows, error: repaymentPenaltyError } = await adminClient
+    .from('repayments')
+    .select('penalty_amount')
+    .eq('loan_id', link.loan_id)
+    .eq('status', 'confirmed')
+    .is('deleted_at', null);
+
+  if (repaymentPenaltyError) {
+    throw new Error(`Failed to fetch penalty repayments: ${repaymentPenaltyError.message}`);
+  }
+
+  const typedRepaymentPenaltyRows = (repaymentPenaltyRows || []) as Array<{ penalty_amount: number | null }>;
+  const penaltiesPaidTotal = typedRepaymentPenaltyRows.reduce(
+    (sum, row) => sum + Number(row.penalty_amount || 0),
+    0,
+  );
+  const penaltiesOutstandingTotal = Math.max(
+    Number(loan.accrued_penalties || 0) + schedulePenaltyOutstanding,
+    0,
+  );
+  const schedulePenaltiesDisplay = Math.max(totalPenalties, penaltiesAccruedTotal);
+  const accruedPenaltiesDisplay = Math.max(
+    Number(loan.accrued_penalties || 0),
+    penaltiesAccruedTotal,
+  );
+  const penaltyRate = Number(loan.penalty_rate || 0);
+  const gracePeriodDays = Number(loan.grace_period_days || 0);
+  const contractualDueDate = loan.contractual_due_date as string | null;
+  const gracePeriodEnd = contractualDueDate
+    ? new Date(
+        new Date(`${contractualDueDate}T00:00:00`).getTime() + gracePeriodDays * 24 * 60 * 60 * 1000,
+      )
+        .toISOString()
+        .slice(0, 10)
+    : null;
+  const accrualHistory: StatementPenaltyAccrualRow[] = typedPenaltyAccrualRows
+    .filter((row) => !!row.accrual_date)
+    .map((row) => ({
+      accrual_date: String(row.accrual_date),
+      outstanding_balance: Number(row.outstanding_balance || 0),
+      penalty_amount: Number(row.penalty_amount || 0),
+      days_past_due: Number(row.days_past_due || 0),
+    }))
+    .sort((a, b) => b.accrual_date.localeCompare(a.accrual_date));
   const clientFirstName = (loan.client as { first_name?: string } | null)?.first_name || '';
   const clientLastName = (loan.client as { last_name?: string } | null)?.last_name || '';
 
@@ -220,12 +328,24 @@ export async function fetchStatementData(
       total_amount: Number(loan.total_amount || 0),
       total_paid: Number(loan.total_paid || 0),
       total_outstanding: Number(loan.total_outstanding || 0),
-      accrued_penalties: Number(loan.accrued_penalties || 0),
-      total_penalties: totalPenalties,
+      accrued_penalties: accruedPenaltiesDisplay,
+      total_penalties: schedulePenaltiesDisplay,
+      penalties_accrued_total: penaltiesAccruedTotal,
+      penalties_paid_total: penaltiesPaidTotal,
+      penalties_outstanding_total: penaltiesOutstandingTotal,
+      overdue_penalty_count: overduePenaltyCount,
+      last_penalty_accrual_date: lastPenaltyAccrualDate,
       next_payment_date: loan.next_payment_date,
       monthly_payment: Number(loan.monthly_payment || 0),
       term_months: Number(loan.term_months || 0),
       interest_rate: Number(loan.interest_rate || 0),
+      days_overdue: Number(loan.days_overdue || 0),
+    },
+    penalty_info: {
+      penalty_rate: penaltyRate,
+      contractual_due_date: contractualDueDate,
+      grace_period_end: gracePeriodEnd,
+      accrual_history: accrualHistory,
     },
     schedule: typedSchedules,
   };

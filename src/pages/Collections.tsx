@@ -170,7 +170,17 @@ function getPriorityLabel(priority: string): string {
 export default function Collections() {
   const navigate = useNavigate();
   const [collections, setCollections] = useState<CollectionItem[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [summaryStats, setSummaryStats] = useState({
+    overdue: 0,
+    upcoming: 0,
+    collected: 0,
+    totalAmount: 0,
+    totalMonthly: 0,
+    collectedAmount: 0,
+  });
   const [loading, setLoading] = useState(true);
+  const [initialLoadDone, setInitialLoadDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [businessToday, setBusinessToday] = useState<Date>(() => new Date());
 
@@ -229,11 +239,12 @@ export default function Collections() {
   // Load data
   useEffect(() => {
     loadData();
-  }, [selectedMonth]);
+  }, [selectedMonth, currentPage, statusFilter, searchQuery, sortConfig]);
 
   const loadData = async () => {
     setLoading(true);
     setError(null);
+    let deferLoadingComplete = false;
     try {
       const currentBusinessDate = await getBusinessDateObject({ forceRefresh: true });
       setBusinessToday(currentBusinessDate);
@@ -243,125 +254,58 @@ export default function Collections() {
       const realCurrentMonth = `${realNow.getFullYear()}-${String(realNow.getMonth() + 1).padStart(2, '0')}`;
       const simulationCurrentMonth = `${currentBusinessDate.getFullYear()}-${String(currentBusinessDate.getMonth() + 1).padStart(2, '0')}`;
       if (selectedMonth === realCurrentMonth && selectedMonth !== simulationCurrentMonth) {
+        deferLoadingComplete = true;
         setSelectedMonth(simulationCurrentMonth);
-        setLoading(false);
         return;
       }
 
-      const { data, error } = await fetchCollections(selectedMonth);
+      const { data, error, total, summary } = await fetchCollections(selectedMonth, {
+        page: currentPage,
+        pageSize: itemsPerPage,
+        status: statusFilter,
+        search: searchQuery,
+        sortBy: (sortConfig?.key as keyof CollectionItem | undefined) || undefined,
+        sortDirection: sortConfig?.direction || undefined,
+      });
       if (error) {
         setError(error.message || 'Failed to load collections data');
         setCollections([]);
+        setTotalItems(0);
+        setSummaryStats({
+          overdue: 0,
+          upcoming: 0,
+          collected: 0,
+          totalAmount: 0,
+          totalMonthly: 0,
+          collectedAmount: 0,
+        });
       } else {
         setCollections(data || []);
+        setTotalItems(total || 0);
+        setSummaryStats(summary);
       }
     } catch (err: any) {
       setError(err.message || 'An error occurred');
       setCollections([]);
+      setTotalItems(0);
+      setSummaryStats({
+        overdue: 0,
+        upcoming: 0,
+        collected: 0,
+        totalAmount: 0,
+        totalMonthly: 0,
+        collectedAmount: 0,
+      });
     } finally {
-      setLoading(false);
+      if (!deferLoadingComplete) {
+        setLoading(false);
+        setInitialLoadDone(true);
+      }
     }
   };
 
-  // Calculate summary statistics
-  const summaryStats = useMemo(() => {
-    const overdue = collections.filter(item => item.days_overdue > 0).length;
-    const upcoming = collections.filter(item => {
-      const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessToday);
-      return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
-    }).length;
-    const collected = collections.filter(item => item.status === 'collected').length;
-    const totalAmount = collections.reduce((sum, item) => sum + item.outstanding_amount, 0);
-    const totalMonthly = collections.reduce((sum, item) => sum + item.monthly_payment, 0);
-    const collectedAmount = collections
-      .filter(item => item.status === 'collected')
-      .reduce((sum, item) => sum + item.monthly_payment, 0);
-    return { overdue, upcoming, collected, totalAmount, totalMonthly, collectedAmount };
-  }, [collections, businessToday]);
-
-  // Filter collections
-  const filteredCollections = useMemo(() => {
-    let filtered = collections;
-
-    // Status filter
-    if (statusFilter !== 'all') {
-      if (statusFilter === 'upcoming') {
-        // Filter for upcoming payments (not overdue)
-        filtered = filtered.filter((item) => {
-          const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessToday);
-          return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
-        });
-      } else {
-        filtered = filtered.filter((item) => item.status === statusFilter);
-      }
-    }
-
-    // Search query
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (item) =>
-          item.loan_number.toLowerCase().includes(query) ||
-          item.client_name.toLowerCase().includes(query) ||
-          item.client_email.toLowerCase().includes(query)
-      );
-    }
-
-    return filtered;
-  }, [collections, statusFilter, searchQuery, businessToday]);
-
-  // Sort collections
-  const sortedCollections = useMemo(() => {
-    let sorted = [...filteredCollections];
-
-    if (!sortConfig) {
-      // Default sort: next_payment_date ascending, then days_overdue descending
-      sorted.sort((a, b) => {
-        // Handle null dates
-        if (!a.next_payment_date && !b.next_payment_date) {
-          return b.days_overdue - a.days_overdue; // Most overdue first
-        }
-        if (!a.next_payment_date) return 1; // Nulls at end
-        if (!b.next_payment_date) return -1;
-        
-        // Sort by date first
-        const dateCompare = new Date(a.next_payment_date).getTime() - new Date(b.next_payment_date).getTime();
-        if (dateCompare !== 0) return dateCompare;
-        
-        // Then by days overdue (descending)
-        return b.days_overdue - a.days_overdue;
-      });
-      return sorted;
-    }
-
-    // User-specified sort
-    return sorted.sort((a, b) => {
-      let aValue: any = a[sortConfig.key as keyof CollectionItem];
-      let bValue: any = b[sortConfig.key as keyof CollectionItem];
-
-      if (aValue === null || aValue === undefined) return 1;
-      if (bValue === null || bValue === undefined) return -1;
-
-      if (typeof aValue === 'string' && typeof bValue === 'string') {
-        const comparison = aValue.localeCompare(bValue);
-        return sortConfig.direction === 'asc' ? comparison : -comparison;
-      }
-
-      if (typeof aValue === 'number' && typeof bValue === 'number') {
-        const comparison = aValue - bValue;
-        return sortConfig.direction === 'asc' ? comparison : -comparison;
-      }
-
-      return 0;
-    });
-  }, [filteredCollections, sortConfig]);
-
   // Pagination
-  const totalPages = Math.ceil(sortedCollections.length / itemsPerPage);
-  const paginatedCollections = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    return sortedCollections.slice(startIndex, startIndex + itemsPerPage);
-  }, [sortedCollections, currentPage, itemsPerPage]);
+  const totalPages = Math.ceil(totalItems / itemsPerPage);
 
   const handleSort = (key: keyof CollectionItem) => {
     const newDirection = getNextSortDirection(sortConfig?.direction ?? null);
@@ -369,7 +313,7 @@ export default function Collections() {
   };
 
   const handleExport = () => {
-    const exportData = paginatedCollections.map((item) => ({
+    const exportData = collections.map((item) => ({
       'Loan Number': item.loan_number,
       'Client Name': item.client_name,
       'Client Email': item.client_email,
@@ -465,7 +409,7 @@ export default function Collections() {
     setCurrentPage(1);
   }, [statusFilter, searchQuery, selectedMonth]);
 
-  if (loading) {
+  if (loading || !initialLoadDone) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <PageLoader />
@@ -499,6 +443,7 @@ export default function Collections() {
         </Card>
       )}
 
+      <>
       {/* Summary Statistics */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
         <Card>
@@ -612,11 +557,11 @@ export default function Collections() {
         <CardHeader className="pb-3">
           <CardTitle>Collection Cases</CardTitle>
           <CardDescription>
-            {sortedCollections.length} case{sortedCollections.length !== 1 ? 's' : ''} found
+            {totalItems} case{totalItems !== 1 ? 's' : ''} found
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {paginatedCollections.length === 0 ? (
+          {collections.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
               <AlertTriangle className="h-12 w-12 mx-auto mb-4 opacity-50" />
               <p>No collection cases found</p>
@@ -699,7 +644,7 @@ export default function Collections() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paginatedCollections.map((item) => (
+                  {collections.map((item) => (
                     <TableRow
                       key={item.id}
                       className="cursor-pointer hover:bg-muted/40"
@@ -895,7 +840,7 @@ export default function Collections() {
               <TablePagination
                 currentPage={currentPage}
                 totalPages={totalPages}
-                totalItems={sortedCollections.length}
+                totalItems={totalItems}
                 itemsPerPage={itemsPerPage}
                 onPageChange={setCurrentPage}
                 className="mt-4 flex items-center justify-between"
@@ -904,6 +849,7 @@ export default function Collections() {
           )}
         </CardContent>
       </Card>
+      </>
 
       {/* Repayment Schedule Modal */}
       <RepaymentScheduleModal

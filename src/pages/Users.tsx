@@ -35,15 +35,24 @@ function getRoleLabel(role: string): string {
     super_admin: 'Super Admin',
     admin: 'Admin',
     credit_officer: 'Credit Officer',
+    head_of_credit: 'Head of Credit',
   };
   return labels[role] || role;
 }
 
-function getSpecializationLabel(type: User['credit_officer_loan_type']): string {
-  if (!type) return '-';
-  if (type === 'contract') return 'Private';
-  if (type === 'private_employee') return 'Private Employee';
-  return type.charAt(0).toUpperCase() + type.slice(1);
+function getSpecializationLabel(
+  type: User['credit_officer_loan_type'],
+  types?: Array<'civil' | 'business' | 'contract' | 'private_employee' | 'group'>
+): string {
+  const resolved = types && types.length > 0 ? types : (type ? [type] : []);
+  if (resolved.length === 0) return 'None';
+  return resolved
+    .map((item) => {
+      if (item === 'contract') return 'Private';
+      if (item === 'private_employee') return 'Private Employee';
+      return item.charAt(0).toUpperCase() + item.slice(1);
+    })
+    .join(', ');
 }
 
 function getRoleTheme(user: User) {
@@ -275,7 +284,15 @@ export default function Users() {
               {paginatedUsers.map((user) => {
                 const theme = getRoleTheme(user);
                 const roleLabel = user.role_info?.name || getRoleLabel(user.role);
-                const specialization = getSpecializationLabel(user.role_info?.loan_type || user.credit_officer_loan_type);
+                const roleType = user.role_info?.app_role || user.role;
+                const specializationSource =
+                  roleType === 'credit_officer'
+                    ? (user.role_info?.loan_type || user.credit_officer_loan_type)
+                    : null;
+                const specialization = getSpecializationLabel(
+                  specializationSource,
+                  user.role_info?.loan_types
+                );
 
                 return (
                   <Card key={user.id} className={cn('overflow-hidden transition-shadow hover:shadow-md', theme.border)}>

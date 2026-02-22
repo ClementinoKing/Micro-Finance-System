@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -18,13 +18,20 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Upload, X, FileText, Loader2 } from 'lucide-react';
+import { Upload, X, FileText, Loader2, Camera, Link2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Document } from '@/lib/documents';
+import { generateSecureDocumentUploadLink } from '@/lib/documents';
+import { toast } from '@/lib/toast';
+import { SecureUploadLinkCard } from '@/components/SecureUploadLinkCard';
+import { supabase } from '@/lib/supabase';
 
 interface DocumentUploadModalProps {
   isOpen: boolean;
   onClose: () => void;
+  entityType: 'client' | 'application' | 'loan';
+  entityId: string;
+  applicationId?: string | null;
   onUpload: (
     files: File[],
     documentType: Document['document_type'], 
@@ -32,6 +39,17 @@ interface DocumentUploadModalProps {
     idType?: 'national_id' | 'passport' | 'drivers_license' | null,
     expiryDate?: string | null
   ) => Promise<void>;
+  onGenerateUploadLink?: (input: {
+    entityType: 'client' | 'application' | 'loan';
+    entityId: string;
+    applicationId?: string | null;
+    documentType: Document['document_type'];
+    description?: string | null;
+    idType?: 'national_id' | 'passport' | 'drivers_license' | null;
+    expiryDate?: string | null;
+    expiresInSeconds?: number;
+  }) => Promise<{ linkId?: string; url: string; expiresAt: string }>;
+  onSecureUploadComplete?: () => Promise<void> | void;
   isLoading?: boolean;
 }
 
@@ -56,7 +74,12 @@ const DOCUMENT_TYPES: { value: Document['document_type']; label: string }[] = [
 export function DocumentUploadModal({
   isOpen,
   onClose,
+  entityType,
+  entityId,
+  applicationId = null,
   onUpload,
+  onGenerateUploadLink,
+  onSecureUploadComplete,
   isLoading = false,
 }: DocumentUploadModalProps) {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -65,7 +88,12 @@ export function DocumentUploadModal({
   const [idType, setIdType] = useState<'national_id' | 'passport' | 'drivers_license' | null>(null);
   const [expiryDate, setExpiryDate] = useState('');
   const [dragActive, setDragActive] = useState(false);
+  const [generatedUploadLink, setGeneratedUploadLink] = useState('');
+  const [generatedLinkExpiresAt, setGeneratedLinkExpiresAt] = useState<string | null>(null);
+  const [generatedLinkId, setGeneratedLinkId] = useState<string | null>(null);
+  const [isGeneratingLink, setIsGeneratingLink] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileSelect = (files: File[]) => {
     const validFiles = files.filter((file) => file.size <= 10 * 1024 * 1024);
@@ -76,6 +104,13 @@ export function DocumentUploadModal({
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      handleFileSelect(files);
+    }
+  };
+
+  const handleCameraInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length > 0) {
       handleFileSelect(files);
@@ -128,24 +163,129 @@ export function DocumentUploadModal({
     setDescription('');
     setIdType(null);
     setExpiryDate('');
+    setGeneratedUploadLink('');
+    setGeneratedLinkExpiresAt(null);
+    setGeneratedLinkId(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
+    if (cameraInputRef.current) {
+      cameraInputRef.current.value = '';
+    }
   };
 
-  const handleClose = () => {
+  const handleGenerateLink = async () => {
+    if (!entityId || !entityType) return;
+    if (documentType === 'id' && !idType) {
+      toast.error('Select ID type before generating link');
+      return;
+    }
+    if (documentType === 'id' && !expiryDate) {
+      toast.error('Set ID expiry date before generating link');
+      return;
+    }
+
+    setIsGeneratingLink(true);
+    try {
+      if (onGenerateUploadLink) {
+        const result = await onGenerateUploadLink({
+          entityType,
+          entityId,
+          applicationId,
+          documentType,
+          description: description || null,
+          idType: documentType === 'id' ? idType : null,
+          expiryDate: (documentType === 'id' || documentType === 'business_certificate') ? (expiryDate || null) : null,
+          expiresInSeconds: 300,
+        });
+        setGeneratedUploadLink(result.url);
+        setGeneratedLinkExpiresAt(result.expiresAt);
+        setGeneratedLinkId(result.linkId || null);
+      } else {
+        const { data, error } = await generateSecureDocumentUploadLink({
+          entityType,
+          entityId,
+          applicationId,
+          documentType,
+          description: description || null,
+          idType: documentType === 'id' ? idType : null,
+          expiryDate: (documentType === 'id' || documentType === 'business_certificate') ? (expiryDate || null) : null,
+          expiresInSeconds: 300,
+        });
+        if (error || !data) {
+          throw new Error(error?.message || 'Failed to generate upload link');
+        }
+        setGeneratedUploadLink(data.url);
+        setGeneratedLinkExpiresAt(data.expiresAt);
+        setGeneratedLinkId(data.linkId);
+      }
+      toast.success('Secure upload link generated');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to generate upload link');
+    } finally {
+      setIsGeneratingLink(false);
+    }
+  };
+
+  const handleClose = useCallback(() => {
     if (!isLoading) {
       setSelectedFiles([]);
       setDocumentType('other');
       setDescription('');
       setIdType(null);
       setExpiryDate('');
+      setGeneratedUploadLink('');
+      setGeneratedLinkExpiresAt(null);
+      setGeneratedLinkId(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+      if (cameraInputRef.current) {
+        cameraInputRef.current.value = '';
+      }
       onClose();
     }
-  };
+  }, [isLoading, onClose]);
+
+  useEffect(() => {
+    if (!isOpen || !generatedLinkId) return;
+
+    let handled = false;
+    const channel = supabase
+      .channel(`secure-upload-link-status-${generatedLinkId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'document_upload_links',
+          filter: `id=eq.${generatedLinkId}`,
+        },
+        async (payload: any) => {
+          if (handled) return;
+          const row = payload?.new;
+          if (!row || row.status !== 'used') return;
+
+          handled = true;
+          try {
+            await onSecureUploadComplete?.();
+          } finally {
+            toast.success('Secure document uploaded');
+            handleClose();
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [
+    isOpen,
+    generatedLinkId,
+    onSecureUploadComplete,
+    handleClose,
+  ]);
 
   const formatFileSize = (bytes: number): string => {
     if (bytes === 0) return '0 Bytes';
@@ -170,12 +310,11 @@ export function DocumentUploadModal({
 
   const modalContent = (
     <div 
-      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-center justify-center bg-black/50" 
-      style={{ margin: 0, padding: 0, position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
+      className="fixed top-0 left-0 right-0 bottom-0 w-screen h-screen z-[9999] flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4" 
       onClick={handleClose}
     >
       <Card 
-        className="w-full max-w-[500px] max-h-[90vh] overflow-y-auto mx-4"
+        className="w-[calc(100vw-1rem)] max-w-[500px] max-h-[95dvh] overflow-y-auto sm:max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <CardHeader>
@@ -221,6 +360,30 @@ export function DocumentUploadModal({
 
           <Field>
             <FieldLabel>File *</FieldLabel>
+            <div className="mb-2 flex w-full gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => !isLoading && cameraInputRef.current?.click()}
+                disabled={isLoading}
+                className="flex-1"
+              >
+                <Camera className="h-4 w-4 mr-1" />
+                Open Camera
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleGenerateLink()}
+                disabled={isLoading || isGeneratingLink}
+                className="flex-1"
+              >
+                <Link2 className="h-4 w-4 mr-1" />
+                {isGeneratingLink ? 'Generating...' : 'Generate Upload Link'}
+              </Button>
+            </div>
             <div
               className={cn(
                 'border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors',
@@ -242,6 +405,16 @@ export function DocumentUploadModal({
                 onChange={handleFileInputChange}
                 multiple
                 accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif"
+                disabled={isLoading}
+              />
+              <input
+                ref={cameraInputRef}
+                type="file"
+                className="hidden"
+                onChange={handleCameraInputChange}
+                capture="environment"
+                multiple
+                accept="image/*"
                 disabled={isLoading}
               />
               {selectedFiles.length > 0 ? (
@@ -286,6 +459,9 @@ export function DocumentUploadModal({
                 </div>
               )}
             </div>
+            {generatedUploadLink && (
+              <SecureUploadLinkCard url={generatedUploadLink} expiresAt={generatedLinkExpiresAt} />
+            )}
           </Field>
 
           {/* ID Type - Only show for ID documents */}
@@ -333,11 +509,12 @@ export function DocumentUploadModal({
             />
           </Field>
 
-          <div className="flex justify-end gap-2 pt-4">
+          <div className="flex flex-col-reverse gap-2 pt-4 sm:flex-row sm:justify-end">
             <Button
               variant="outline"
               onClick={handleClose}
               disabled={isLoading}
+              className="w-full sm:w-auto"
             >
               Cancel
             </Button>
@@ -349,7 +526,7 @@ export function DocumentUploadModal({
                 (documentType === 'id' && !idType) ||
                 (documentType === 'id' && !expiryDate)
               }
-              className="bg-blue-600 hover:bg-blue-700"
+              className="w-full bg-blue-600 hover:bg-blue-700 sm:w-auto"
             >
               {isLoading ? (
                 <>

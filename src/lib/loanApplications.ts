@@ -64,6 +64,9 @@ export interface LoanApplication {
 export interface LoanApplicationWithRelations extends LoanApplication {
   client: Client;
   product: LoanProduct;
+  review_assignment_status?: 'active' | 'completed' | 'reassigned' | 'cancelled';
+  review_assigned_at?: string | null;
+  review_completed_at?: string | null;
 }
 
 export interface CreateLoanApplicationData {
@@ -164,6 +167,128 @@ export interface LoanApplicationStatusHistory {
   created_at: string;
 }
 
+export interface FetchMyReviewApplicationsOptions {
+  page?: number;
+  pageSize?: number;
+  status?: 'all' | LoanApplication['status'];
+  reviewStatus?: 'all' | 'reviewed' | 'needs_review';
+  search?: string;
+}
+
+type ApplicationCrudRole = 'super_admin' | 'admin' | 'credit_officer' | 'head_of_credit';
+
+async function resolveApplicationCrudActor(): Promise<{
+  userId: string | null;
+  role: ApplicationCrudRole | null;
+  error: any;
+}> {
+  const { user, error: userError } = await getCurrentUserNetworkAware();
+
+  if (userError || !user) {
+    return {
+      userId: null,
+      role: null,
+      error: { message: 'User not authenticated' },
+    };
+  }
+
+  const { data: actorProfile, error: actorError } = await supabase
+    .from('users')
+    .select('role, status')
+    .eq('id', user.id)
+    .is('deleted_at', null)
+    .maybeSingle();
+
+  if (actorError || !actorProfile) {
+    return {
+      userId: null,
+      role: null,
+      error: { message: actorError?.message || 'Unable to verify user role for applications' },
+    };
+  }
+
+  const allowedRoles: ApplicationCrudRole[] = ['super_admin', 'admin', 'credit_officer', 'head_of_credit'];
+  if (actorProfile.status !== 'active' || !allowedRoles.includes(actorProfile.role as ApplicationCrudRole)) {
+    return {
+      userId: null,
+      role: null,
+      error: { message: 'Only super admin, admin, head of credit, and credit officers can manage applications' },
+    };
+  }
+
+  return {
+    userId: user.id,
+    role: actorProfile.role as ApplicationCrudRole,
+    error: null,
+  };
+}
+
+async function createReviewAssignment(
+  applicationId: string,
+  reviewerUserId: string,
+  assignedByUserId: string | null
+): Promise<{ error: any }> {
+  const now = new Date().toISOString();
+
+  const { data: existingActive, error: existingError } = await supabase
+    .from('review_assignments')
+    .select('id, reviewer_user_id')
+    .eq('application_id', applicationId)
+    .eq('status', 'active')
+    .maybeSingle();
+
+  if (existingError) {
+    return { error: existingError };
+  }
+
+  if (existingActive && existingActive.reviewer_user_id === reviewerUserId) {
+    return { error: null };
+  }
+
+  if (existingActive) {
+    const { error: reassignError } = await supabase
+      .from('review_assignments')
+      .update({
+        status: 'reassigned',
+        completed_at: now,
+        updated_at: now,
+      })
+      .eq('id', existingActive.id);
+
+    if (reassignError) {
+      return { error: reassignError };
+    }
+  }
+
+  const { error: insertError } = await supabase.from('review_assignments').insert({
+    application_id: applicationId,
+    reviewer_user_id: reviewerUserId,
+    assigned_by_user_id: assignedByUserId,
+    status: 'active',
+    assigned_at: now,
+  });
+
+  return { error: insertError };
+}
+
+async function completeActiveReviewAssignment(
+  applicationId: string,
+  status: 'completed' | 'cancelled'
+): Promise<{ error: any }> {
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('review_assignments')
+    .update({
+      status,
+      completed_at: now,
+      updated_at: now,
+    })
+    .eq('application_id', applicationId)
+    .eq('status', 'active');
+
+  return { error };
+}
+
 /**
  * Generate a unique application number (format: APP-YYYY-NNNN)
  */
@@ -262,11 +387,20 @@ export async function fetchLoanApplication(
 /**
  * Fetch loan applications assigned to the current user for review
  */
-export async function fetchMyReviewApplications(): Promise<{
+export async function fetchMyReviewApplications(
+  options?: FetchMyReviewApplicationsOptions
+): Promise<{
   data: LoanApplicationWithRelations[] | null;
   error: any;
+  total: number;
 }> {
   try {
+    const page = Math.max(1, options?.page || 1);
+    const pageSize = Math.max(1, Math.min(100, options?.pageSize || 10));
+    const statusFilter = options?.status || 'all';
+    const reviewStatusFilter = options?.reviewStatus || 'all';
+    const searchQuery = (options?.search || '').trim();
+
     // Get the current authenticated user
     const { user, error: userError } = await getCurrentUserNetworkAware();
 
@@ -274,22 +408,115 @@ export async function fetchMyReviewApplications(): Promise<{
       return {
         data: null,
         error: { message: 'User not authenticated' },
+        total: 0,
       };
     }
 
-    const { data, error } = await supabase
+    const { data: assignments, error: assignmentsError } = await supabase
+      .from('review_assignments')
+      .select('application_id, assigned_at, completed_at, status')
+      .eq('reviewer_user_id', user.id)
+      .order('assigned_at', { ascending: false });
+
+    if (assignmentsError) {
+      return { data: null, error: assignmentsError, total: 0 };
+    }
+
+    const latestAssignmentByAppId = new Map<
+      string,
+      { assigned_at: string; completed_at: string | null; status: 'active' | 'completed' | 'reassigned' | 'cancelled' }
+    >();
+
+    // Assignments are already ordered descending by assigned_at.
+    // First seen per application is the latest assignment.
+    for (const assignment of assignments || []) {
+      if (latestAssignmentByAppId.has(assignment.application_id)) continue;
+      latestAssignmentByAppId.set(assignment.application_id, {
+        assigned_at: assignment.assigned_at,
+        completed_at: assignment.completed_at || null,
+        status: assignment.status,
+      });
+    }
+
+    const applicationIds = Array.from(latestAssignmentByAppId.keys());
+    if (applicationIds.length === 0) {
+      return { data: [], error: null, total: 0 };
+    }
+
+    let countQuery = supabase
+      .from('loan_applications')
+      .select('id', { count: 'exact', head: true })
+      .in('id', applicationIds)
+      .is('deleted_at', null);
+
+    let dataQuery = supabase
       .from('loan_applications')
       .select(`
-        *,
-        client:clients(*),
-        product:loan_products(*)
+        id,
+        application_number,
+        amount,
+        term,
+        status,
+        reviewed,
+        submitted_at,
+        created_at,
+        client:clients(id,first_name,last_name,email,main_phone),
+        product:loan_products(id,name)
       `)
-      .eq('reviewed_by_user_id', user.id)
-      .is('deleted_at', null)
-      .order('created_at', { ascending: false });
+      .in('id', applicationIds)
+      .is('deleted_at', null);
+
+    if (statusFilter !== 'all') {
+      countQuery = countQuery.eq('status', statusFilter);
+      dataQuery = dataQuery.eq('status', statusFilter);
+    }
+
+    if (reviewStatusFilter === 'reviewed') {
+      countQuery = countQuery.eq('reviewed', true);
+      dataQuery = dataQuery.eq('reviewed', true);
+    } else if (reviewStatusFilter === 'needs_review') {
+      countQuery = countQuery.or('reviewed.is.null,reviewed.eq.false');
+      dataQuery = dataQuery.or('reviewed.is.null,reviewed.eq.false');
+    }
+
+    if (searchQuery) {
+      const searchPattern = `%${searchQuery}%`;
+      const { data: matchedClients, error: matchedClientsError } = await supabase
+        .from('clients')
+        .select('id')
+        .or(
+          `first_name.ilike.${searchPattern},last_name.ilike.${searchPattern},email.ilike.${searchPattern},main_phone.ilike.${searchPattern}`
+        );
+
+      if (matchedClientsError) {
+        return { data: null, error: matchedClientsError, total: 0 };
+      }
+
+      const clientIds = (matchedClients || []).map((client) => client.id);
+      if (clientIds.length > 0) {
+        const quotedIds = clientIds.map((id) => `"${id}"`).join(',');
+        const searchFilter = `application_number.ilike.${searchPattern},client_id.in.(${quotedIds})`;
+        countQuery = countQuery.or(searchFilter);
+        dataQuery = dataQuery.or(searchFilter);
+      } else {
+        countQuery = countQuery.ilike('application_number', searchPattern);
+        dataQuery = dataQuery.ilike('application_number', searchPattern);
+      }
+    }
+
+    const { count, error: countError } = await countQuery;
+    if (countError) {
+      return { data: null, error: countError, total: 0 };
+    }
+
+    const from = (page - 1) * pageSize;
+    const to = from + pageSize - 1;
+    const { data, error } = await dataQuery
+      .order('created_at', { ascending: false })
+      .range(from, to);
 
     if (error) {
-      return { data: null, error };
+      return { data: null, error, total: 0 };
     }
 
     // Type the data properly
@@ -297,11 +524,20 @@ export async function fetchMyReviewApplications(): Promise<{
       ...item,
       client: item.client as Client,
       product: item.product as LoanProduct,
+      review_assignment_status: latestAssignmentByAppId.get(item.id)?.status || undefined,
+      review_assigned_at: latestAssignmentByAppId.get(item.id)?.assigned_at || null,
+      review_completed_at: latestAssignmentByAppId.get(item.id)?.completed_at || null,
     })) as LoanApplicationWithRelations[];
 
-    return { data: typedData, error: null };
+    typedData.sort((a, b) => {
+      const aTime = a.review_assigned_at ? new Date(a.review_assigned_at).getTime() : 0;
+      const bTime = b.review_assigned_at ? new Date(b.review_assigned_at).getTime() : 0;
+      return bTime - aTime;
+    });
+
+    return { data: typedData, error: null, total: count || 0 };
   } catch (error) {
-    return { data: null, error };
+    return { data: null, error, total: 0 };
   }
 }
 
@@ -323,10 +559,25 @@ export async function fetchUnreviewedApplicationsCount(): Promise<{
       };
     }
 
+    const { data: assignments, error: assignmentsError } = await supabase
+      .from('review_assignments')
+      .select('application_id')
+      .eq('reviewer_user_id', user.id)
+      .eq('status', 'active');
+
+    if (assignmentsError) {
+      return { data: null, error: assignmentsError };
+    }
+
+    const applicationIds = Array.from(new Set((assignments || []).map((item) => item.application_id)));
+    if (applicationIds.length === 0) {
+      return { data: 0, error: null };
+    }
+
     const { count, error } = await supabase
       .from('loan_applications')
       .select('*', { count: 'exact', head: true })
-      .eq('reviewed_by_user_id', user.id)
+      .in('id', applicationIds)
       .eq('status', 'under_review')
       .or('reviewed.is.null,reviewed.eq.false')
       .is('deleted_at', null);
@@ -351,14 +602,9 @@ export async function createLoanApplication(
   groupMembers?: Array<{ name: string; national_id: string; amount: number }>
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    // Get the current authenticated user
-    const { user, error: userError } = await getCurrentUserNetworkAware();
-
-    if (userError || !user) {
-      return {
-        data: null,
-        error: { message: 'User not authenticated' },
-      };
+    const { userId, error: actorError } = await resolveApplicationCrudActor();
+    if (actorError || !userId) {
+      return { data: null, error: actorError };
     }
 
     // Generate application number
@@ -372,7 +618,7 @@ export async function createLoanApplication(
         status: applicationData.status || 'draft',
         // Set created_by_user_id to track who created the application
         // submitted_by_user_id will remain null until the application is submitted
-        created_by_user_id: user.id,
+        created_by_user_id: userId,
       })
       .select()
       .single();
@@ -393,7 +639,7 @@ export async function createLoanApplication(
 
     // Create initial status history entry
     if (data) {
-      await createStatusHistory(data.id, 'draft', user.id, 'Application created');
+      await createStatusHistory(data.id, 'draft', userId, 'Application created');
     }
 
     return { data, error: null };
@@ -410,6 +656,11 @@ export async function updateLoanApplication(
   applicationData: UpdateLoanApplicationData
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
+    const { error: actorError } = await resolveApplicationCrudActor();
+    if (actorError) {
+      return { data: null, error: actorError };
+    }
+
     // Filter out undefined values
     const updateData: Record<string, any> = {
       updated_at: new Date().toISOString(),
@@ -441,6 +692,11 @@ export async function updateLoanApplication(
  */
 export async function deleteLoanApplication(id: string): Promise<{ error: any }> {
   try {
+    const { error: actorError } = await resolveApplicationCrudActor();
+    if (actorError) {
+      return { error: actorError };
+    }
+
     const { error } = await supabase
       .from('loan_applications')
       .update({
@@ -493,13 +749,33 @@ export async function submitApplication(
   autoAssignReviewer: boolean = false
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { user, error: userError } = await getCurrentUserNetworkAware();
+    const { userId, role: actorRole, error: actorError } = await resolveApplicationCrudActor();
+    if (actorError || !userId || !actorRole) {
+      return { data: null, error: actorError };
+    }
 
-    if (userError || !user) {
-      return {
-        data: null,
-        error: { message: 'User not authenticated' },
-      };
+    const { data: currentApplication, error: currentAppError } = await supabase
+      .from('loan_applications')
+      .select('id, status, created_by_user_id')
+      .eq('id', id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (currentAppError || !currentApplication) {
+      return { data: null, error: { message: currentAppError?.message || 'Application not found' } };
+    }
+
+    const canSubmitApplication =
+      currentApplication.created_by_user_id === userId ||
+      actorRole === 'super_admin' ||
+      actorRole === 'admin' ||
+      actorRole === 'head_of_credit';
+    if (!canSubmitApplication) {
+      return { data: null, error: { message: 'Only the creator, super admin, admin, or head of credit can submit this application' } };
+    }
+
+    if (currentApplication.status !== 'draft') {
+      return { data: null, error: { message: 'Only draft applications can be submitted' } };
     }
 
     // Update application status
@@ -508,10 +784,11 @@ export async function submitApplication(
       .update({
         status: 'submitted',
         submitted_at: new Date().toISOString(),
-        submitted_by_user_id: user.id,
+        submitted_by_user_id: userId,
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
+      .eq('status', 'draft')
       .is('deleted_at', null)
       .select()
       .single();
@@ -522,7 +799,7 @@ export async function submitApplication(
 
     // Create status history
     if (data) {
-      await createStatusHistory(data.id, 'submitted', user.id, 'Application submitted');
+      await createStatusHistory(data.id, 'submitted', userId, 'Application submitted');
       
       // Auto-assign to reviewer if enabled
       if (autoAssignReviewer && data.product_id) {
@@ -575,6 +852,69 @@ export async function reviewApplication(
       };
     }
 
+    const { data: actorProfile, error: actorError } = await supabase
+      .from('users')
+      .select('role, status')
+      .eq('id', user.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (actorError || !actorProfile) {
+      return {
+        data: null,
+        error: { message: actorError?.message || 'Unable to verify user role for reviewer assignment' },
+      };
+    }
+
+    if (actorProfile.status !== 'active' || !['super_admin', 'admin', 'credit_officer', 'head_of_credit'].includes(actorProfile.role)) {
+      return {
+        data: null,
+        error: { message: 'You do not have permission to assign reviewers' },
+      };
+    }
+
+    const { data: currentApplication, error: currentAppError } = await supabase
+      .from('loan_applications')
+      .select('id, status, created_by_user_id')
+      .eq('id', id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (currentAppError || !currentApplication) {
+      return { data: null, error: { message: currentAppError?.message || 'Application not found' } };
+    }
+
+    const canAssignReviewerOnApplication =
+      currentApplication.created_by_user_id === user.id ||
+      actorProfile.role === 'super_admin' ||
+      actorProfile.role === 'admin' ||
+      actorProfile.role === 'head_of_credit';
+    if (!canAssignReviewerOnApplication) {
+      return { data: null, error: { message: 'Only the creator, super admin, admin, or head of credit can assign a reviewer' } };
+    }
+
+    if (currentApplication.status !== 'submitted') {
+      return { data: null, error: { message: 'Only submitted applications can be assigned for review' } };
+    }
+
+    const { data: assignableReviewers, error: reviewerListError } = await supabase.rpc('list_assignable_reviewers', {});
+    if (reviewerListError) {
+      return {
+        data: null,
+        error: { message: reviewerListError.message || 'Failed to validate selected reviewer' },
+      };
+    }
+
+    const canAssignSelectedReviewer = ((assignableReviewers || []) as Array<{ id: string }>).some(
+      (reviewer) => reviewer.id === reviewer_id
+    );
+    if (!canAssignSelectedReviewer) {
+      return {
+        data: null,
+        error: { message: 'Selected reviewer is not eligible for assignment' },
+      };
+    }
+
     // Update application status
     const { data, error } = await supabase
       .from('loan_applications')
@@ -585,6 +925,7 @@ export async function reviewApplication(
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
+      .eq('status', 'submitted')
       .is('deleted_at', null)
       .select()
       .single();
@@ -593,9 +934,13 @@ export async function reviewApplication(
       return { data: null, error };
     }
 
-    // Create status history
+    // Create status history + persist assignment in dedicated table
     if (data) {
       await createStatusHistory(data.id, 'under_review', reviewer_id, 'Application under review');
+      const { error: assignmentError } = await createReviewAssignment(data.id, reviewer_id, user.id);
+      if (assignmentError) {
+        return { data: null, error: assignmentError };
+      }
     }
 
     return { data, error: null };
@@ -619,6 +964,55 @@ export async function approveApplication(
       };
     }
 
+    const { data: actorProfile, error: actorError } = await supabase
+      .from('users')
+      .select('role, status')
+      .eq('id', user.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (actorError || !actorProfile) {
+      return {
+        data: null,
+        error: { message: actorError?.message || 'Unable to verify user role for approval' },
+      };
+    }
+
+    if (actorProfile.status !== 'active' || !['super_admin', 'admin', 'head_of_credit'].includes(actorProfile.role)) {
+      return {
+        data: null,
+        error: { message: 'Only super admins, admins, and head of credit can approve applications' },
+      };
+    }
+
+    const { data: appToApprove, error: appFetchError } = await supabase
+      .from('loan_applications')
+      .select('id, status, reviewed')
+      .eq('id', id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (appFetchError || !appToApprove) {
+      return {
+        data: null,
+        error: { message: appFetchError?.message || 'Application not found' },
+      };
+    }
+
+    if (appToApprove.status !== 'under_review') {
+      return {
+        data: null,
+        error: { message: 'Only applications under review can be approved' },
+      };
+    }
+
+    if (appToApprove.reviewed !== true) {
+      return {
+        data: null,
+        error: { message: 'Application must be reviewed before approval' },
+      };
+    }
+
     const { error } = await supabase
       .from('loan_applications')
       .update({
@@ -628,6 +1022,8 @@ export async function approveApplication(
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
+      .eq('status', 'under_review')
+      .eq('reviewed', true)
       .is('deleted_at', null);
 
     if (error) {
@@ -641,6 +1037,7 @@ export async function approveApplication(
     }
 
     await createStatusHistory(id, 'approved', user.id, 'Application approved');
+    await completeActiveReviewAssignment(id, 'completed');
 
     // Return fresh record with relations for downstream screens.
     const { data: refreshed, error: refreshError } = await fetchLoanApplication(id);
@@ -690,9 +1087,10 @@ export async function rejectApplication(
       return { data: null, error };
     }
 
-    // Create status history
+    // Create status history + close assignment
     if (data) {
       await createStatusHistory(data.id, 'rejected', user.id, `Application rejected: ${rejection_reason}`);
+      await completeActiveReviewAssignment(data.id, 'completed');
     }
 
     return { data, error: null };
@@ -709,13 +1107,9 @@ export async function cancelApplication(
   reason?: string
 ): Promise<{ data: LoanApplication | null; error: any }> {
   try {
-    const { user, error: userError } = await getCurrentUserNetworkAware();
-
-    if (userError || !user) {
-      return {
-        data: null,
-        error: { message: 'User not authenticated' },
-      };
+    const { userId, error: actorError } = await resolveApplicationCrudActor();
+    if (actorError || !userId) {
+      return { data: null, error: actorError };
     }
 
     // Update application status
@@ -734,9 +1128,10 @@ export async function cancelApplication(
       return { data: null, error };
     }
 
-    // Create status history
+    // Create status history + close assignment
     if (data) {
-      await createStatusHistory(data.id, 'cancelled', user.id, reason || 'Application cancelled');
+      await createStatusHistory(data.id, 'cancelled', userId, reason || 'Application cancelled');
+      await completeActiveReviewAssignment(data.id, 'cancelled');
     }
 
     return { data, error: null };
@@ -766,6 +1161,7 @@ export async function markAsReviewed(
       .from('loan_applications')
       .update({
         reviewed: true,
+        reviewed_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
@@ -775,6 +1171,10 @@ export async function markAsReviewed(
 
     if (error) {
       return { data: null, error };
+    }
+
+    if (data) {
+      await completeActiveReviewAssignment(data.id, 'completed');
     }
 
     return { data, error: null };

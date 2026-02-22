@@ -85,15 +85,19 @@ export default function Clients() {
   const [isBulkActionLoading, setIsBulkActionLoading] = useState(false);
   const requestedEditId = searchParams.get('edit');
 
-  // Check if user can create/edit clients (admin or credit_officer)
+  // Check if user can create/edit clients (super_admin, admin, or credit_officer)
   const canEdit = useMemo(() => {
-    return userProfile?.role === 'admin' || userProfile?.role === 'credit_officer';
+    return (
+      userProfile?.role === 'super_admin' ||
+      userProfile?.role === 'admin' ||
+      userProfile?.role === 'credit_officer'
+    );
   }, [userProfile?.role]);
 
   // Check if user can edit a specific client
   // Admins can edit all clients, credit officers can only edit clients they created
   const canEditClient = (client: Client): boolean => {
-    if (userProfile?.role === 'admin') {
+    if (userProfile?.role === 'super_admin' || userProfile?.role === 'admin') {
       return true;
     }
     if (userProfile?.role === 'credit_officer') {
@@ -179,7 +183,7 @@ export default function Clients() {
   const totalPages = Math.ceil(sortedClients.length / itemsPerPage);
   const editableFilteredClients = sortedClients.filter((client) => canEditClient(client));
   const editablePaginatedClients = paginatedClients.filter((client) => canEditClient(client));
-  const canBulkDelete = userProfile?.role === 'admin';
+  const canBulkDelete = userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
 
   // Handle create
   const handleCreate = () => {
@@ -595,7 +599,7 @@ export default function Clients() {
                                 <Edit className="h-4 w-4" />
                               </Button>
                             )}
-                            {userProfile?.role === 'admin' && (
+                            {(userProfile?.role === 'super_admin' || userProfile?.role === 'admin') && (
                               <Button
                                 variant="ghost"
                                 size="icon"

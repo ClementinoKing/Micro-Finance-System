@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 
-export type RoleType = 'super_admin' | 'admin' | 'credit_officer';
+export type RoleType = 'super_admin' | 'admin' | 'credit_officer' | 'head_of_credit';
 export type RoleStatus = 'active' | 'inactive';
 
 export interface Role {
@@ -9,6 +9,7 @@ export interface Role {
   name: string;
   app_role: RoleType;
   loan_type: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null;
+  loan_types: Array<'civil' | 'business' | 'contract' | 'private_employee' | 'group'>;
   is_system: boolean;
   status: RoleStatus;
   created_at: string;
@@ -21,6 +22,7 @@ export interface CreateRoleData {
   name: string;
   app_role: RoleType;
   loan_type?: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null;
+  loan_types?: Array<'civil' | 'business' | 'contract' | 'private_employee' | 'group'>;
   status: RoleStatus;
 }
 
@@ -29,6 +31,7 @@ export interface UpdateRoleData {
   name?: string;
   app_role?: RoleType;
   loan_type?: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null;
+  loan_types?: Array<'civil' | 'business' | 'contract' | 'private_employee' | 'group'>;
   status?: RoleStatus;
 }
 
@@ -40,7 +43,14 @@ export async function fetchRoles(): Promise<{ data: Role[] | null; error: unknow
       .is('deleted_at', null)
       .order('created_at', { ascending: true });
 
-    return { data: (data as Role[]) || [], error };
+    const normalized = ((data as Role[]) || []).map((role) => ({
+      ...role,
+      loan_types: role.loan_types && role.loan_types.length > 0
+        ? role.loan_types
+        : (role.loan_type ? [role.loan_type] : []),
+    }));
+
+    return { data: normalized, error };
   } catch (error) {
     return { data: null, error };
   }
@@ -48,11 +58,16 @@ export async function fetchRoles(): Promise<{ data: Role[] | null; error: unknow
 
 export async function createRole(roleData: CreateRoleData): Promise<{ data: Role | null; error: unknown }> {
   try {
+    const normalizedLoanTypes = (roleData.loan_types || []).filter(Boolean);
     const { data, error } = await supabase
       .from('roles')
       .insert({
         ...roleData,
-        loan_type: roleData.app_role === 'credit_officer' ? roleData.loan_type ?? null : null,
+        loan_types: roleData.app_role === 'credit_officer' ? normalizedLoanTypes : [],
+        loan_type:
+          roleData.app_role === 'credit_officer'
+            ? (normalizedLoanTypes[0] ?? roleData.loan_type ?? null)
+            : null,
       })
       .select()
       .single();
@@ -65,12 +80,17 @@ export async function createRole(roleData: CreateRoleData): Promise<{ data: Role
 
 export async function updateRole(id: string, roleData: UpdateRoleData): Promise<{ data: Role | null; error: unknown }> {
   try {
+    const normalizedLoanTypes = (roleData.loan_types || []).filter(Boolean);
     const payload = {
       ...roleData,
+      loan_types:
+        roleData.app_role && roleData.app_role !== 'credit_officer'
+          ? []
+          : normalizedLoanTypes,
       loan_type:
         roleData.app_role && roleData.app_role !== 'credit_officer'
           ? null
-          : roleData.loan_type,
+          : (normalizedLoanTypes[0] ?? roleData.loan_type ?? null),
       updated_at: new Date().toISOString(),
     };
 
@@ -102,4 +122,3 @@ export async function deleteRole(id: string): Promise<{ error: unknown }> {
     return { error };
   }
 }
-

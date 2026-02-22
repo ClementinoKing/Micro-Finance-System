@@ -3,7 +3,7 @@ import type { CollectionItem } from '@/data/mockCollectionsData';
 import type { RepaymentSchedule } from './repaymentSchedules';
 import type { Loan } from './loans';
 import type { Client } from './clients';
-import { getBusinessDate, getBusinessDateObject } from './businessDate';
+import { getBusinessDateObject } from './businessDate';
 
 interface CollectionCaseState {
   loan_id: string;
@@ -11,6 +11,39 @@ interface CollectionCaseState {
   status: 'open' | 'resolved';
   reminders_sent_count: number;
   last_reminder_sent_at: string | null;
+}
+
+export type CollectionStatusFilter =
+  | 'all'
+  | 'overdue'
+  | 'delinquent'
+  | 'in_collections'
+  | 'resolved'
+  | 'upcoming'
+  | 'collected';
+
+export interface FetchCollectionsOptions {
+  page?: number;
+  pageSize?: number;
+  status?: CollectionStatusFilter;
+  search?: string;
+  sortBy?: keyof CollectionItem;
+  sortDirection?: 'asc' | 'desc';
+}
+
+interface FetchCollectionsSummary {
+  overdue: number;
+  upcoming: number;
+  collected: number;
+  totalAmount: number;
+  totalMonthly: number;
+  collectedAmount: number;
+}
+
+function toDateKeyLocal(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
 }
 
 /**
@@ -107,18 +140,400 @@ function calculateStatus(daysOverdue: number): 'overdue' | 'delinquent' | 'in_co
   return 'resolved';
 }
 
+function calculateDaysUntilDue(dueDate: string | null, referenceDate: Date): number | null {
+  if (!dueDate) return null;
+  const today = new Date(referenceDate);
+  today.setHours(0, 0, 0, 0);
+  const due = new Date(dueDate);
+  due.setHours(0, 0, 0, 0);
+  const diffTime = due.getTime() - today.getTime();
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  return diffDays >= 0 ? diffDays : null;
+}
+
+function buildCollectionsSummary(items: CollectionItem[], businessDate: Date): FetchCollectionsSummary {
+  const overdue = items.filter((item) => item.days_overdue > 0).length;
+  const upcoming = items.filter((item) => {
+    const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessDate);
+    return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
+  }).length;
+  const collected = items.filter((item) => item.status === 'collected').length;
+  const totalAmount = items.reduce((sum, item) => sum + item.outstanding_amount, 0);
+  const totalMonthly = items.reduce((sum, item) => sum + item.monthly_payment, 0);
+  const collectedAmount = items
+    .filter((item) => item.status === 'collected')
+    .reduce((sum, item) => sum + item.monthly_payment, 0);
+
+  return { overdue, upcoming, collected, totalAmount, totalMonthly, collectedAmount };
+}
+
+function normalizeText(value: string | null | undefined): string {
+  return (value || '').toLowerCase();
+}
+
+async function fetchCollectionsPaginated(
+  monthYear: string | undefined,
+  options: FetchCollectionsOptions
+): Promise<{
+  data: CollectionItem[] | null;
+  error: any;
+  total: number;
+  summary: FetchCollectionsSummary;
+}> {
+  const page = Math.max(1, options.page || 1);
+  const pageSize = Math.max(1, Math.min(100, options.pageSize || 10));
+  const statusFilter = options.status || 'all';
+  const searchQuery = (options.search || '').trim().toLowerCase();
+  const sortBy = options.sortBy;
+  const sortDirection = options.sortDirection || 'asc';
+
+  const today = await getBusinessDateObject();
+  let targetDate = today;
+  const collectionMonth = toCollectionMonthDate(monthYear, today);
+
+  if (monthYear) {
+    const [year, month] = monthYear.split('-').map(Number);
+    targetDate = new Date(year, month - 1, 1);
+  }
+
+  const todayStr = toDateKeyLocal(today);
+  const startOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth(), 1);
+  const endOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth() + 1, 0);
+  const startOfMonthStr = startOfMonth.toISOString().split('T')[0];
+  const endOfMonthStr = endOfMonth.toISOString().split('T')[0];
+
+  const sevenDaysBefore = new Date(targetDate);
+  sevenDaysBefore.setDate(sevenDaysBefore.getDate() - 7);
+  const sevenDaysBeforeStr = sevenDaysBefore.toISOString().split('T')[0];
+
+  const isCurrentMonth =
+    targetDate.getMonth() === today.getMonth() && targetDate.getFullYear() === today.getFullYear();
+  const isPastMonth = targetDate < new Date(today.getFullYear(), today.getMonth(), 1);
+
+  let schedulesOverdue: any[] = [];
+  let schedulesUpcoming: any[] = [];
+  let schedulesPaid: any[] = [];
+  let errorOverdue: any = null;
+  let errorUpcoming: any = null;
+  let errorPaid: any = null;
+
+  if (isPastMonth || isCurrentMonth) {
+    if (isPastMonth) {
+      const { data, error } = await supabase
+        .from('repayment_schedules')
+        .select('id,loan_id,payment_number,due_date,total_amount,paid_amount,paid_date,status,created_at')
+        .in('status', ['overdue', 'partial', 'pending'])
+        .gte('due_date', startOfMonthStr)
+        .lte('due_date', endOfMonthStr);
+      schedulesOverdue = data || [];
+      errorOverdue = error;
+    } else {
+      const { data, error } = await supabase
+        .from('repayment_schedules')
+        .select('id,loan_id,payment_number,due_date,total_amount,paid_amount,paid_date,status,created_at')
+        .in('status', ['overdue', 'partial', 'pending'])
+        .lt('due_date', todayStr);
+      schedulesOverdue = data || [];
+      errorOverdue = error;
+    }
+  }
+
+  if (isCurrentMonth || !isPastMonth) {
+    const startDate = isCurrentMonth ? sevenDaysBeforeStr : startOfMonthStr;
+    const { data, error } = await supabase
+      .from('repayment_schedules')
+      .select('id,loan_id,payment_number,due_date,total_amount,paid_amount,paid_date,status,created_at')
+      .eq('status', 'pending')
+      .gte('due_date', startDate)
+      .lte('due_date', endOfMonthStr);
+    schedulesUpcoming = data || [];
+    errorUpcoming = error;
+  }
+
+  if (isPastMonth || isCurrentMonth) {
+    const { data, error } = await supabase
+      .from('collections')
+      .select('id,loan_id,collection_date,amount,created_at')
+      .is('deleted_at', null)
+      .gte('collection_date', startOfMonthStr)
+      .lte('collection_date', endOfMonthStr);
+
+    schedulesPaid = (data || []).map((row: any) => ({
+      id: `collection-${row.id}`,
+      loan_id: row.loan_id,
+      due_date: row.collection_date,
+      total_amount: Number(row.amount || 0),
+      paid_amount: Number(row.amount || 0),
+      paid_date: row.collection_date,
+      payment_number: 0,
+      status: 'paid',
+      created_at: row.created_at,
+    }));
+    errorPaid = error;
+  }
+
+  const scheduleError = errorOverdue || errorUpcoming || errorPaid;
+  if (scheduleError) {
+    return {
+      data: null,
+      error: scheduleError,
+      total: 0,
+      summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+    };
+  }
+
+  const schedules = [...schedulesOverdue, ...schedulesUpcoming, ...schedulesPaid];
+  if (schedules.length === 0) {
+    return {
+      data: [],
+      error: null,
+      total: 0,
+      summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+    };
+  }
+
+  const loanScheduleMap = new Map<string, any[]>();
+  for (const schedule of schedules) {
+    if (!loanScheduleMap.has(schedule.loan_id)) loanScheduleMap.set(schedule.loan_id, []);
+    loanScheduleMap.get(schedule.loan_id)!.push(schedule);
+  }
+  const loanIds = Array.from(loanScheduleMap.keys());
+
+  const { data: loansData, error: loansError } = await supabase
+    .from('loans')
+    .select(`
+      id,
+      loan_number,
+      client_id,
+      principal_amount,
+      last_payment_date,
+      client:clients(id,first_name,last_name,email),
+      application:loan_applications(group_name)
+    `)
+    .in('id', loanIds);
+
+  if (loansError) {
+    return {
+      data: null,
+      error: loansError,
+      total: 0,
+      summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+    };
+  }
+
+  const { data: statesData, error: statesError } = await supabase
+    .from('collection_case_states')
+    .select('loan_id, collection_month, status, reminders_sent_count, last_reminder_sent_at')
+    .eq('collection_month', collectionMonth)
+    .in('loan_id', loanIds);
+
+  if (statesError) {
+    return {
+      data: null,
+      error: statesError,
+      total: 0,
+      summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+    };
+  }
+
+  const loanById = new Map<string, any>();
+  for (const loan of loansData || []) {
+    loanById.set(loan.id, loan);
+  }
+  const stateByLoanId = new Map<string, CollectionCaseState>();
+  for (const state of statesData || []) {
+    stateByLoanId.set((state as any).loan_id, state as CollectionCaseState);
+  }
+
+  const allCollections: CollectionItem[] = [];
+  const todayDate = new Date(todayStr);
+  for (const [loanId, loanSchedules] of loanScheduleMap.entries()) {
+    const loan = loanById.get(loanId);
+    if (!loan?.client) continue;
+
+    let oldestOverdue: any = null;
+    let nextUpcoming: any = null;
+    let mostRecentPaid: any = null;
+    let firstInstallmentNumber = Number.POSITIVE_INFINITY;
+    let monthlyPayment = 0;
+
+    for (const schedule of loanSchedules) {
+      const dueTime = new Date(schedule.due_date).getTime();
+      const dueDate = new Date(schedule.due_date);
+
+      if (schedule.payment_number > 0 && schedule.payment_number < firstInstallmentNumber) {
+        firstInstallmentNumber = schedule.payment_number;
+        monthlyPayment = Number(schedule.total_amount || 0);
+      }
+
+      if (schedule.status === 'paid') {
+        if (!mostRecentPaid || dueTime > new Date(mostRecentPaid.due_date).getTime()) {
+          mostRecentPaid = schedule;
+        }
+        continue;
+      }
+
+      if (dueDate < todayDate && ['overdue', 'pending', 'partial'].includes(String(schedule.status))) {
+        if (!oldestOverdue || dueTime < new Date(oldestOverdue.due_date).getTime()) {
+          oldestOverdue = schedule;
+        }
+        continue;
+      }
+
+      if (schedule.status === 'pending' && dueDate >= todayDate) {
+        if (!nextUpcoming || dueTime < new Date(nextUpcoming.due_date).getTime()) {
+          nextUpcoming = schedule;
+        }
+      }
+    }
+
+    const primarySchedule = oldestOverdue || nextUpcoming || mostRecentPaid;
+    if (!primarySchedule) continue;
+
+    const isPaid = primarySchedule.status === 'paid';
+    const daysOverdue = isPaid
+      ? 0
+      : Math.floor((todayDate.getTime() - new Date(primarySchedule.due_date).getTime()) / (1000 * 60 * 60 * 24));
+
+    const outstandingAmount = isPaid
+      ? 0
+      : loanSchedules
+          .filter((s) => s.status !== 'paid')
+          .reduce((sum, s) => {
+            if (s.status === 'partial') {
+              return sum + (Number(s.total_amount || 0) - Number(s.paid_amount || 0));
+            }
+            return sum + Number(s.total_amount || 0);
+          }, 0);
+
+    if (monthlyPayment <= 0 && loanSchedules.length > 0) {
+      const total = loanSchedules.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
+      monthlyPayment = total / loanSchedules.length;
+    }
+
+    let status: CollectionItem['status'];
+    if (isPaid) status = 'collected';
+    else if (daysOverdue > 0) status = calculateStatus(daysOverdue);
+    else status = 'resolved';
+
+    const clientName = loan.application?.group_name
+      ? loan.application.group_name
+      : `${loan.client.first_name} ${loan.client.last_name}`.trim();
+
+    const item: CollectionItem = {
+      id: `collection-${loanId}`,
+      loan_id: loanId,
+      loan_number: loan.loan_number,
+      client_id: loan.client_id,
+      client_name: clientName,
+      client_email: loan.client.email,
+      principal_amount: Number(loan.principal_amount || 0),
+      outstanding_amount: outstandingAmount,
+      monthly_payment: monthlyPayment,
+      days_overdue: Math.max(0, daysOverdue),
+      last_payment_date: primarySchedule.paid_date || loan.last_payment_date,
+      next_payment_date: primarySchedule.due_date,
+      status,
+      collection_priority: daysOverdue > 0 ? calculatePriority(daysOverdue, outstandingAmount) : 'low',
+      assigned_to: null,
+      notes: null,
+      created_at: primarySchedule.created_at,
+      updated_at: new Date().toISOString(),
+    };
+
+    const state = stateByLoanId.get(loanId);
+    if (state) {
+      item.reminders_sent_count = state.reminders_sent_count ?? 0;
+      item.last_reminder_sent_at = state.last_reminder_sent_at ?? null;
+      if (state.status === 'resolved') {
+        item.status = 'resolved';
+        item.collection_priority = 'low';
+        item.is_persisted_resolved = true;
+      }
+    }
+
+    allCollections.push(item);
+  }
+
+  let filtered = allCollections;
+
+  if (statusFilter !== 'all') {
+    if (statusFilter === 'upcoming') {
+      filtered = filtered.filter((item) => {
+        const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, today);
+        return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
+      });
+    } else {
+      filtered = filtered.filter((item) => item.status === statusFilter);
+    }
+  }
+
+  if (searchQuery) {
+    filtered = filtered.filter((item) => {
+      return (
+        normalizeText(item.loan_number).includes(searchQuery) ||
+        normalizeText(item.client_name).includes(searchQuery) ||
+        normalizeText(item.client_email).includes(searchQuery)
+      );
+    });
+  }
+
+  if (sortBy) {
+    filtered.sort((a, b) => {
+      const aValue = a[sortBy];
+      const bValue = b[sortBy];
+
+      if (aValue === null || aValue === undefined) return 1;
+      if (bValue === null || bValue === undefined) return -1;
+
+      if (typeof aValue === 'number' && typeof bValue === 'number') {
+        return sortDirection === 'asc' ? aValue - bValue : bValue - aValue;
+      }
+
+      const comparison = String(aValue).localeCompare(String(bValue));
+      return sortDirection === 'asc' ? comparison : -comparison;
+    });
+  } else {
+    filtered.sort((a, b) => {
+      if (!a.next_payment_date && !b.next_payment_date) {
+        return b.days_overdue - a.days_overdue;
+      }
+      if (!a.next_payment_date) return 1;
+      if (!b.next_payment_date) return -1;
+      const dateCompare = new Date(a.next_payment_date).getTime() - new Date(b.next_payment_date).getTime();
+      if (dateCompare !== 0) return dateCompare;
+      return b.days_overdue - a.days_overdue;
+    });
+  }
+
+  const total = filtered.length;
+  const summary = buildCollectionsSummary(filtered, today);
+  const start = (page - 1) * pageSize;
+  const pageRows = filtered.slice(start, start + pageSize);
+
+  return { data: pageRows, error: null, total, summary };
+}
+
 /**
  * Fetch collections data from repayment schedules
  * Queries overdue repayment schedules AND upcoming payments due in the specified month
  * Groups by loan and calculates collection metrics
  * @param monthYear - Optional string in format "YYYY-MM" to filter by specific month. Defaults to current month.
  */
-export async function fetchCollections(monthYear?: string): Promise<{
+export async function fetchCollections(
+  monthYear?: string,
+  options?: FetchCollectionsOptions
+): Promise<{
   data: CollectionItem[] | null;
   error: any;
+  total: number;
+  summary: FetchCollectionsSummary;
 }> {
   try {
-    const todayIso = await getBusinessDate();
+    if (options) {
+      return await fetchCollectionsPaginated(monthYear, options);
+    }
+
     const today = await getBusinessDateObject();
     let targetDate = today;
     const collectionMonth = toCollectionMonthDate(monthYear, today);
@@ -129,7 +544,7 @@ export async function fetchCollections(monthYear?: string): Promise<{
       targetDate = new Date(year, month - 1, 1);
     }
     
-    const todayStr = todayIso;
+    const todayStr = toDateKeyLocal(today);
     
     // Calculate start and end of target month
     const startOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth(), 1);
@@ -170,11 +585,23 @@ export async function fetchCollections(monthYear?: string): Promise<{
         const { data, error } = await supabase
           .from('repayment_schedules')
           .select(`
-            *,
+            id,
+            loan_id,
+            payment_number,
+            due_date,
+            total_amount,
+            paid_amount,
+            paid_date,
+            status,
+            created_at,
             loan:loans(
-              *,
-              client:clients(*),
-              application:loan_applications(*)
+              id,
+              loan_number,
+              client_id,
+              principal_amount,
+              last_payment_date,
+              client:clients(id,first_name,last_name,email),
+              application:loan_applications(group_name)
             )
           `)
           .in('status', ['overdue', 'partial', 'pending'])
@@ -189,11 +616,23 @@ export async function fetchCollections(monthYear?: string): Promise<{
         const { data, error } = await supabase
           .from('repayment_schedules')
           .select(`
-            *,
+            id,
+            loan_id,
+            payment_number,
+            due_date,
+            total_amount,
+            paid_amount,
+            paid_date,
+            status,
+            created_at,
             loan:loans(
-              *,
-              client:clients(*),
-              application:loan_applications(*)
+              id,
+              loan_number,
+              client_id,
+              principal_amount,
+              last_payment_date,
+              client:clients(id,first_name,last_name,email),
+              application:loan_applications(group_name)
             )
           `)
           .in('status', ['overdue', 'partial', 'pending'])
@@ -211,11 +650,23 @@ export async function fetchCollections(monthYear?: string): Promise<{
       const { data, error } = await supabase
         .from('repayment_schedules')
         .select(`
-          *,
+          id,
+          loan_id,
+          payment_number,
+          due_date,
+          total_amount,
+          paid_amount,
+          paid_date,
+          status,
+          created_at,
           loan:loans(
-            *,
-            client:clients(*),
-            application:loan_applications(*)
+            id,
+            loan_number,
+            client_id,
+            principal_amount,
+            last_payment_date,
+            client:clients(id,first_name,last_name,email),
+            application:loan_applications(group_name)
           )
         `)
         .eq('status', 'pending')
@@ -227,25 +678,44 @@ export async function fetchCollections(monthYear?: string): Promise<{
       errorUpcoming = error;
     }
     
-    // Get paid (collected) schedules for the target month
+    // Get paid (collected) history for the target month from dedicated collections table
     if (isPastMonth || isCurrentMonth) {
-      // Show paid schedules that were due in the target month
+      // Show collected rows in the selected month.
       const { data, error } = await supabase
-        .from('repayment_schedules')
+        .from('collections')
         .select(`
-          *,
+          id,
+          loan_id,
+          collection_date,
+          amount,
+          created_at,
           loan:loans(
-            *,
-            client:clients(*),
-            application:loan_applications(*)
+            id,
+            loan_number,
+            client_id,
+            principal_amount,
+            last_payment_date,
+            client:clients(id,first_name,last_name,email),
+            application:loan_applications(group_name)
           )
         `)
-        .eq('status', 'paid')
-        .gte('due_date', startOfMonthStr)
-        .lte('due_date', endOfMonthStr)
-        .order('due_date', { ascending: true });
-      
-      schedulesPaid = data || [];
+        .is('deleted_at', null)
+        .gte('collection_date', startOfMonthStr)
+        .lte('collection_date', endOfMonthStr)
+        .order('collection_date', { ascending: true });
+
+      schedulesPaid = (data || []).map((row: any) => ({
+        id: `collection-${row.id}`,
+        loan_id: row.loan_id,
+        due_date: row.collection_date,
+        total_amount: Number(row.amount || 0),
+        paid_amount: Number(row.amount || 0),
+        paid_date: row.collection_date,
+        payment_number: 0,
+        status: 'paid',
+        created_at: row.created_at,
+        loan: row.loan,
+      }));
       errorPaid = error;
     }
     
@@ -257,11 +727,21 @@ export async function fetchCollections(monthYear?: string): Promise<{
     ];
 
     if (scheduleError) {
-      return { data: null, error: scheduleError };
+      return {
+        data: null,
+        error: scheduleError,
+        total: 0,
+        summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+      };
     }
 
     if (!schedules || schedules.length === 0) {
-      return { data: [], error: null };
+      return {
+        data: [],
+        error: null,
+        total: 0,
+        summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+      };
     }
 
     // Group schedules by loan_id
@@ -292,33 +772,45 @@ export async function fetchCollections(monthYear?: string): Promise<{
     const collections: CollectionItem[] = [];
 
     for (const [loanId, { loan, schedules: loanSchedules }] of loanMap.entries()) {
-      // Find oldest overdue schedule, next upcoming schedule, or paid schedule
+      // Find oldest overdue schedule, next upcoming schedule, or most recent paid schedule in one pass.
       const todayDate = new Date(todayStr);
+      let oldestOverdue: (RepaymentSchedule & { loan: Loan & { client: Client } }) | null = null;
+      let nextUpcoming: (RepaymentSchedule & { loan: Loan & { client: Client } }) | null = null;
+      let mostRecentPaid: (RepaymentSchedule & { loan: Loan & { client: Client } }) | null = null;
+      let firstInstallmentAmount = Number.POSITIVE_INFINITY;
+      let monthlyPayment = 0;
+
+      for (const schedule of loanSchedules) {
+        const dueTime = new Date(schedule.due_date).getTime();
+        const dueDate = new Date(schedule.due_date);
+
+        if (schedule.payment_number > 0 && schedule.payment_number < firstInstallmentAmount) {
+          firstInstallmentAmount = schedule.payment_number;
+          monthlyPayment = Number(schedule.total_amount || 0);
+        }
+
+        if (schedule.status === 'paid') {
+          if (!mostRecentPaid || dueTime > new Date(mostRecentPaid.due_date).getTime()) {
+            mostRecentPaid = schedule;
+          }
+          continue;
+        }
+
+        if (dueDate < todayDate && ['overdue', 'pending', 'partial'].includes(String(schedule.status))) {
+          if (!oldestOverdue || dueTime < new Date(oldestOverdue.due_date).getTime()) {
+            oldestOverdue = schedule;
+          }
+          continue;
+        }
+
+        if (schedule.status === 'pending' && dueDate >= todayDate) {
+          if (!nextUpcoming || dueTime < new Date(nextUpcoming.due_date).getTime()) {
+            nextUpcoming = schedule;
+          }
+        }
+      }
       
-      const overdueSchedules = loanSchedules.filter(s => {
-        const dueDate = new Date(s.due_date);
-        return dueDate < todayDate && (s.status === 'overdue' || s.status === 'pending' || s.status === 'partial');
-      });
-      
-      const upcomingSchedules = loanSchedules.filter(s => {
-        const dueDate = new Date(s.due_date);
-        return dueDate >= todayDate && s.status === 'pending';
-      });
-      
-      const paidSchedules = loanSchedules.filter(s => s.status === 'paid');
-      
-      // Use oldest overdue schedule if exists, otherwise use next upcoming schedule, otherwise use paid schedule
-      const oldestSchedule = overdueSchedules
-        .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())[0];
-      
-      const nextUpcomingSchedule = upcomingSchedules
-        .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())[0];
-      
-      // Get most recent paid schedule for the month
-      const mostRecentPaidSchedule = paidSchedules
-        .sort((a, b) => new Date(b.due_date).getTime() - new Date(a.due_date).getTime())[0];
-      
-      const primarySchedule = oldestSchedule || nextUpcomingSchedule || mostRecentPaidSchedule;
+      const primarySchedule = oldestOverdue || nextUpcoming || mostRecentPaid;
       
       if (!primarySchedule) {
         continue; // Skip if no relevant schedules
@@ -342,15 +834,8 @@ export async function fetchCollections(monthYear?: string): Promise<{
           return sum + s.total_amount;
         }, 0);
 
-      // Calculate monthly payment amount
-      // Try to get the first repayment schedule (payment_number = 1) total_amount
-      const firstSchedule = loanSchedules
-        .sort((a, b) => a.payment_number - b.payment_number)[0];
-      
-      let monthlyPayment = 0;
-      if (firstSchedule) {
-        monthlyPayment = firstSchedule.total_amount;
-      } else if (loanSchedules.length > 0) {
+      // Fallback monthly payment to average where installment numbers are unavailable.
+      if (monthlyPayment <= 0 && loanSchedules.length > 0) {
         // Fallback: calculate average from all schedules
         const total = loanSchedules.reduce((sum, s) => sum + s.total_amount, 0);
         monthlyPayment = total / loanSchedules.length;
@@ -409,7 +894,12 @@ export async function fetchCollections(monthYear?: string): Promise<{
         .in('loan_id', loanIds);
 
       if (statesError) {
-        return { data: null, error: statesError };
+        return {
+          data: null,
+          error: statesError,
+          total: 0,
+          summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+        };
       }
 
       const stateByLoanId = new Map<string, CollectionCaseState>();
@@ -449,9 +939,19 @@ export async function fetchCollections(monthYear?: string): Promise<{
       return b.days_overdue - a.days_overdue;
     });
 
-    return { data: collections, error: null };
+    return {
+      data: collections,
+      error: null,
+      total: collections.length,
+      summary: buildCollectionsSummary(collections, today),
+    };
   } catch (error) {
-    return { data: null, error };
+    return {
+      data: null,
+      error,
+      total: 0,
+      summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+    };
   }
 }
 

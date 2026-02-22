@@ -701,14 +701,14 @@ export function getReportAggregator(reportId: string): (
   dateTo: string
 ) => Promise<ReportData> {
   const aggregators: Record<string, (dateFrom: string, dateTo: string) => Promise<ReportData>> = {
-    '1': aggregatePortfolioSummary,
-    '2': aggregateLoanPerformance,
-    '3': aggregateCollectionReport,
-    '4': aggregateFinancialSummary,
-    '5': aggregateClientReports,
-    '6': aggregateDisbursementReport,
-    '7': aggregateRepaymentAnalysis,
-    '8': aggregateProductPerformance,
+    portfolio_summary: aggregatePortfolioSummary,
+    loan_performance: aggregateLoanPerformance,
+    collections_overview: aggregateCollectionReport,
+    financial_summary: aggregateFinancialSummary,
+    client_reports: aggregateClientReports,
+    disbursement_register: aggregateDisbursementReport,
+    repayment_analysis: aggregateRepaymentAnalysis,
+    product_performance: aggregateProductPerformance,
   };
 
   const aggregator = aggregators[reportId];

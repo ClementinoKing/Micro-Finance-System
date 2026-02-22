@@ -278,9 +278,15 @@ export default function LoanDetail() {
   };
 
   // Check if loan can be disbursed (calculate before conditional returns)
-  // Both admins and credit officers can disburse loans
+  // Only admin, super admin, and head of credit can disburse loans
   const isPending = loan?.status === 'pending';
-  const canDisburse = isPending && userProfile?.role && (userProfile.role === 'admin' || userProfile.role === 'credit_officer');
+  const canDisburse =
+    isPending &&
+    (
+      userProfile?.role === 'admin' ||
+      userProfile?.role === 'super_admin' ||
+      userProfile?.role === 'head_of_credit'
+    );
   const totalCollateralValue = collaterals.reduce((sum, collateral) => sum + collateral.assessed_value, 0);
   const currentExposure = (loan?.outstanding_principal || 0) + (loan?.outstanding_interest || 0) + (loan?.accrued_penalties || 0);
   const hasReachedExposureThreshold = !!loan && (
@@ -416,6 +422,7 @@ export default function LoanDetail() {
   };
 
   const paidSchedules = schedules.filter(s => s.status === 'paid').length;
+  const partialSchedules = schedules.filter(s => s.status === 'partial').length;
   const overdueSchedules = schedules.filter(s => s.status === 'overdue').length;
   const pendingSchedules = schedules.filter(s => s.status === 'pending').length;
   const scheduleTotalPages = Math.ceil(schedules.length / scheduleItemsPerPage);
@@ -432,15 +439,30 @@ export default function LoanDetail() {
     fullCycleOutstanding,
   } = getLoanOutstandingBreakdown(loan);
   const contractualPaid = (loan.principal_paid || 0) + (loan.interest_paid || 0);
-  const paymentProgress = loan.term_months > 0
-    ? clampPercent(Math.round((loan.payments_made / loan.term_months) * 100))
-    : 0;
   const repaymentProgress = loan.total_amount > 0
     ? clampPercent(Math.round((contractualPaid / loan.total_amount) * 100))
     : 0;
   const principalProgress = loan.principal_amount > 0
     ? clampPercent(Math.round((loan.principal_paid / loan.principal_amount) * 100))
     : 0;
+  const totalScheduleCount = schedules.length;
+  const scheduleCompletionUnits = totalScheduleCount > 0
+    ? schedules.reduce((sum, schedule) => {
+        const total = Number(schedule.total_amount || 0);
+        if (total <= 0) return sum;
+        const paid = Number(schedule.paid_amount || 0);
+        return sum + Math.max(0, Math.min(1, paid / total));
+      }, 0)
+    : loan.payments_made;
+  const paymentProgress = totalScheduleCount > 0
+    ? clampPercent(Math.round((scheduleCompletionUnits / totalScheduleCount) * 100))
+    : (loan.term_months > 0
+      ? clampPercent(Math.round((loan.payments_made / loan.term_months) * 100))
+      : 0);
+  const formatProgressUnits = (value: number) => {
+    const rounded = Math.round(value * 10) / 10;
+    return Number.isInteger(rounded) ? String(Math.trunc(rounded)) : rounded.toFixed(1);
+  };
   const panelCardClass = 'border border-border/60 shadow-sm';
   const metricCardClass = 'border border-border/60 shadow-sm';
 
@@ -900,7 +922,7 @@ export default function LoanDetail() {
                     />
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {loan.payments_made} of {loan.term_months} payments completed
+                    {formatProgressUnits(scheduleCompletionUnits)} of {totalScheduleCount > 0 ? totalScheduleCount : loan.term_months} payments completed
                   </div>
                 </div>
                 
@@ -1036,7 +1058,7 @@ export default function LoanDetail() {
                   </div>
                   <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-yellow-100 dark:bg-yellow-900/30">
                     <div className="w-2 h-2 rounded-full bg-yellow-500" />
-                    <span className="font-medium text-yellow-800 dark:text-yellow-200">Pending: {pendingSchedules}</span>
+                    <span className="font-medium text-yellow-800 dark:text-yellow-200">Pending: {pendingSchedules + partialSchedules}</span>
                   </div>
                   {overdueSchedules > 0 && (
                     <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-100 dark:bg-red-900/30">
@@ -1507,9 +1529,9 @@ export default function LoanDetail() {
       {/* Manual Default Modal */}
       {isDefaultModalOpen &&
         createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
             <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={closeManualDefaultModal} />
-            <Card className="relative z-10 w-full max-w-lg border-red-200 shadow-lg">
+            <Card className="relative z-10 w-[calc(100vw-1rem)] max-w-lg max-h-[95dvh] overflow-y-auto border-red-200 shadow-lg sm:max-h-[90vh]">
               <CardHeader>
                 <CardTitle className="text-red-700">Mark Loan as Defaulted</CardTitle>
                 <CardDescription>
@@ -1544,14 +1566,15 @@ export default function LoanDetail() {
                   />
                 </div>
 
-                <div className="flex gap-2 justify-end">
-                  <Button variant="outline" onClick={closeManualDefaultModal} disabled={isDefaulting}>
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <Button variant="outline" onClick={closeManualDefaultModal} disabled={isDefaulting} className="w-full sm:w-auto">
                     Cancel
                   </Button>
                   <Button
                     variant="destructive"
                     onClick={handleManualDefault}
                     disabled={isDefaulting || defaultConfirmText.trim().toUpperCase() !== 'DEFAULT'}
+                    className="w-full sm:w-auto"
                   >
                     {isDefaulting ? 'Updating...' : 'Confirm Default'}
                   </Button>

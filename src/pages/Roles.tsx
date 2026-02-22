@@ -8,7 +8,6 @@ import {
   Edit,
   Trash2,
   Search,
-  ShieldCheck,
   Briefcase,
   UserCircle2,
   Sparkles,
@@ -30,28 +29,25 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 function formatRoleType(role: Role['app_role']) {
-  if (role === 'super_admin') return 'Super Admin';
   if (role === 'admin') return 'Admin';
   return 'Credit Officer';
 }
 
-function formatSpecialization(loanType: Role['loan_type']) {
-  if (!loanType) return '-';
-  if (loanType === 'contract') return 'Private';
-  if (loanType === 'private_employee') return 'Private Employee';
-  return loanType.charAt(0).toUpperCase() + loanType.slice(1);
+function formatSpecialization(role: Role) {
+  const loanTypes = role.loan_types && role.loan_types.length > 0
+    ? role.loan_types
+    : (role.loan_type ? [role.loan_type] : []);
+  if (loanTypes.length === 0) return 'None';
+  return loanTypes
+    .map((loanType) => {
+      if (loanType === 'contract') return 'Private';
+      if (loanType === 'private_employee') return 'Private Employee';
+      return loanType.charAt(0).toUpperCase() + loanType.slice(1);
+    })
+    .join(', ');
 }
 
 function getRoleVisuals(role: Role) {
-  if (role.app_role === 'super_admin') {
-    return {
-      border: 'border-emerald-200 dark:border-emerald-900',
-      chip: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900',
-      iconBg: 'bg-emerald-100 dark:bg-emerald-900/60',
-      iconColor: 'text-emerald-700 dark:text-emerald-300',
-      Icon: ShieldCheck,
-    };
-  }
   if (role.app_role === 'admin') {
     return {
       border: 'border-blue-200 dark:border-blue-900',
@@ -110,12 +106,16 @@ export default function Roles() {
         role.app_role.toLowerCase().includes(query)
     );
   }, [roles, searchQuery]);
+  const visibleRoles = useMemo(
+    () => filteredRoles.filter((role) => role.app_role !== 'super_admin'),
+    [filteredRoles]
+  );
 
-  const totalPages = Math.ceil(filteredRoles.length / itemsPerPage);
+  const totalPages = Math.ceil(visibleRoles.length / itemsPerPage);
   const paginatedRoles = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
-    return filteredRoles.slice(start, start + itemsPerPage);
-  }, [filteredRoles, currentPage]);
+    return visibleRoles.slice(start, start + itemsPerPage);
+  }, [visibleRoles, currentPage]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -282,7 +282,7 @@ export default function Roles() {
                     </div>
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-muted-foreground">Specialization</span>
-                      <span className="font-medium">{formatSpecialization(role.loan_type)}</span>
+                      <span className="font-medium">{formatSpecialization(role)}</span>
                     </div>
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-muted-foreground">System Managed</span>
@@ -323,7 +323,7 @@ export default function Roles() {
           <TablePagination
             currentPage={currentPage}
             totalPages={totalPages}
-            totalItems={filteredRoles.length}
+            totalItems={visibleRoles.length}
             itemsPerPage={itemsPerPage}
             onPageChange={setCurrentPage}
             className="p-4"

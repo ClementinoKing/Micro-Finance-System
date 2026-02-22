@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'admin' | 'credit_officer';
+export type UserRole = 'super_admin' | 'admin' | 'credit_officer' | 'head_of_credit';
 
 /**
  * Check if user has a specific role
@@ -22,14 +22,18 @@ export function hasAnyRole(userRole: UserRole | null | undefined, roles: UserRol
 export function canAccessRoute(userRole: UserRole | null | undefined, route: string): boolean {
   if (!userRole) return false;
 
+  if (route === '/simulation-clock') {
+    return userRole === 'super_admin';
+  }
+
   // Admin-only routes
-  const adminOnlyRoutes = ['/admin', '/roles', '/audit-log', '/simulation-clock'];
+  const adminOnlyRoutes = ['/admin', '/roles', '/audit-log', '/actions'];
   if (adminOnlyRoutes.includes(route)) {
     return userRole === 'admin' || userRole === 'super_admin';
   }
 
   // Credit officer and admin can access all routes except admin-only ones
-  if (userRole === 'credit_officer' || userRole === 'admin' || userRole === 'super_admin') {
+  if (userRole === 'credit_officer' || userRole === 'head_of_credit' || userRole === 'admin' || userRole === 'super_admin') {
     return !adminOnlyRoutes.includes(route) || userRole === 'admin' || userRole === 'super_admin';
   }
 
@@ -53,13 +57,13 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/loans',
       '/repayments',
       '/products',
+      '/actions',
       '/collections',
       '/accounting',
       '/reconciliation',
       '/reports',
       '/documents',
       '/communications',
-      '/simulation-clock',
       '/settings',
       '/admin',
       '/roles',
@@ -70,7 +74,7 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
 
   // Admin can access all routes
   if (userRole === 'admin' || userRole === 'super_admin') {
-    return [
+    const items = [
       '/dashboard',
       '/applications',
       '/my-reviews',
@@ -78,23 +82,29 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/loans',
       '/repayments',
       '/products',
+      '/actions',
       '/collections',
       '/accounting',
       '/reconciliation',
       '/reports',
       '/documents',
       '/communications',
-      '/simulation-clock',
       '/settings',
       '/admin',
       '/roles',
       '/audit-log',
       '/help',
     ];
+
+    if (userRole === 'super_admin') {
+      items.push('/simulation-clock');
+    }
+
+    return items;
   }
 
   // Credit officer can access all except admin routes
-  if (userRole === 'credit_officer') {
+  if (userRole === 'credit_officer' || userRole === 'head_of_credit') {
     return [
       '/dashboard',
       '/applications',
@@ -142,8 +152,8 @@ export function getAccessibleDashboardSections(
     };
   }
 
-  // Admin: All sections
-  if (userRole === 'admin') {
+  // Admin and super admin: All sections
+  if (userRole === 'admin' || userRole === 'super_admin') {
     return {
       showKPIs: true,
       showCharts: true,
@@ -153,7 +163,7 @@ export function getAccessibleDashboardSections(
   }
 
   // Credit Officer: All sections
-  if (userRole === 'credit_officer') {
+  if (userRole === 'credit_officer' || userRole === 'head_of_credit') {
     return {
       showKPIs: true,
       showCharts: true,

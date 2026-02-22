@@ -468,16 +468,26 @@ export async function disburseLoan(
       return { data: null, error: { message: 'User not authenticated' } };
     }
 
-    // 0. Verify user is admin or credit officer (both can disburse loans)
+    // 0. Best-effort pre-check for a clearer message when profile is available.
+    // Do not hard-fail on profile lookup issues; writes are still protected by RLS.
     const { data: userProfile, error: profileError } = await supabase
       .from('users')
       .select('role')
       .eq('id', user.id)
       .is('deleted_at', null)
-      .single();
+      .maybeSingle();
 
-    if (profileError || !userProfile || (userProfile.role !== 'admin' && userProfile.role !== 'credit_officer')) {
-      return { data: null, error: { message: 'Only administrators and credit officers can disburse loans' } };
+    if (
+      userProfile &&
+      userProfile.role !== 'admin' &&
+      userProfile.role !== 'super_admin' &&
+      userProfile.role !== 'head_of_credit'
+    ) {
+      return { data: null, error: { message: 'Only administrators and head of credit can disburse loans' } };
+    }
+
+    if (profileError) {
+      console.warn('[loans.disburse] profile lookup failed, deferring auth to RLS', profileError);
     }
 
     // 1. Fetch loan to compute totals for disbursement rules

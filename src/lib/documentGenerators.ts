@@ -15,6 +15,16 @@ export interface ReportData {
   data?: any[];
 }
 
+const PDF_THEME = {
+  brandPrimary: [37, 84, 166] as const,
+  brandPrimaryDark: [25, 56, 112] as const,
+  textStrong: [17, 24, 39] as const,
+  textMuted: [100, 116, 139] as const,
+  border: [226, 232, 240] as const,
+  rowAlt: [248, 250, 252] as const,
+  white: [255, 255, 255] as const,
+};
+
 /**
  * Format currency value
  */
@@ -40,42 +50,116 @@ function formatDate(dateString: string | null | undefined): string {
   }).format(date);
 }
 
+function setTextColor(doc: jsPDF, color: readonly [number, number, number]): void {
+  doc.setTextColor(color[0], color[1], color[2]);
+}
+
+function setFillColor(doc: jsPDF, color: readonly [number, number, number]): void {
+  doc.setFillColor(color[0], color[1], color[2]);
+}
+
+function setDrawColor(doc: jsPDF, color: readonly [number, number, number]): void {
+  doc.setDrawColor(color[0], color[1], color[2]);
+}
+
+async function loadImageAsPngDataUrl(url: string): Promise<{
+  dataUrl: string;
+  width: number;
+  height: number;
+}> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      const ctx = canvas.getContext('2d');
+
+      if (!ctx) {
+        reject(new Error('Could not create image canvas'));
+        return;
+      }
+
+      ctx.drawImage(img, 0, 0);
+      resolve({
+        dataUrl: canvas.toDataURL('image/png'),
+        width: canvas.width,
+        height: canvas.height,
+      });
+    };
+    img.onerror = () => reject(new Error(`Failed to load image from ${url}`));
+    img.src = url;
+  });
+}
+
 /**
  * Generate PDF report
  */
-export function generatePDF(reportData: ReportData, filename: string): void {
+export async function generatePDF(reportData: ReportData, filename: string): Promise<void> {
   const doc = new jsPDF();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  let yPosition = 20;
+  let yPosition = 14;
 
-  // Header
-  doc.setFontSize(18);
+  const reportPeriod = `${formatDate(reportData.dateRange.from)} - ${formatDate(reportData.dateRange.to)}`;
+  const generatedAt = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date());
+
+  // Branded header strip
+  const headerHeight = 28;
+  setFillColor(doc, PDF_THEME.brandPrimary);
+  doc.rect(0, 0, pageWidth, headerHeight, 'F');
+
+  setTextColor(doc, PDF_THEME.white);
+  let iconRendered = false;
+  const iconX = 14;
+  const iconY = 6;
+  const iconSize = 12;
+  try {
+    const icon = await loadImageAsPngDataUrl('/svg/Platinum_favicon.svg');
+    doc.addImage(icon.dataUrl, 'PNG', iconX, iconY, iconSize, iconSize);
+    iconRendered = true;
+  } catch {
+    // Fallback to text-only header when icon is unavailable.
+  }
+
+  const titleX = iconRendered ? iconX + iconSize + 4 : 14;
   doc.setFont('helvetica', 'bold');
-  doc.text(reportData.title, pageWidth / 2, yPosition, { align: 'center' });
-  yPosition += 10;
-
-  // Date range
+  doc.setFontSize(15);
+  doc.text('Platinum Finance', titleX, 11);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  const dateRangeText = `Period: ${formatDate(reportData.dateRange.from)} - ${formatDate(reportData.dateRange.to)}`;
-  doc.text(dateRangeText, pageWidth / 2, yPosition, { align: 'center' });
-  yPosition += 15;
+  doc.text('Operational Report', titleX, 17);
 
-  // Generated date
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.setTextColor(100, 100, 100);
-  doc.text(
-    `Generated: ${new Date().toLocaleString()}`,
-    pageWidth / 2,
-    yPosition,
-    { align: 'center' }
-  );
-  doc.setTextColor(0, 0, 0);
-  yPosition += 10;
+  doc.text(`Generated ${generatedAt}`, pageWidth - 14, 11, { align: 'right' });
+
+  // Title + metadata block
+  yPosition = headerHeight + 10;
+  setTextColor(doc, PDF_THEME.textStrong);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(16);
+  doc.text(reportData.title, 14, yPosition);
+  yPosition += 8;
+
+  setFillColor(doc, PDF_THEME.rowAlt);
+  setDrawColor(doc, PDF_THEME.border);
+  doc.roundedRect(14, yPosition - 4, pageWidth - 28, 12, 2, 2, 'FD');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  setTextColor(doc, PDF_THEME.textMuted);
+  doc.text(`Reporting Period: ${reportPeriod}`, 18, yPosition + 3);
+  yPosition += 16;
 
   // Summary section
   if (reportData.summary && Object.keys(reportData.summary).length > 0) {
+    setTextColor(doc, PDF_THEME.textStrong);
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
     doc.text('Summary', 14, yPosition);
@@ -95,9 +179,26 @@ export function generatePDF(reportData: ReportData, filename: string): void {
       startY: yPosition,
       head: [['Metric', 'Value']],
       body: summaryRows,
-      theme: 'striped',
-      headStyles: { fillColor: [66, 139, 202] },
-      styles: { fontSize: 9 },
+      theme: 'grid',
+      headStyles: {
+        fillColor: PDF_THEME.brandPrimary as any,
+        textColor: PDF_THEME.white as any,
+        fontStyle: 'bold',
+        fontSize: 9,
+        halign: 'left',
+      },
+      bodyStyles: {
+        textColor: PDF_THEME.textStrong as any,
+        fontSize: 9,
+      },
+      alternateRowStyles: {
+        fillColor: PDF_THEME.rowAlt as any,
+      },
+      styles: {
+        lineColor: PDF_THEME.border as any,
+        lineWidth: 0.1,
+        cellPadding: 2.5,
+      },
       margin: { left: 14, right: 14 },
     });
 
@@ -116,17 +217,17 @@ export function generatePDF(reportData: ReportData, filename: string): void {
       // Table title
       doc.setFontSize(12);
       doc.setFont('helvetica', 'bold');
+      setTextColor(doc, PDF_THEME.textStrong);
       doc.text(table.title, 14, yPosition);
       yPosition += 8;
 
       // Format rows - handle currency formatting
       const formattedRows = table.rows.map((row) =>
-        row.map((cell) => {
+        row.map((cell, cellIndex) => {
           if (typeof cell === 'number') {
             // Check if this column header suggests it's a currency field
-            const headerIndex = row.indexOf(cell);
-            if (headerIndex >= 0 && headerIndex < table.headers.length) {
-              const header = table.headers[headerIndex].toLowerCase();
+            if (cellIndex >= 0 && cellIndex < table.headers.length) {
+              const header = table.headers[cellIndex].toLowerCase();
               if (
                 header.includes('amount') ||
                 header.includes('total') ||
@@ -155,13 +256,30 @@ export function generatePDF(reportData: ReportData, filename: string): void {
         startY: yPosition,
         head: [table.headers],
         body: formattedRows,
-        theme: 'striped',
-        headStyles: { fillColor: [66, 139, 202] },
-        styles: { fontSize: 8 },
-        margin: { left: 14, right: 14 },
-        columnStyles: {
-          // Auto-adjust column widths
+        theme: 'grid',
+        headStyles: {
+          fillColor: PDF_THEME.brandPrimaryDark as any,
+          textColor: PDF_THEME.white as any,
+          fontStyle: 'bold',
+          fontSize: 8.5,
+          halign: 'left',
         },
+        bodyStyles: {
+          textColor: PDF_THEME.textStrong as any,
+          fontSize: 8,
+        },
+        alternateRowStyles: {
+          fillColor: PDF_THEME.rowAlt as any,
+        },
+        styles: {
+          lineColor: PDF_THEME.border as any,
+          lineWidth: 0.1,
+          cellPadding: 2,
+          overflow: 'linebreak',
+        },
+        margin: { left: 14, right: 14 },
+        tableLineColor: PDF_THEME.border as any,
+        tableLineWidth: 0.1,
       });
 
       yPosition = (doc as any).lastAutoTable.finalY + 15;
@@ -178,15 +296,20 @@ export function generatePDF(reportData: ReportData, filename: string): void {
   const totalPages = doc.getNumberOfPages();
   for (let i = 1; i <= totalPages; i++) {
     doc.setPage(i);
+    setDrawColor(doc, PDF_THEME.border);
+    doc.line(14, pageHeight - 14, pageWidth - 14, pageHeight - 14);
     doc.setFontSize(8);
-    doc.setTextColor(100, 100, 100);
+    setTextColor(doc, PDF_THEME.textMuted);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Platinum Finance Reports', 14, pageHeight - 9);
     doc.text(
       `Page ${i} of ${totalPages}`,
       pageWidth / 2,
-      pageHeight - 10,
+      pageHeight - 9,
       { align: 'center' }
     );
-    doc.setTextColor(0, 0, 0);
+    doc.text(`Period: ${reportPeriod}`, pageWidth - 14, pageHeight - 9, { align: 'right' });
+    setTextColor(doc, PDF_THEME.textStrong);
   }
 
   // Save PDF
@@ -307,20 +430,19 @@ export function generateReport(
   reportData: ReportData,
   format: 'pdf' | 'csv' | 'excel',
   filename?: string
-): void {
+): Promise<void> {
   const defaultFilename = `${reportData.title.replace(/\s+/g, '-')}-${reportData.dateRange.from}-to-${reportData.dateRange.to}.${format === 'excel' ? 'xlsx' : format}`;
   const finalFilename = filename || defaultFilename;
 
   switch (format) {
     case 'pdf':
-      generatePDF(reportData, finalFilename);
-      break;
+      return generatePDF(reportData, finalFilename);
     case 'excel':
       generateExcel(reportData, finalFilename);
-      break;
+      return Promise.resolve();
     case 'csv':
       generateCSV(reportData, finalFilename);
-      break;
+      return Promise.resolve();
     default:
       throw new Error(`Unsupported format: ${format}`);
   }

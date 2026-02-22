@@ -317,10 +317,22 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     if (repaymentsResult.error) return { data: null, error: repaymentsResult.error };
     if (schedulesResult.error) return { data: null, error: schedulesResult.error };
     if (collateralsResult.error) return { data: null, error: collateralsResult.error };
-    if (penaltyAccrualsResult.error) return { data: null, error: penaltyAccrualsResult.error };
-    if (par30Result.error) return { data: null, error: par30Result.error };
-    if (loanAuditResult.error) return { data: null, error: loanAuditResult.error };
-    if (statementLinksResult.error) return { data: null, error: statementLinksResult.error };
+
+    if (penaltyAccrualsResult.error) {
+      console.warn('[dashboard] penalty_accruals unavailable; continuing with defaults', penaltyAccrualsResult.error);
+    }
+    if (par30Result.error) {
+      console.warn('[dashboard] vw_par30_secure unavailable; continuing with defaults', par30Result.error);
+    }
+    if (loanAuditResult.error) {
+      console.warn('[dashboard] loan_audit_logs unavailable; continuing with defaults', loanAuditResult.error);
+    }
+    if (statementLinksResult.error) {
+      console.warn('[dashboard] amortization_statement_links unavailable; continuing with defaults', statementLinksResult.error);
+    }
+    if (usersResult.error) {
+      console.warn('[dashboard] users unavailable; collector names will fallback', usersResult.error);
+    }
 
     const allLoans = (loansResult.data || []) as LoanLite[];
     const loans = applyCreditOfficerScope(allLoans, userProfile);

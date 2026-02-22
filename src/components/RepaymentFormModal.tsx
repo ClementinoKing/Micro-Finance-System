@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -19,13 +19,15 @@ import {
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Copy, Paperclip, X } from 'lucide-react';
+import { Copy, Paperclip, X, Camera, Link2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import type { CreateRepaymentData } from '@/lib/repayments';
 import { fetchLoans, type LoanWithRelations } from '@/lib/loans';
 import { fetchRepaymentSchedules, type RepaymentScheduleWithRelations } from '@/lib/repayments';
 import { getLoanOutstandingBreakdown } from '@/lib/loanMath';
+import { generateSecureDocumentUploadLink } from '@/lib/documents';
+import { SecureUploadLinkCard } from '@/components/SecureUploadLinkCard';
 
 interface RepaymentFormModalProps {
   isOpen: boolean;
@@ -68,10 +70,12 @@ export function RepaymentFormModal({
     schedule_id: null,
     payment_date: new Date().toISOString().split('T')[0],
     amount: 0,
+    received_amount: 0,
     principal_amount: 0,
     interest_amount: 0,
     penalty_amount: 0,
     payment_method: 'cash',
+    payment_state: 'full',
     reference_number: null,
     receipt_number: null,
     notes: null,
@@ -81,9 +85,15 @@ export function RepaymentFormModal({
   const [loans, setLoans] = useState<LoanWithRelations[]>([]);
   const [schedules, setSchedules] = useState<RepaymentScheduleWithRelations[]>([]);
   const [attachments, setAttachments] = useState<File[]>([]);
+  const [generatedUploadLink, setGeneratedUploadLink] = useState('');
+  const [generatedLinkExpiresAt, setGeneratedLinkExpiresAt] = useState<string | null>(null);
+  const [isGeneratingLink, setIsGeneratingLink] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [receivedAmountInput, setReceivedAmountInput] = useState('0');
   const [scheduleSelectionMode, setScheduleSelectionMode] = useState<'auto' | 'multiple' | 'full_loan'>('auto');
   const [selectedScheduleIds, setSelectedScheduleIds] = useState<string[]>([]);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const selectedLoan = loans.find((loan) => loan.id === formData.loan_id) || null;
   const selectedSchedule = schedules.find((schedule) => schedule.id === formData.schedule_id) || null;
@@ -102,10 +112,12 @@ export function RepaymentFormModal({
         schedule_id: null,
         payment_date: new Date().toISOString().split('T')[0],
         amount: 0,
+        received_amount: 0,
         principal_amount: 0,
         interest_amount: 0,
         penalty_amount: 0,
         payment_method: 'cash',
+        payment_state: 'full',
         reference_number: null,
         receipt_number: null,
         notes: null,
@@ -113,6 +125,9 @@ export function RepaymentFormModal({
       });
       setErrors({});
       setAttachments([]);
+      setGeneratedUploadLink('');
+      setGeneratedLinkExpiresAt(null);
+      setReceivedAmountInput('0');
       setScheduleSelectionMode('auto');
       setSelectedScheduleIds([]);
     }
@@ -229,6 +244,13 @@ export function RepaymentFormModal({
     if (formData.amount <= 0) {
       newErrors.amount = 'Amount must be greater than 0';
     }
+    if (Number(formData.received_amount || 0) <= 0) {
+      newErrors.received_amount = 'Received amount must be greater than 0';
+    }
+    const calculatedTotal = formData.principal_amount + formData.interest_amount + (formData.penalty_amount || 0);
+    if (Math.abs(formData.amount - calculatedTotal) > 0.01) {
+      newErrors.amount = `Amount must equal principal (${formData.principal_amount}) + interest (${formData.interest_amount}) + penalty (${formData.penalty_amount || 0}) = ${roundTo2(calculatedTotal)}`;
+    }
     if (formData.principal_amount < 0) {
       newErrors.principal_amount = 'Principal amount cannot be negative';
     }
@@ -242,11 +264,6 @@ export function RepaymentFormModal({
       newErrors.schedule_id = 'Select at least one repayment schedule';
     }
 
-    const calculatedTotal = formData.principal_amount + formData.interest_amount + (formData.penalty_amount || 0);
-    if (Math.abs(formData.amount - calculatedTotal) > 0.01) {
-      newErrors.amount = `Amount must equal principal (${formData.principal_amount}) + interest (${formData.interest_amount}) + penalty (${formData.penalty_amount || 0}) = ${roundTo2(calculatedTotal)}`;
-    }
-
     return newErrors;
   };
 
@@ -255,7 +272,7 @@ export function RepaymentFormModal({
     const allErrors = buildValidationErrors();
     const relevantFields: Record<StepType, string[]> = {
       loan: ['loan_id'],
-      allocation: ['payment_date', 'amount', 'principal_amount', 'interest_amount', 'penalty_amount', 'schedule_id'],
+      allocation: ['payment_date', 'amount', 'received_amount', 'principal_amount', 'interest_amount', 'penalty_amount', 'schedule_id'],
       details: [],
       review: Object.keys(allErrors),
     };
@@ -310,26 +327,63 @@ export function RepaymentFormModal({
       const totalSelectedPenalty = selectedRows.reduce((sum, row) => sum + Number(getRemainingScheduleAmounts(row).penalty || 0), 0);
       const extraLoanPenalty = roundTo2(Math.max(0, accruedPenalty - totalSelectedPenalty));
 
+      const selectedTotal = roundTo2(
+        selectedRows.reduce((sum, row, index) => {
+          const remaining = getRemainingScheduleAmounts(row);
+          const penalty = roundTo2(remaining.penalty + (index === 0 ? extraLoanPenalty : 0));
+          return sum + roundTo2(remaining.principal + remaining.interest + penalty);
+        }, 0)
+      );
+      const receivedTotal = roundTo2(Number(formData.received_amount || 0));
+
+      if (receivedTotal > selectedTotal + 0.01) {
+        setErrors((prev) => ({
+          ...prev,
+          received_amount: 'Received amount exceeds selected schedules balance. Use Full Loan Balance for overpayments.',
+        }));
+        return;
+      }
+
+      let remainingReceived = receivedTotal;
       const batchItems: CreateRepaymentData[] = selectedRows.map((row, index) => {
         const remaining = getRemainingScheduleAmounts(row);
         const penalty = roundTo2(remaining.penalty + (index === 0 ? extraLoanPenalty : 0));
-        const amount = roundTo2(remaining.principal + remaining.interest + penalty);
+        const scheduledAmount = roundTo2(remaining.principal + remaining.interest + penalty);
+        const amount = roundTo2(Math.min(scheduledAmount, remainingReceived));
+        remainingReceived = roundTo2(Math.max(0, remainingReceived - amount));
+
+        const allocatedPenalty = roundTo2(Math.min(penalty, amount));
+        const afterPenalty = roundTo2(Math.max(0, amount - allocatedPenalty));
+        const allocatedInterest = roundTo2(Math.min(remaining.interest, afterPenalty));
+        const afterInterest = roundTo2(Math.max(0, afterPenalty - allocatedInterest));
+        const allocatedPrincipal = roundTo2(Math.min(remaining.principal, afterInterest));
+
+        const paymentState: 'full' | 'partial' = amount + 0.01 < scheduledAmount ? 'partial' : 'full';
+
+        const status: 'pending' = 'pending';
 
         return {
           loan_id: formData.loan_id,
           schedule_id: row.id,
           payment_date: formData.payment_date,
           amount,
-          principal_amount: roundTo2(remaining.principal),
-          interest_amount: roundTo2(remaining.interest),
-          penalty_amount: penalty,
+          received_amount: amount,
+          principal_amount: allocatedPrincipal,
+          interest_amount: allocatedInterest,
+          penalty_amount: allocatedPenalty,
           payment_method: formData.payment_method,
+          payment_state: paymentState,
           reference_number: formData.reference_number || null,
           receipt_number: formData.receipt_number || null,
           notes: formData.notes || null,
-          status: 'pending',
+          status,
         };
-      });
+      }).filter((item) => item.amount > 0);
+
+      if (batchItems.length === 0) {
+        setErrors((prev) => ({ ...prev, received_amount: 'Received amount must be greater than 0' }));
+        return;
+      }
 
       await onSubmit(
         {
@@ -342,13 +396,75 @@ export function RepaymentFormModal({
       return;
     }
 
-    await onSubmit(formData, attachments);
+    const receivedAmount = roundTo2(Number(formData.received_amount || 0));
+    const appliedPenalty = roundTo2(Math.min(outstandingPenalties, receivedAmount));
+    const remainingAfterPenalty = roundTo2(Math.max(0, receivedAmount - appliedPenalty));
+    const appliedInterest = roundTo2(Math.min(outstandingInterest, remainingAfterPenalty));
+    const remainingAfterInterest = roundTo2(Math.max(0, remainingAfterPenalty - appliedInterest));
+    const appliedPrincipal = roundTo2(Math.min(outstandingPrincipal, remainingAfterInterest));
+
+    const normalizedPayload: CreateRepaymentData = {
+      ...formData,
+      amount: receivedAmount,
+      received_amount: receivedAmount,
+      principal_amount: appliedPrincipal,
+      interest_amount: appliedInterest,
+      penalty_amount: appliedPenalty,
+      payment_state: receivedAmount + 0.01 < Number(formData.amount || 0) ? 'partial' : 'full',
+    };
+
+    await onSubmit(normalizedPayload, attachments);
+  };
+
+  const handleGenerateAttachmentLink = async () => {
+    if (!formData.loan_id) {
+      toast.error('Select a loan first');
+      return;
+    }
+    setIsGeneratingLink(true);
+    try {
+      const selectedLoan = loans.find((loan) => loan.id === formData.loan_id);
+      const { data, error } = await generateSecureDocumentUploadLink({
+        entityType: 'loan',
+        entityId: formData.loan_id,
+        applicationId: selectedLoan?.application_id || null,
+        documentType: 'other',
+        description: 'Repayment attachment',
+        expiresInSeconds: 300,
+      });
+      if (error || !data) {
+        throw new Error(error?.message || 'Failed to generate upload link');
+      }
+      setGeneratedUploadLink(data.url);
+      setGeneratedLinkExpiresAt(data.expiresAt);
+      toast.success('Secure upload link generated');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to generate upload link');
+    } finally {
+      setIsGeneratingLink(false);
+    }
   };
 
   useEffect(() => {
-    const total = roundTo2(formData.principal_amount + formData.interest_amount + (formData.penalty_amount || 0));
-    setFormData((prev) => ({ ...prev, amount: total }));
+    setFormData((prev) => {
+      const total = roundTo2(prev.principal_amount + prev.interest_amount + (prev.penalty_amount || 0));
+      if (Math.abs(prev.amount - total) <= 0.01) return prev;
+      const shouldSyncReceived = Math.abs(Number(prev.received_amount || 0) - prev.amount) <= 0.01;
+      return {
+        ...prev,
+        amount: total,
+        received_amount: shouldSyncReceived ? total : prev.received_amount,
+      };
+    });
   }, [formData.principal_amount, formData.interest_amount, formData.penalty_amount]);
+
+  useEffect(() => {
+    const parsedInput = parseFigure(receivedAmountInput);
+    const current = Number(formData.received_amount || 0);
+    if (Math.abs(parsedInput - current) > 0.01) {
+      setReceivedAmountInput(String(current));
+    }
+  }, [formData.received_amount]);
 
   useEffect(() => {
     if (!formData.loan_id) return;
@@ -452,6 +568,55 @@ export function RepaymentFormModal({
     0,
     Number(selectedLoan?.payments_remaining ?? selectedLoan?.term_months ?? 0)
   );
+  const selectedScheduleRemaining = useMemo(() => {
+    if (!selectedSchedule) return 0;
+    const remaining = getRemainingScheduleAmounts(selectedSchedule);
+    return roundTo2(remaining.principal + remaining.interest + remaining.penalty);
+  }, [selectedSchedule, schedules]);
+
+  const selectedMultipleRemaining = useMemo(() => {
+    if (scheduleSelectionMode !== 'multiple') return 0;
+    const selectedRows = schedules.filter((row) => selectedScheduleIds.includes(row.id));
+    const total = selectedRows.reduce((sum, row) => {
+      const remaining = getRemainingScheduleAmounts(row);
+      return sum + remaining.principal + remaining.interest + remaining.penalty;
+    }, 0);
+    return roundTo2(total);
+  }, [scheduleSelectionMode, schedules, selectedScheduleIds]);
+
+  const computedPaymentState = useMemo<'full' | 'partial'>(() => {
+    const receivedAmount = Number(formData.received_amount || 0);
+
+    if (scheduleSelectionMode === 'auto' && selectedSchedule) {
+      return receivedAmount + 0.01 < selectedScheduleRemaining ? 'partial' : 'full';
+    }
+    if (scheduleSelectionMode === 'full_loan') {
+      return receivedAmount + 0.01 < fullCycleOutstanding ? 'partial' : 'full';
+    }
+    if (scheduleSelectionMode === 'multiple') {
+      return receivedAmount + 0.01 < selectedMultipleRemaining ? 'partial' : 'full';
+    }
+    return 'full';
+  }, [
+    scheduleSelectionMode,
+    selectedSchedule,
+    formData.received_amount,
+    selectedScheduleRemaining,
+    fullCycleOutstanding,
+    selectedMultipleRemaining,
+  ]);
+
+  const paymentStateBadgeClass =
+    computedPaymentState === 'partial'
+      ? 'border-yellow-300 bg-yellow-50 text-yellow-800'
+      : 'border-green-300 bg-green-50 text-green-800';
+
+  useEffect(() => {
+    setFormData((prev) => {
+      if (prev.payment_state === computedPaymentState) return prev;
+      return { ...prev, payment_state: computedPaymentState };
+    });
+  }, [computedPaymentState]);
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget && !isLoading) {
@@ -463,11 +628,11 @@ export function RepaymentFormModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-2 sm:items-center sm:p-4"
       onClick={handleBackdropClick}
     >
       <Card
-        className="grid h-[92vh] w-full max-w-3xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden"
+        className="grid h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-3xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <CardHeader className="border-b bg-muted/20">
@@ -806,9 +971,44 @@ export function RepaymentFormModal({
                     readOnly
                     className={cn(errors.amount && 'border-destructive')}
                   />
-                  <p className="mt-1 text-xs text-muted-foreground">Auto-calculated from principal + interest + penalty</p>
                   {errors.amount && <p className="mt-1 text-sm text-destructive">{errors.amount}</p>}
                 </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="received_amount">Received Amount *</FieldLabel>
+                  <Input
+                    id="received_amount"
+                    type="text"
+                    inputMode="decimal"
+                    value={receivedAmountInput}
+                    onChange={(e) => {
+                      const nextInput = e.target.value;
+                      setReceivedAmountInput(nextInput);
+                      const receivedAmount = parseFigure(nextInput);
+                      setFormData((prev) => ({ ...prev, received_amount: receivedAmount }));
+                      setErrors((prev) => ({ ...prev, received_amount: '' }));
+                    }}
+                    className={cn(errors.received_amount && 'border-destructive')}
+                  />
+                  {errors.received_amount && <p className="mt-1 text-sm text-destructive">{errors.received_amount}</p>}
+                </Field>
+
+                <div className="rounded-md border bg-muted/20 p-3 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Payment State</span>
+                    <span className={cn('inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium', paymentStateBadgeClass)}>
+                      {computedPaymentState === 'partial' ? 'Partially Paid' : 'Fully Paid'}
+                    </span>
+                  </div>
+                  {(scheduleSelectionMode === 'auto' && selectedSchedule) && (
+                    <div className="mt-2 flex items-center justify-between">
+                      <span className="text-muted-foreground">Remaining After This Payment</span>
+                      <span className="font-medium">
+                        {formatFigure(Math.max(0, selectedScheduleRemaining - Number(formData.received_amount || 0)))}
+                      </span>
+                    </div>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <Field>
@@ -818,11 +1018,7 @@ export function RepaymentFormModal({
                       type="text"
                       inputMode="decimal"
                       value={formatFigure(formData.principal_amount || 0)}
-                      onChange={(e) => {
-                        const principal = parseFigure(e.target.value);
-                        setFormData((prev) => ({ ...prev, principal_amount: principal }));
-                        setErrors((prev) => ({ ...prev, principal_amount: '' }));
-                      }}
+                      readOnly
                       className={cn(errors.principal_amount && 'border-destructive')}
                     />
                     {errors.principal_amount && <p className="mt-1 text-sm text-destructive">{errors.principal_amount}</p>}
@@ -835,11 +1031,7 @@ export function RepaymentFormModal({
                       type="text"
                       inputMode="decimal"
                       value={formatFigure(formData.interest_amount || 0)}
-                      onChange={(e) => {
-                        const interest = parseFigure(e.target.value);
-                        setFormData((prev) => ({ ...prev, interest_amount: interest }));
-                        setErrors((prev) => ({ ...prev, interest_amount: '' }));
-                      }}
+                      readOnly
                       className={cn(errors.interest_amount && 'border-destructive')}
                     />
                     {errors.interest_amount && <p className="mt-1 text-sm text-destructive">{errors.interest_amount}</p>}
@@ -852,11 +1044,7 @@ export function RepaymentFormModal({
                       type="text"
                       inputMode="decimal"
                       value={formatFigure(formData.penalty_amount || 0)}
-                      onChange={(e) => {
-                        const penalty = parseFigure(e.target.value);
-                        setFormData((prev) => ({ ...prev, penalty_amount: penalty }));
-                        setErrors((prev) => ({ ...prev, penalty_amount: '' }));
-                      }}
+                      readOnly
                       className={cn(errors.penalty_amount && 'border-destructive')}
                     />
                     {errors.penalty_amount && <p className="mt-1 text-sm text-destructive">{errors.penalty_amount}</p>}
@@ -921,12 +1109,52 @@ export function RepaymentFormModal({
 
                 <Field>
                   <FieldLabel htmlFor="repayment_attachments">Attachments (Optional)</FieldLabel>
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => attachmentInputRef.current?.click()}
+                    >
+                      <Paperclip className="h-3.5 w-3.5 mr-1" />
+                      Choose Files
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => cameraInputRef.current?.click()}
+                    >
+                      <Camera className="h-3.5 w-3.5 mr-1" />
+                      Open Camera
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleGenerateAttachmentLink()}
+                      disabled={isGeneratingLink}
+                    >
+                      <Link2 className="h-3.5 w-3.5 mr-1" />
+                      {isGeneratingLink ? 'Generating...' : 'Generate Upload Link'}
+                    </Button>
+                  </div>
                   <Input
                     id="repayment_attachments"
                     type="file"
+                    ref={attachmentInputRef}
                     multiple
                     onChange={(e) => setAttachments(Array.from(e.target.files || []))}
                     accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif"
+                  />
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    className="hidden"
+                    multiple
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => setAttachments(Array.from(e.target.files || []))}
                   />
                   {attachments.length > 0 && (
                     <div className="mt-2 space-y-1">
@@ -937,6 +1165,9 @@ export function RepaymentFormModal({
                         </div>
                       ))}
                     </div>
+                  )}
+                  {generatedUploadLink && (
+                    <SecureUploadLinkCard url={generatedUploadLink} expiresAt={generatedLinkExpiresAt} />
                   )}
                 </Field>
               </FieldGroup>
@@ -973,7 +1204,7 @@ export function RepaymentFormModal({
                       <span className="text-muted-foreground">Payment Date</span>
                       <span className="font-medium text-right">{formData.payment_date || '-'}</span>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/20 p-3">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-2 rounded-md border bg-muted/20 p-3">
                       <div>
                         <p className="text-xs text-muted-foreground">Principal</p>
                         <p className="font-medium">{formatFigure(formData.principal_amount || 0)}</p>
@@ -990,12 +1221,23 @@ export function RepaymentFormModal({
                         <p className="text-xs text-muted-foreground">Total</p>
                         <p className="font-semibold">{formatFigure(formData.amount || 0)}</p>
                       </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">Received</p>
+                        <p className="font-semibold">{formatFigure(formData.received_amount || 0)}</p>
+                      </div>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-muted-foreground">Payment Method</span>
                       <span className="font-medium text-right">{formData.payment_method}</span>
                     </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">Payment State</span>
+                      <span className={cn('inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium', paymentStateBadgeClass)}>
+                        {computedPaymentState === 'partial' ? 'Partially Paid' : 'Fully Paid'}
+                      </span>
+                    </div>
                     {errors.amount && <p className="text-sm text-destructive">{errors.amount}</p>}
+                    {errors.received_amount && <p className="text-sm text-destructive">{errors.received_amount}</p>}
                     {attachments.length > 0 && (
                       <div className="rounded-md border p-3">
                         <p className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">Attachments</p>
@@ -1014,24 +1256,24 @@ export function RepaymentFormModal({
             )}
           </form>
 
-          <div className="flex justify-between gap-2 border-t px-6 py-4">
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={onClose} disabled={isLoading}>
+          <div className="flex flex-col gap-2 border-t px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <div className="flex w-full gap-2 sm:w-auto">
+              <Button type="button" variant="outline" onClick={onClose} disabled={isLoading} className="w-full sm:w-auto">
                 Cancel
               </Button>
               {!isFirstStep && (
-                <Button type="button" variant="outline" onClick={handlePrevious} disabled={isLoading}>
+                <Button type="button" variant="outline" onClick={handlePrevious} disabled={isLoading} className="w-full sm:w-auto">
                   Previous
                 </Button>
               )}
             </div>
-            <div>
+            <div className="w-full sm:w-auto">
               {!isLastStep ? (
-                <Button type="button" onClick={handleNext} disabled={isLoading}>
+                <Button type="button" onClick={handleNext} disabled={isLoading} className="w-full sm:w-auto">
                   Next
                 </Button>
               ) : (
-                <Button type="button" onClick={() => void handleFinalSubmit()} disabled={isLoading}>
+                <Button type="button" onClick={() => void handleFinalSubmit()} disabled={isLoading} className="w-full sm:w-auto">
                   {isLoading ? 'Recording...' : 'Record Repayment'}
                 </Button>
               )}

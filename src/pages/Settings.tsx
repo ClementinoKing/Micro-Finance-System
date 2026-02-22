@@ -609,6 +609,7 @@ export default function Settings() {
     const colors: Record<string, string> = {
       admin: 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200',
       credit_officer: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
+      head_of_credit: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200',
     };
     return colors[role] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   };
@@ -628,6 +629,7 @@ export default function Settings() {
     const labels: Record<string, string> = {
       admin: 'Administrator',
       credit_officer: 'Credit Officer',
+      head_of_credit: 'Head of Credit',
     };
     return labels[role] || role;
   };

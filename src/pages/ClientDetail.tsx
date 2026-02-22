@@ -44,7 +44,6 @@ import { fetchClient, updateClient, type UpdateClientData } from '@/lib/clients'
 import {
   uploadClientIdDocument,
   fetchDocuments,
-  getDocumentUrl,
   type Document as ClientDocument,
 } from '@/lib/documents';
 import { supabase } from '@/lib/supabase';
@@ -55,6 +54,8 @@ import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { ClientFormModal } from '@/components/ClientFormModal';
+import { DocumentESignModal } from '@/components/DocumentESignModal';
+import { useDocumentSignedDownload } from '@/hooks/useDocumentSignedDownload';
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
@@ -74,6 +75,22 @@ export default function ClientDetail() {
   const [applicationCurrentPage, setApplicationCurrentPage] = useState(1);
   const loanItemsPerPage = 8;
   const applicationItemsPerPage = 8;
+  const {
+    isModalOpen: isESignModalOpen,
+    isSubmitting: isESignSubmitting,
+    modalMode: eSignModalMode,
+    activeDocumentName,
+    existingSignature,
+    defaultClientFullName,
+    defaultClientIdNumber,
+    startSignedDownload,
+    closeModal: closeESignModal,
+    confirmExistingSignature,
+    submitSignature,
+  } = useDocumentSignedDownload({
+    capturedByUserId: userProfile?.id ?? null,
+    capturedByDisplayName: userProfile?.name ?? null,
+  });
 
   useEffect(() => {
     if (id) {
@@ -199,7 +216,8 @@ export default function ClientDetail() {
   };
 
   // Check if user can edit this client
-  const canEdit = userProfile?.role === 'admin' || 
+  const canEdit = userProfile?.role === 'super_admin' ||
+    userProfile?.role === 'admin' || 
     (userProfile?.role === 'credit_officer' && client?.created_by_user_id === userProfile.id);
 
   if (loading) {
@@ -268,12 +286,11 @@ export default function ClientDetail() {
   };
 
   const openDocument = async (document: ClientDocument) => {
-    const url = await getDocumentUrl(document.file_path);
-    if (!url) {
-      toast.error('Failed to open document');
-      return;
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    const fullName = `${client.first_name || ''} ${client.last_name || ''}`.trim();
+    await startSignedDownload(document, {
+      clientFullName: fullName || null,
+      clientIdNumber: client.id_number ?? null,
+    });
   };
 
   // Calculate statistics
@@ -685,7 +702,13 @@ export default function ClientDetail() {
           )}
 
           {/* Employment Information Card */}
-          {(client.employment_company || client.employment_position || client.employment_employee_number) && (
+          {(client.employment_company ||
+            client.employment_position ||
+            client.employment_employee_number ||
+            client.gross_monthly_income != null ||
+            client.other_income != null ||
+            client.total_gross_income != null ||
+            client.net_take_home_pay != null) && (
             <Card className={cn(panelCardClass, 'lg:col-span-6')}>
               <CardHeader className="border-b">
                 <div className="flex items-center gap-2">
@@ -738,6 +761,50 @@ export default function ClientDetail() {
                       </div>
                       <div className="text-base text-foreground">
                         {formatDate(client.employment_start_date)}
+                      </div>
+                    </div>
+                  )}
+                  {client.gross_monthly_income != null && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                        <DollarSign className="h-4 w-4" />
+                        Gross Monthly Income
+                      </div>
+                      <div className="text-base text-foreground">
+                        MWK {formatCurrency(client.gross_monthly_income)}
+                      </div>
+                    </div>
+                  )}
+                  {client.other_income != null && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                        <DollarSign className="h-4 w-4" />
+                        Other Income
+                      </div>
+                      <div className="text-base text-foreground">
+                        MWK {formatCurrency(client.other_income)}
+                      </div>
+                    </div>
+                  )}
+                  {client.total_gross_income != null && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                        <DollarSign className="h-4 w-4" />
+                        Total Gross Income
+                      </div>
+                      <div className="text-base text-foreground">
+                        MWK {formatCurrency(client.total_gross_income)}
+                      </div>
+                    </div>
+                  )}
+                  {client.net_take_home_pay != null && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                        <DollarSign className="h-4 w-4" />
+                        Net Take Home Pay
+                      </div>
+                      <div className="text-base text-foreground">
+                        MWK {formatCurrency(client.net_take_home_pay)}
                       </div>
                     </div>
                   )}
@@ -1097,6 +1164,19 @@ export default function ClientDetail() {
           isLoading={isSubmittingEdit}
         />
       )}
+
+      <DocumentESignModal
+        isOpen={isESignModalOpen}
+        mode={eSignModalMode}
+        documentName={activeDocumentName}
+        existingSignature={existingSignature}
+        defaultClientFullName={defaultClientFullName}
+        defaultClientIdNumber={defaultClientIdNumber}
+        isSubmitting={isESignSubmitting}
+        onClose={closeESignModal}
+        onConfirmExisting={confirmExistingSignature}
+        onSubmitSignature={submitSignature}
+      />
     </div>
   );
 }

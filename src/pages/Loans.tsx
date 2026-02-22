@@ -395,8 +395,8 @@ export default function Loans() {
       {/* Filters and Actions Bar */}
       <div className="flex flex-col gap-3">
         {/* Filters Row */}
-        <div className="flex flex-wrap items-end gap-3 p-4 bg-muted/30 rounded-lg border">
-          <div className="flex-1 min-w-[200px]">
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-4">
+          <div className="w-full sm:min-w-[200px] sm:flex-1">
             <Input
               placeholder="Search loans..."
               value={searchQuery}
@@ -405,7 +405,7 @@ export default function Loans() {
             />
           </div>
           <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as FilterStatus)}>
-            <SelectTrigger className="w-[140px] h-9">
+            <SelectTrigger className="h-9 w-full sm:w-[140px]">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -419,7 +419,7 @@ export default function Loans() {
             </SelectContent>
           </Select>
           <Select value={productFilter} onValueChange={setProductFilter}>
-            <SelectTrigger className="w-[160px] h-9">
+            <SelectTrigger className="h-9 w-full sm:w-[160px]">
               <SelectValue placeholder="Product" />
             </SelectTrigger>
             <SelectContent>
@@ -436,7 +436,7 @@ export default function Loans() {
               <X className="h-4 w-4" />
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={handleExport} className="h-9">
+          <Button variant="outline" size="sm" onClick={handleExport} className="h-9 w-full sm:w-auto">
             <Download className="h-4 w-4 mr-2" />
             Export
           </Button>

@@ -36,6 +36,7 @@ import {
   History,
   ClipboardCheck,
   FlaskConical,
+  Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -54,6 +55,7 @@ interface NavGroup {
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, group: 'top' },
+  { label: 'Actions', path: '/actions', icon: Sparkles, group: 'portfolio' },
   { label: 'Clients', path: '/clients', icon: Users, group: 'portfolio' },
   { label: 'Applications', path: '/applications', icon: FileText, group: 'portfolio' },
   { label: 'My Reviews', path: '/my-reviews', icon: ClipboardCheck, group: 'portfolio' },
@@ -102,7 +104,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
     const accessibleRoutes = getAccessibleNavItems(userRole);
     const appEnv = (import.meta.env.VITE_APP_ENV || '').toLowerCase();
     const isStaging = appEnv === 'staging';
-    const canSeeSimulationClock = isStaging && (userRole === 'admin' || userRole === 'super_admin');
+    const canSeeSimulationClock = isStaging && userRole === 'super_admin';
 
     return navItems.filter((item) => {
       if (!accessibleRoutes.includes(item.path)) return false;
