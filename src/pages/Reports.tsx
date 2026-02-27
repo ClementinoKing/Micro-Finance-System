@@ -198,7 +198,7 @@ export default function Reports() {
           {generatedReports.length === 0 ? (
             <div className="text-center py-10 text-muted-foreground">No generated reports yet</div>
           ) : (
-            <div className="rounded-md border overflow-x-auto">
+            <div className="rounded-md border">
               <Table>
                 <TableHeader>
                   <TableRow>

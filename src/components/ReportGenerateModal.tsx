@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -14,6 +14,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { X } from 'lucide-react';
 import type { ReportDefinition } from '@/lib/reports';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 
 interface ReportGenerateModalProps {
   isOpen: boolean;
@@ -40,6 +41,14 @@ export function ReportGenerateModal({
   const [dateTo, setDateTo] = useState(
     new Date().toISOString().split('T')[0]
   );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    lockBodyScroll();
+    return () => {
+      unlockBodyScroll();
+    };
+  }, [isOpen]);
 
   const handleConfirm = async () => {
     try {

@@ -9,7 +9,7 @@ import {
 } from '../emails/templates';
 import { CommunicationEmail } from '../emails/templates/CommunicationEmail';
 
-const BASE_URL = import.meta.env.VITE_APP_URL || window.location.origin;
+const BASE_URL = (import.meta.env.VITE_APP_URL || 'https://app.platinumfinancelimited.com').replace(/\/$/, '');
 
 interface SendEmailOptions {
   recipientEmail: string;
@@ -54,7 +54,7 @@ export async function sendWelcomeEmail(
   const html = await renderEmailTemplate(WelcomeEmail, {
     recipientName,
     recipientEmail,
-    loginUrl: `${BASE_URL}/login`,
+    loginUrl: `${BASE_URL}/`,
   });
 
   return sendEmailViaEdgeFunction({

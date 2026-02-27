@@ -8,7 +8,7 @@ type LinkStatus = 'active' | 'used' | 'expired' | 'revoked';
 
 const ALLOWED_ROLES = new Set(['admin', 'super_admin', 'credit_officer', 'head_of_credit']);
 const MAX_EXPIRY_SECONDS = 300;
-const DEFAULT_PUBLIC_UPLOAD_BASE_URL = 'https://platinum.paliponse.com';
+const DEFAULT_PUBLIC_UPLOAD_BASE_URL = 'https://app.platinumfinancelimited.com';
 
 function isEntityType(value: string): value is EntityType {
   return value === 'client' || value === 'application' || value === 'loan';

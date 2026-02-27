@@ -21,6 +21,7 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
 import { X, Search, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import { supabase } from '@/lib/supabase';
 import type {
   LoanApplication,
@@ -308,9 +309,9 @@ export function LoanApplicationFormModal({
   // Prevent body scroll when modal is open
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       return () => {
-        document.body.style.overflow = '';
+        unlockBodyScroll();
       };
     }
   }, [isOpen]);

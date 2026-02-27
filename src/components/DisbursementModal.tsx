@@ -19,6 +19,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { Loan } from '@/lib/loans';
 
 interface DisbursementModalProps {
@@ -66,13 +67,13 @@ export function DisbursementModal({
       const refNumber = generateReferenceNumber(loan.loan_number);
       setDisbursementReference(refNumber);
       setErrors({});
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
     } else {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     }
 
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen, loan]);
 

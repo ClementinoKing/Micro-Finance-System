@@ -25,6 +25,10 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 const PROFILE_CACHE_KEY_PREFIX = 'pf_user_profile_cache:'
+const PREFERENCES_CACHE_KEY_PREFIX = 'settings_preferences_cache_v3:'
+const DEFAULT_SESSION_TIMEOUT_MINUTES = 30
+const MIN_SESSION_TIMEOUT_MINUTES = 5
+const MAX_SESSION_TIMEOUT_MINUTES = 480
 
 function profileCacheKey(userId: string): string {
   return `${PROFILE_CACHE_KEY_PREFIX}${userId}`
@@ -64,6 +68,24 @@ function clearCachedProfile(userId?: string): void {
   }
 }
 
+function normalizeSessionTimeoutMinutes(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(parsed)) return DEFAULT_SESSION_TIMEOUT_MINUTES
+  return Math.min(MAX_SESSION_TIMEOUT_MINUTES, Math.max(MIN_SESSION_TIMEOUT_MINUTES, Math.round(parsed)))
+}
+
+function readCachedSessionTimeoutMinutes(userId: string): number | null {
+  try {
+    const raw = localStorage.getItem(`${PREFERENCES_CACHE_KEY_PREFIX}${userId}`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { sessionTimeoutMinutes?: number }
+    if (parsed.sessionTimeoutMinutes == null) return null
+    return normalizeSessionTimeoutMinutes(parsed.sessionTimeoutMinutes)
+  } catch {
+    return null
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<AuthSession | null>(null)
@@ -72,6 +94,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const profileFetchInFlight = useRef(false)
   const lastOfflineAtRef = useRef<number>(0)
+  const inactivityTimerRef = useRef<number | null>(null)
+  const inactivitySignOutInFlightRef = useRef(false)
+  const sessionTimeoutMinutesRef = useRef<number>(DEFAULT_SESSION_TIMEOUT_MINUTES)
+
+  const clearInactivityTimer = () => {
+    if (inactivityTimerRef.current !== null) {
+      window.clearTimeout(inactivityTimerRef.current)
+      inactivityTimerRef.current = null
+    }
+  }
+
+  const resetInactivityTimer = () => {
+    if (!session?.user) return
+    clearInactivityTimer()
+    inactivityTimerRef.current = window.setTimeout(() => {
+      if (inactivitySignOutInFlightRef.current) return
+      inactivitySignOutInFlightRef.current = true
+      signOut()
+        .catch(() => {})
+        .finally(() => {
+          inactivitySignOutInFlightRef.current = false
+        })
+    }, sessionTimeoutMinutesRef.current * 60 * 1000)
+  }
+
+  const loadSessionTimeoutMinutes = async (userId: string): Promise<number> => {
+    const cachedTimeout = readCachedSessionTimeoutMinutes(userId)
+    if (cachedTimeout !== null) {
+      return cachedTimeout
+    }
+
+    const { data, error } = await supabase.rpc('get_user_preferences')
+    if (!error && data) {
+      return normalizeSessionTimeoutMinutes((data as { session_timeout_minutes?: number }).session_timeout_minutes)
+    }
+
+    const { data: tableData } = await supabase
+      .from('user_preferences')
+      .select('session_timeout_minutes')
+      .eq('user_id', userId)
+      .maybeSingle()
+
+    return normalizeSessionTimeoutMinutes((tableData as { session_timeout_minutes?: number } | null)?.session_timeout_minutes)
+  }
 
   // Fetch user profile from users table (single-flight, avoids duplicate requests)
   const fetchUserProfile = async (userId: string) => {
@@ -241,6 +307,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  useEffect(() => {
+    if (!session?.user) {
+      clearInactivityTimer()
+      return
+    }
+
+    let cancelled = false
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'keydown',
+      'click',
+      'scroll',
+      'touchstart',
+    ]
+
+    const handleActivity = () => {
+      if (cancelled) return
+      resetInactivityTimer()
+    }
+
+    activityEvents.forEach((eventName) => {
+      window.addEventListener(eventName, handleActivity, { passive: true })
+    })
+
+    // Start timer immediately, then refresh value from preferences.
+    sessionTimeoutMinutesRef.current = DEFAULT_SESSION_TIMEOUT_MINUTES
+    resetInactivityTimer()
+
+    loadSessionTimeoutMinutes(session.user.id)
+      .then((minutes) => {
+        if (cancelled) return
+        sessionTimeoutMinutesRef.current = normalizeSessionTimeoutMinutes(minutes)
+        resetInactivityTimer()
+      })
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+      clearInactivityTimer()
+      activityEvents.forEach((eventName) => {
+        window.removeEventListener(eventName, handleActivity)
+      })
+    }
+  }, [session?.user?.id])
+
   const signIn = async (email: string, password: string) => {
     try {
       const { error } = await supabase.auth.signInWithPassword({
@@ -286,8 +397,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const resetPassword = async (email: string) => {
     try {
+      const appBaseUrl = (import.meta.env.VITE_APP_URL || 'https://app.platinumfinancelimited.com').replace(/\/$/, '')
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/reset-password`,
+        redirectTo: `${appBaseUrl}/reset-password`,
       })
       
       if (error) {

@@ -8,6 +8,7 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { CreateRoleData, Role, UpdateRoleData } from '@/lib/roles';
 
 interface RoleFormModalProps {
@@ -39,7 +40,7 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       if (role) {
         const normalizedRoleType: 'admin' | 'credit_officer' | 'head_of_credit' =
           role.app_role === 'credit_officer'
@@ -70,10 +71,10 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
       }
       setErrors({});
     } else {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     }
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen, role]);
 

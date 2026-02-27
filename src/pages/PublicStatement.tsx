@@ -380,7 +380,7 @@ export default function PublicStatement() {
                             No penalty accrual history available.
                           </div>
                         ) : (
-                          <div className="overflow-x-auto rounded-xl border border-slate-200">
+                          <div className="rounded-xl border border-slate-200">
                             <Table>
                               <TableHeader>
                                 <TableRow>
@@ -440,7 +440,7 @@ export default function PublicStatement() {
                     <CardTitle className="text-lg">Repayment Schedule</CardTitle>
                     <CardDescription>Complete installment breakdown including penalties.</CardDescription>
                   </CardHeader>
-                  <CardContent className="overflow-x-auto">
+                  <CardContent className="p-0">
                     <Table>
                       <TableHeader>
                         <TableRow>

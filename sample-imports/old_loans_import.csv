@@ -1,0 +1,6 @@
+loan_number,client_id,client_name,loan_type,product_name,principal_amount,disbursement_date,closed_date,total_paid,final_status
+LOAN-2024-0031,CLI-2024-0007,John Tembo,civil,Civil Servant Loan,250000,2024-01-15,2025-01-15,315350,completed
+LOAN-2023-0112,CLI-2023-0042,Mary Zimba,business,SME Working Capital Loan,500000,2023-07-01,2025-02-28,642000,completed
+LOAN-2022-0090,CLI-2022-0034,Patrick Lungu,private_employee,Private Employee Loan,180000,2022-05-20,2023-11-20,221400,completed
+LOAN-2023-0065,CLI-2023-0018,Thoko Kachale,contract,Contract Employee Loan,420000,2023-03-10,2024-10-10,0,written_off
+LOAN-2024-0044,CLI-2024-0026,Ruth Nkhoma,group,Group Loan,300000,2024-04-05,2025-06-05,365000,completed

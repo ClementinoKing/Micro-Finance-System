@@ -1175,6 +1175,18 @@ export async function markAsReviewed(
 
     if (data) {
       await completeActiveReviewAssignment(data.id, 'completed');
+      // Notify admin and super admin users that a reviewed application is ready for actions.
+      try {
+        const { error: notifyError } = await supabase.functions.invoke('notify-review-completed', {
+          body: { application_id: data.id },
+        });
+
+        if (notifyError) {
+          console.warn('Failed to send review completion notifications to admins:', notifyError);
+        }
+      } catch (notificationError) {
+        console.warn('Failed to send review completion notifications to admins:', notificationError);
+      }
     }
 
     return { data, error: null };

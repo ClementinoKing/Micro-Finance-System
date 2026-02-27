@@ -21,6 +21,7 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Copy, Paperclip, X, Camera, Link2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import { toast } from '@/lib/toast';
 import type { CreateRepaymentData } from '@/lib/repayments';
 import { fetchLoans, type LoanWithRelations } from '@/lib/loans';
@@ -104,7 +105,7 @@ export function RepaymentFormModal({
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       setCurrentStep(0);
       void loadLoans();
       setFormData({
@@ -132,7 +133,7 @@ export function RepaymentFormModal({
       setSelectedScheduleIds([]);
     }
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen]);
 

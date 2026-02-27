@@ -107,13 +107,13 @@ export function FloatingActionButton() {
       {/* Overlay */}
       {isOpen && (
         <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-sm z-40 transition-opacity duration-300"
+          className="fixed inset-0 bg-black/40 backdrop-blur-sm z-20 transition-opacity duration-300"
           onClick={() => setIsOpen(false)}
           aria-hidden="true"
         />
       )}
       
-      <div ref={fabRef} className="fixed bottom-4 right-4 md:bottom-6 md:right-6 z-50 flex flex-col items-end md:hidden">
+      <div ref={fabRef} className="fixed bottom-4 right-4 md:bottom-6 md:right-6 z-30 flex flex-col items-end md:hidden">
         {/* Quick Action Menu Items */}
         <div
           className={cn(

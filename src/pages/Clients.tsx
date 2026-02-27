@@ -85,19 +85,24 @@ export default function Clients() {
   const [isBulkActionLoading, setIsBulkActionLoading] = useState(false);
   const requestedEditId = searchParams.get('edit');
 
-  // Check if user can create/edit clients (super_admin, admin, or credit_officer)
+  // Check if user can create/edit clients
   const canEdit = useMemo(() => {
     return (
       userProfile?.role === 'super_admin' ||
       userProfile?.role === 'admin' ||
-      userProfile?.role === 'credit_officer'
+      userProfile?.role === 'credit_officer' ||
+      userProfile?.role === 'head_of_credit'
     );
   }, [userProfile?.role]);
 
   // Check if user can edit a specific client
-  // Admins can edit all clients, credit officers can only edit clients they created
+  // Admins and heads of credit can edit all clients; credit officers can only edit clients they created
   const canEditClient = (client: Client): boolean => {
-    if (userProfile?.role === 'super_admin' || userProfile?.role === 'admin') {
+    if (
+      userProfile?.role === 'super_admin' ||
+      userProfile?.role === 'admin' ||
+      userProfile?.role === 'head_of_credit'
+    ) {
       return true;
     }
     if (userProfile?.role === 'credit_officer') {
@@ -521,7 +526,7 @@ export default function Clients() {
       {/* Table */}
       <Card>
         <CardContent className="p-0">
-          <div className="rounded-md border overflow-x-auto">
+          <div className="rounded-md border">
             <Table>
               <TableHeader>
                 <TableRow>

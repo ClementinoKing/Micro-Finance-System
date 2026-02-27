@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { X, Edit, Send, CheckCircle, XCircle, Ban, Eye } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { LoanApplicationWithRelations, LoanApplicationStatusHistory } from '@/lib/loanApplications';
 import { fetchApplicationStatusHistory } from '@/lib/loanApplications';
 import { useAuth } from '@/contexts/AuthContext';
@@ -49,9 +50,9 @@ export function LoanApplicationDetailModal({
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       return () => {
-        document.body.style.overflow = '';
+        unlockBodyScroll();
       };
     }
   }, [isOpen]);

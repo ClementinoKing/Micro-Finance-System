@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Card,
   CardContent,
@@ -142,6 +142,7 @@ function getClientDisplayName(application: LoanApplicationWithRelations): string
 
 export default function Applications() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { userProfile } = useAuth();
   const [applications, setApplications] = useState<LoanApplicationWithRelations[]>([]);
   const [products, setProducts] = useState<LoanProduct[]>([]);
@@ -174,6 +175,7 @@ export default function Applications() {
   const [deletingApplicationId, setDeletingApplicationId] = useState<string | null>(null);
   const [cancellingApplicationId, setCancellingApplicationId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const requestedEditId = searchParams.get('edit');
 
   // Load data
   useEffect(() => {
@@ -426,6 +428,34 @@ export default function Applications() {
     return canAssignByRole && canManageCreatedFlow(app) && app.status === 'submitted';
   };
 
+  const clearEditQuery = useCallback(() => {
+    if (!searchParams.get('edit')) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('edit');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  // Open edit modal when arriving with ?edit=<applicationId>
+  useEffect(() => {
+    if (!requestedEditId || applications.length === 0) return;
+
+    const applicationToEdit = applications.find((app) => app.id === requestedEditId);
+    if (!applicationToEdit) {
+      toast.error('Application not found');
+      clearEditQuery();
+      return;
+    }
+
+    if (!canPerformActionsOnApp(applicationToEdit) || applicationToEdit.status !== 'draft') {
+      toast.error('Only draft applications can be edited');
+      clearEditQuery();
+      return;
+    }
+
+    setEditingApplication(applicationToEdit);
+    setIsFormModalOpen(true);
+  }, [requestedEditId, applications, clearEditQuery, userProfile?.role, userProfile?.id]);
+
   // Handle edit
   const handleEdit = (application: LoanApplicationWithRelations) => {
     if (!canPerformActionsOnApp(application)) {
@@ -564,6 +594,7 @@ export default function Applications() {
       await loadData();
       setIsFormModalOpen(false);
       setEditingApplication(null);
+      clearEditQuery();
     } catch (err: any) {
       toast.error(err.message || 'An error occurred');
     } finally {
@@ -698,7 +729,7 @@ export default function Applications() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border overflow-x-auto">
+          <div className="rounded-md border">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -979,6 +1010,7 @@ export default function Applications() {
         onClose={() => {
           setIsFormModalOpen(false);
           setEditingApplication(null);
+          clearEditQuery();
         }}
         onSubmit={handleFormSubmit}
         application={editingApplication}

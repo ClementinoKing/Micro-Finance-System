@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -8,6 +9,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { CheckCircle, X, AlertTriangle } from 'lucide-react';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 
 interface ConfirmRepaymentModalProps {
   isOpen: boolean;
@@ -26,6 +28,14 @@ export function ConfirmRepaymentModal({
   amount,
   isLoading = false,
 }: ConfirmRepaymentModalProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    lockBodyScroll();
+    return () => {
+      unlockBodyScroll();
+    };
+  }, [isOpen]);
+
   const handleConfirm = async () => {
     try {
       await onConfirm();

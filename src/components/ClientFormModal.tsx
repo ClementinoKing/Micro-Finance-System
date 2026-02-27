@@ -19,6 +19,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { X, Camera, Link2, Paperclip } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { Client, CreateClientData, UpdateClientData } from '@/lib/clients';
 import { GoogleMapLocationPicker } from '@/components/GoogleMapLocationPicker';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
@@ -286,7 +287,7 @@ export function ClientFormModal({
   useEffect(() => {
     if (isOpen) {
       // Prevent body scroll when modal is open
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       
       if (client) {
         const parsedMainPhone = splitPhoneNumber(client.main_phone);
@@ -384,12 +385,12 @@ export function ClientFormModal({
       setCurrentStep(0);
     } else {
       // Restore body scroll when modal is closed
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     }
 
     // Cleanup: restore scroll on unmount
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen, client]);
 

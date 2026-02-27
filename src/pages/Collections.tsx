@@ -568,7 +568,7 @@ export default function Collections() {
             </div>
           ) : (
             <>
-              <div className="rounded-md border overflow-hidden">
+              <div className="rounded-md border">
               <Table className="table-auto [&_th]:h-9 [&_th]:px-2 [&_td]:px-2 [&_td]:py-2">
                 <TableHeader className="bg-muted/30">
                   <TableRow>

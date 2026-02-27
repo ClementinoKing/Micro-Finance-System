@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/table';
 import { X, Calendar, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import { fetchRepaymentSchedules, type RepaymentScheduleWithRelations } from '@/lib/repayments';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { TablePagination } from '@/components/ui/TablePagination';
@@ -118,9 +119,9 @@ export function RepaymentScheduleModal({
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       return () => {
-        document.body.style.overflow = '';
+        unlockBodyScroll();
       };
     }
   }, [isOpen]);
@@ -236,7 +237,7 @@ export function RepaymentScheduleModal({
                   <h3 className="text-lg font-semibold mb-3 text-red-600">
                     Overdue Payments ({overdueSchedules.length})
                   </h3>
-                  <div className="overflow-x-auto">
+                  <div className="rounded-md border">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -315,7 +316,7 @@ export function RepaymentScheduleModal({
 
               <div>
                 <h3 className="text-lg font-semibold mb-3">All Payments</h3>
-                <div className="overflow-x-auto">
+                <div className="rounded-md border">
                 <Table>
                   <TableHeader>
                     <TableRow>

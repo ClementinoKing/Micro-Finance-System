@@ -662,7 +662,7 @@ export default function LoanDetail() {
                   )}
                 </CardHeader>
                 <CardContent className="pt-6">
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto touch-pan-x [-webkit-overflow-scrolling:touch]">
                     <table className="w-full border-collapse">
                       <thead>
                         <tr className="border-b">
@@ -1082,7 +1082,7 @@ export default function LoanDetail() {
                 </div>
               ) : (
                 <>
-                  <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                  <div className="rounded-lg border overflow-hidden">
                     <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/50">

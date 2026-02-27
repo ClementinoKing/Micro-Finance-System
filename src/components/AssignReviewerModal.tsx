@@ -18,6 +18,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { X, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { User } from '@/lib/users';
 import { toast } from '@/lib/toast';
 import { supabase } from '@/lib/supabase';
@@ -46,13 +47,13 @@ export function AssignReviewerModal({
       loadReviewers();
       setSelectedReviewerId('');
       setErrors({});
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
     } else {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     }
 
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen]);
 

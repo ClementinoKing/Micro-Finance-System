@@ -19,6 +19,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Eye, EyeOff, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { User, CreateUserData, UpdateUserData } from '@/lib/users';
 import { fetchRoles, type Role } from '@/lib/roles';
 import { fetchPermissions, fetchRolePermissionIds, type Permission } from '@/lib/permissions';
@@ -61,7 +62,7 @@ export function UserFormModal({
   useEffect(() => {
     if (isOpen) {
       // Prevent body scroll when modal is open
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       
       if (user) {
         setFormData({
@@ -87,12 +88,12 @@ export function UserFormModal({
       setShowPassword(false);
     } else {
       // Restore body scroll when modal is closed
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     }
 
     // Cleanup: restore scroll on unmount
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen, user]);
 

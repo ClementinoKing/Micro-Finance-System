@@ -20,6 +20,7 @@ import { FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { LoanProduct, CreateLoanProductData, UpdateLoanProductData } from '@/lib/loanProducts';
 
 interface ProductFormModalProps {
@@ -84,7 +85,7 @@ export function ProductFormModal({
   useEffect(() => {
     if (isOpen) {
       // Prevent body scroll when modal is open
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       
       if (product) {
         setFormData({
@@ -155,12 +156,12 @@ export function ProductFormModal({
       setActiveTab('basic');
     } else {
       // Restore body scroll when modal is closed
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     }
 
     // Cleanup: restore scroll on unmount
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen, product]);
 

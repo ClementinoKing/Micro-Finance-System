@@ -37,6 +37,7 @@ import {
   ClipboardCheck,
   FlaskConical,
   Sparkles,
+  FileUp,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -60,6 +61,7 @@ const navItems: NavItem[] = [
   { label: 'Applications', path: '/applications', icon: FileText, group: 'portfolio' },
   { label: 'My Reviews', path: '/my-reviews', icon: ClipboardCheck, group: 'portfolio' },
   { label: 'Loans', path: '/loans', icon: CreditCard, group: 'portfolio' },
+  { label: 'Import Loans', path: '/import-loans', icon: FileUp, group: 'portfolio' },
   { label: 'Repayments', path: '/repayments', icon: Receipt, group: 'portfolio' },
   { label: 'Collections', path: '/collections', icon: FolderKanban, group: 'portfolio' },
   { label: 'Products', path: '/products', icon: Package, group: 'operations' },
@@ -236,7 +238,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   return (
     <div
       className={cn(
-        'flex h-screen flex-col border-r border-primary-foreground/20 bg-primary text-primary-foreground dark:border-white/10 dark:bg-[#0b111b] transition-all duration-300',
+        'flex h-[100dvh] md:h-screen flex-col border-r border-primary-foreground/20 bg-primary text-primary-foreground dark:border-white/10 dark:bg-[#0b111b] transition-all duration-300',
         isCollapsed && !isMobile ? 'w-16' : 'w-64',
         isMobile && 'w-72'
       )}

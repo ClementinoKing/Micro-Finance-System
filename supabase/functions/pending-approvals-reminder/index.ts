@@ -11,7 +11,7 @@ import { getEffectiveBusinessDate } from '../_shared/businessDate.ts';
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
-const BASE_URL = Deno.env.get('BASE_URL') || 'https://platinumfinancelimited.com';
+const BASE_URL = Deno.env.get('BASE_URL') || 'https://app.platinumfinancelimited.com';
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {

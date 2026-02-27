@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { DocumentSignature } from '@/lib/documentSignatures';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 
 export interface DocumentESignModalProps {
   isOpen: boolean;
@@ -50,6 +51,14 @@ export function DocumentESignModal({
   const [clientIdNumber, setClientIdNumber] = useState('');
   const [hasSignatureStroke, setHasSignatureStroke] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    lockBodyScroll();
+    return () => {
+      unlockBodyScroll();
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) {

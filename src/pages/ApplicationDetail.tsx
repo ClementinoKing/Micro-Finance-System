@@ -805,7 +805,7 @@ export default function ApplicationDetail() {
                 )}
               </CardHeader>
               <CardContent>
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto touch-pan-x [-webkit-overflow-scrolling:touch]">
                   <table className="w-full border-collapse">
                     <thead>
                       <tr className="border-b">

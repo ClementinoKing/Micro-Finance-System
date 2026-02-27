@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -9,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { AlertTriangle, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -33,6 +35,14 @@ export function ConfirmModal({
   variant = 'default',
   isLoading = false,
 }: ConfirmModalProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    lockBodyScroll();
+    return () => {
+      unlockBodyScroll();
+    };
+  }, [isOpen]);
+
   const handleConfirm = async () => {
     try {
       await onConfirm();

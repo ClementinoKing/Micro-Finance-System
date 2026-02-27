@@ -157,7 +157,7 @@ serve(async (req) => {
       );
     }
 
-    const allowedRoles = new Set(['admin', 'super_admin', 'credit_officer']);
+    const allowedRoles = new Set(['admin', 'super_admin', 'credit_officer', 'head_of_credit']);
     if (!allowedRoles.has(requester.role)) {
       return new Response(
         JSON.stringify({ error: 'Insufficient permissions' }),

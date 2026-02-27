@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Settings as SettingsIcon,
   Lock,
@@ -72,7 +73,7 @@ export default function Settings() {
   });
   const [disableMfaPassword, setDisableMfaPassword] = useState('');
 
-  const PREFERENCES_CACHE_KEY_PREFIX = 'settings_preferences_cache_v2:';
+  const PREFERENCES_CACHE_KEY_PREFIX = 'settings_preferences_cache_v3:';
   const PREFERENCES_CACHE_TTL_MS = 10 * 60 * 1000;
   const MFA_CACHE_KEY_PREFIX = 'settings_mfa_cache_v1:';
   const MFA_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -81,7 +82,9 @@ export default function Settings() {
   const [preferences, setPreferences] = useState({
     emailNotifications: true,
     whatsappNotifications: false,
+    sessionTimeoutMinutes: 30,
   });
+  const sessionTimeoutOptions = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 480];
 
   const [mfaLoading, setMfaLoading] = useState(false);
   const [mfaBusy, setMfaBusy] = useState(false);
@@ -95,9 +98,12 @@ export default function Settings() {
   const [showBackupCodesPanel, setShowBackupCodesPanel] = useState(false);
 
   const hasSamePreferences = (
-    a: { emailNotifications: boolean; whatsappNotifications: boolean },
-    b: { emailNotifications: boolean; whatsappNotifications: boolean }
-  ) => a.emailNotifications === b.emailNotifications && a.whatsappNotifications === b.whatsappNotifications;
+    a: { emailNotifications: boolean; whatsappNotifications: boolean; sessionTimeoutMinutes: number },
+    b: { emailNotifications: boolean; whatsappNotifications: boolean; sessionTimeoutMinutes: number }
+  ) =>
+    a.emailNotifications === b.emailNotifications &&
+    a.whatsappNotifications === b.whatsappNotifications &&
+    a.sessionTimeoutMinutes === b.sessionTimeoutMinutes;
 
   const hasSameMfaFactors = (a: MfaFactor[], b: MfaFactor[]) => {
     if (a.length !== b.length) return false;
@@ -301,6 +307,7 @@ export default function Settings() {
       const { error: rpcError } = await supabase.rpc('upsert_user_preferences', {
         p_email_notifications: nextPreferences.emailNotifications,
         p_whatsapp_notifications: nextPreferences.whatsappNotifications,
+        p_session_timeout_minutes: nextPreferences.sessionTimeoutMinutes,
       });
 
       let error = rpcError;
@@ -312,6 +319,7 @@ export default function Settings() {
             user_id: user.id,
             email_notifications: nextPreferences.emailNotifications,
             whatsapp_notifications: nextPreferences.whatsappNotifications,
+            session_timeout_minutes: nextPreferences.sessionTimeoutMinutes,
           }, { onConflict: 'user_id' });
         error = tableError;
       }
@@ -360,12 +368,14 @@ export default function Settings() {
           const parsed = JSON.parse(cachedPreferences) as {
             emailNotifications: boolean;
             whatsappNotifications: boolean;
+            sessionTimeoutMinutes?: number;
             savedAt?: number;
           };
 
           setPreferences({
             emailNotifications: Boolean(parsed.emailNotifications),
             whatsappNotifications: Boolean(parsed.whatsappNotifications),
+            sessionTimeoutMinutes: Number(parsed.sessionTimeoutMinutes ?? 30),
           });
         } catch {
           // Ignore corrupt cache.
@@ -393,7 +403,7 @@ export default function Settings() {
         // Fallback to direct table read if RPC is not yet deployed.
         const { data: tableData, error: tableError } = await supabase
           .from('user_preferences')
-          .select('email_notifications, whatsapp_notifications')
+          .select('email_notifications, whatsapp_notifications, session_timeout_minutes')
           .eq('user_id', user.id)
           .maybeSingle();
         row = tableData as any;
@@ -409,6 +419,7 @@ export default function Settings() {
         const loadedPreferences = {
           emailNotifications: Boolean(row.email_notifications),
           whatsappNotifications: Boolean(row.whatsapp_notifications),
+          sessionTimeoutMinutes: Number(row.session_timeout_minutes ?? 30),
         };
         if (!hasSamePreferences(preferences, loadedPreferences)) {
           setPreferences(loadedPreferences);
@@ -1264,6 +1275,43 @@ export default function Settings() {
                     void handlePreferencesUpdate(nextPreferences);
                   }}
                 />
+              </div>
+
+              <div className="rounded-lg border bg-muted/20 p-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Shield className="h-4 w-4 text-muted-foreground" />
+                    <Label htmlFor="session-timeout" className="text-sm font-medium">Session Timeout (minutes)</Label>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Automatically sign out after inactivity.
+                  </p>
+                </div>
+                <div className="mt-3 max-w-[180px]">
+                  <Select
+                    value={String(preferences.sessionTimeoutMinutes)}
+                    disabled={loading.preferences}
+                    onValueChange={(value) => {
+                      const nextPreferences = {
+                        ...preferences,
+                        sessionTimeoutMinutes: Number(value),
+                      };
+                      setPreferences(nextPreferences);
+                      void handlePreferencesUpdate(nextPreferences);
+                    }}
+                  >
+                    <SelectTrigger id="session-timeout">
+                      <SelectValue placeholder="Select timeout" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {sessionTimeoutOptions.map((minutes) => (
+                        <SelectItem key={minutes} value={String(minutes)}>
+                          {minutes} minutes
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             </CardContent>
           </Card>

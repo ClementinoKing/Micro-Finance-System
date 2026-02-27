@@ -20,6 +20,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { X, FileText } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import { ClientSearchCombobox } from '@/components/ClientSearchCombobox';
 import { fetchClients, type Client } from '@/lib/clients';
 import { fetchLoans, type Loan } from '@/lib/loans';
@@ -137,10 +138,10 @@ export function SendCommunicationModal({
   // Load clients when modal opens
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
       loadClients();
     } else {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
       // Reset form when closing
       setFormData({
         client_id: '',
@@ -159,7 +160,7 @@ export function SendCommunicationModal({
     }
 
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen]);
 

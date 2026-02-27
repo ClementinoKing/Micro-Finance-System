@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -9,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { FileBarChart, FileText, X } from 'lucide-react';
 import type { ReportDefinition } from '@/lib/reports';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 
 interface ReportCatalogModalProps {
   isOpen: boolean;
@@ -33,6 +35,14 @@ export function ReportCatalogModal({
   reports,
   onSelectReport,
 }: ReportCatalogModalProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    lockBodyScroll();
+    return () => {
+      unlockBodyScroll();
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   return createPortal(

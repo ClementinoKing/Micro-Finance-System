@@ -401,7 +401,7 @@ export default function CollectionDetail() {
               No repayment schedules found for this loan.
             </div>
           ) : (
-            <div className="rounded-md border overflow-hidden">
+            <div className="rounded-md border">
               <Table>
                 <TableHeader>
                   <TableRow>

@@ -23,6 +23,7 @@ const Roles = lazy(() => import('./pages/Roles'))
 const Clients = lazy(() => import('./pages/Clients'))
 const ClientDetail = lazy(() => import('./pages/ClientDetail'))
 const Loans = lazy(() => import('./pages/Loans'))
+const ImportLoans = lazy(() => import('./pages/ImportLoans'))
 const LoanDetail = lazy(() => import('./pages/LoanDetail'))
 const Repayments = lazy(() => import('./pages/Repayments'))
 const Products = lazy(() => import('./pages/Products'))
@@ -266,6 +267,18 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Loans />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/import-loans"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <ImportLoans />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>

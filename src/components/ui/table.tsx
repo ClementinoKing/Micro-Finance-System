@@ -6,7 +6,7 @@ const Table = React.forwardRef<
   HTMLTableElement,
   React.HTMLAttributes<HTMLTableElement>
 >(({ className, ...props }, ref) => (
-  <div className="relative w-full overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]">
+  <div className="relative w-full overflow-x-auto touch-pan-x overscroll-x-contain [-webkit-overflow-scrolling:touch]">
     <table
       ref={ref}
       className={cn("w-full min-w-[680px] caption-bottom text-xs sm:min-w-full sm:text-sm", className)}

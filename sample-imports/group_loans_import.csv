@@ -1,0 +1,4 @@
+loan_number,group_id,group_name,principal_amount,interest_rate,disbursement_date,next_due_date,outstanding_balance,status
+LOAN-GRP-2026-0001,GRP-2026-001,Tiyende Women Group,1200000,0.075,2026-01-20,2026-03-25,1184500.00,active
+LOAN-GRP-2025-0008,GRP-2025-006,Mwayi Farmers Group,950000,0.08,2025-10-15,2026-03-20,702300.00,active
+LOAN-GRP-2026-0004,GRP-2026-003,Tikondane Traders,1500000,0.07,2026-02-05,2026-03-30,1500000.00,pending

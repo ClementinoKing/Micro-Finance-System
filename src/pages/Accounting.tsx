@@ -568,7 +568,7 @@ export default function Accounting() {
                 ) : viewingEntryDetails.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No entries found</p>
                 ) : (
-                  <div className="rounded-md border overflow-hidden">
+                  <div className="rounded-md border">
                     <Table>
                       <TableHeader>
                         <TableRow>

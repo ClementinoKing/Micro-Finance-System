@@ -926,7 +926,7 @@ export default function ClientDetail() {
                   <p className="text-sm font-medium">No documents uploaded yet</p>
                 </div>
               ) : (
-                <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                <div className="rounded-lg border overflow-hidden">
                   <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/50">
@@ -996,7 +996,7 @@ export default function ClientDetail() {
                 </div>
               ) : (
                 <>
-                  <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                  <div className="rounded-lg border overflow-hidden">
                     <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/50">
@@ -1092,7 +1092,7 @@ export default function ClientDetail() {
                 </div>
               ) : (
                 <>
-                  <div className="rounded-lg border overflow-hidden overflow-x-auto">
+                  <div className="rounded-lg border overflow-hidden">
                     <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/50">

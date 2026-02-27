@@ -20,6 +20,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Upload, X, FileText, Loader2, Camera, Link2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { Document } from '@/lib/documents';
 import { generateSecureDocumentUploadLink } from '@/lib/documents';
 import { toast } from '@/lib/toast';
@@ -297,12 +298,12 @@ export function DocumentUploadModal({
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflow = 'hidden';
+      lockBodyScroll();
     } else {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     }
     return () => {
-      document.body.style.overflow = '';
+      unlockBodyScroll();
     };
   }, [isOpen]);
 

@@ -1,0 +1,6 @@
+loan_number,client_id,client_name,loan_type,product_name,principal_amount,interest_rate,disbursement_date,next_due_date,outstanding_balance,status
+LOAN-2026-0101,CLI-2026-0001,Beaton Ntchito,private_employee,Private Employee Loan,450000,0.085,2026-01-15,2026-03-20,422599.17,active
+LOAN-2025-0098,CLI-2025-0044,Grace Phiri,civil,Civil Servant Loan,320000,0.08,2025-11-10,2026-03-15,198340.50,active
+LOAN-2026-0115,CLI-2026-0012,Ruth Chirwa,group,Group Loan,790000,0.075,2026-02-01,2026-03-25,790000,pending
+LOAN-2025-0077,CLI-2025-0028,Peter Banda,business,SME Working Capital Loan,265000,0.09,2025-09-05,2026-03-18,154220.10,active
+LOAN-2024-0063,CLI-2024-0019,Agnes Mbewe,contract,Contract Employee Loan,600000,0.0825,2024-12-20,2026-03-28,487050.00,active

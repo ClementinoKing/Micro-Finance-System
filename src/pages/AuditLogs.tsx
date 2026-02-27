@@ -123,7 +123,7 @@ export default function AuditLogs() {
       {/* Table */}
       <Card>
         <CardContent className="p-0">
-          <div className="rounded-md border overflow-x-auto">
+          <div className="rounded-md border">
             <Table>
               <TableHeader>
                 <TableRow>
