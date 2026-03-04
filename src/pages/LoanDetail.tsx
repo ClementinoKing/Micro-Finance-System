@@ -114,11 +114,12 @@ export default function LoanDetail() {
         setLoan(data);
         loadRepaymentSchedules(data.id);
         // Load group members if loan has an application
-        if (data.application?.id) {
-          const { data: members } = await fetchGroupMembers(data.application.id);
+        const groupApplicationId = data.application?.id || data.application_id;
+        if (groupApplicationId) {
+          const { data: members } = await fetchGroupMembers(groupApplicationId);
           setGroupMembers(members || []);
           // Load collaterals
-          const { data: collateralsData } = await fetchCollaterals(data.application.id);
+          const { data: collateralsData } = await fetchCollaterals(groupApplicationId);
           setCollaterals(collateralsData || []);
         }
         // Load penalty accruals, notices, and audit logs

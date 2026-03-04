@@ -6,6 +6,11 @@ import { generateRepaymentSchedules } from './repaymentSchedules';
 import { createDisbursementJournal, postJournal } from './financialJournal';
 import { sendDelinquencyNotifications } from './collections';
 import { getBusinessDate, getBusinessDateObject } from './businessDate';
+import {
+  applyLoanTypeFilter,
+  getPortfolioScopeContext,
+  isCreditOfficerPortfolioScoped,
+} from './portfolioScope';
 
 export interface Loan {
   id: string;
@@ -62,12 +67,49 @@ export interface Loan {
   client?: Client;
   product?: LoanProduct;
   application?: LoanApplication;
+  group_members?: Array<{
+    name: string;
+    national_id: string | null;
+    amount: number;
+  }>;
 }
 
 export interface LoanWithRelations extends Loan {
   client: Client;
   product: LoanProduct;
   application: LoanApplication;
+}
+
+function attachGroupMembersToLoans(loans: LoanWithRelations[], groupMembers: Array<{
+  application_id: string;
+  name: string;
+  national_id: string | null;
+  amount: number;
+}>): LoanWithRelations[] {
+  if (!loans.length || !groupMembers.length) {
+    return loans.map((loan) => ({ ...loan, group_members: [] }));
+  }
+
+  const membersByApplicationId = new Map<string, Array<{
+    name: string;
+    national_id: string | null;
+    amount: number;
+  }>>();
+
+  for (const member of groupMembers) {
+    const existing = membersByApplicationId.get(member.application_id) || [];
+    existing.push({
+      name: member.name,
+      national_id: member.national_id,
+      amount: Number(member.amount || 0),
+    });
+    membersByApplicationId.set(member.application_id, existing);
+  }
+
+  return loans.map((loan) => ({
+    ...loan,
+    group_members: loan.application_id ? (membersByApplicationId.get(loan.application_id) || []) : [],
+  }));
 }
 
 /**
@@ -79,6 +121,11 @@ export async function fetchLoans(): Promise<{
   error: any;
 }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return { data: null, error: scopeError ?? { message: 'Unable to resolve user scope' } };
+    }
+
     const { data, error } = await supabase
       .from('loans')
       .select(`
@@ -102,7 +149,37 @@ export async function fetchLoans(): Promise<{
       application: item.application as LoanApplication,
     })) as LoanWithRelations[];
 
-    return { data: typedData, error: null };
+    const scopedLoans = !isCreditOfficerPortfolioScoped(scopeContext)
+      ? typedData
+      : applyLoanTypeFilter(
+      typedData,
+      (item) => item.product?.type ?? null,
+      scopeContext.creditOfficerLoanType
+    );
+
+    const applicationIds = Array.from(
+      new Set((scopedLoans || []).map((loan) => loan.application_id).filter((id): id is string => !!id))
+    );
+
+    if (applicationIds.length === 0) {
+      return { data: scopedLoans.map((loan) => ({ ...loan, group_members: [] })), error: null };
+    }
+
+    const { data: groupMembersData, error: groupMembersError } = await supabase
+      .from('group_members')
+      .select('application_id,name,national_id,amount')
+      .in('application_id', applicationIds);
+
+    if (groupMembersError) {
+      return { data: scopedLoans.map((loan) => ({ ...loan, group_members: [] })), error: null };
+    }
+
+    const loansWithGroupMembers = attachGroupMembersToLoans(
+      scopedLoans,
+      (groupMembersData || []) as Array<{ application_id: string; name: string; national_id: string | null; amount: number }>
+    );
+
+    return { data: loansWithGroupMembers, error: null };
   } catch (error) {
     return { data: null, error };
   }
@@ -115,6 +192,11 @@ export async function fetchLoan(
   id: string
 ): Promise<{ data: LoanWithRelations | null; error: any }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return { data: null, error: scopeError ?? { message: 'Unable to resolve user scope' } };
+    }
+
     const { data, error } = await supabase
       .from('loans')
       .select(`
@@ -138,7 +220,33 @@ export async function fetchLoan(
       application: data.application as LoanApplication,
     } as LoanWithRelations;
 
-    return { data: typedData, error: null };
+    if (
+      isCreditOfficerPortfolioScoped(scopeContext)
+      && (!scopeContext.creditOfficerLoanType || typedData.product?.type !== scopeContext.creditOfficerLoanType)
+    ) {
+      return { data: null, error: { message: 'Loan not found' } };
+    }
+
+    const applicationId = typedData.application_id;
+    if (!applicationId) {
+      return { data: { ...typedData, group_members: [] }, error: null };
+    }
+
+    const { data: groupMembersData, error: groupMembersError } = await supabase
+      .from('group_members')
+      .select('application_id,name,national_id,amount')
+      .eq('application_id', applicationId);
+
+    if (groupMembersError) {
+      return { data: { ...typedData, group_members: [] }, error: null };
+    }
+
+    const [loanWithGroupMembers] = attachGroupMembersToLoans(
+      [typedData],
+      (groupMembersData || []) as Array<{ application_id: string; name: string; national_id: string | null; amount: number }>
+    );
+
+    return { data: loanWithGroupMembers, error: null };
   } catch (error) {
     return { data: null, error };
   }
@@ -151,7 +259,7 @@ async function generateLoanNumber(): Promise<string> {
   const businessDate = await getBusinessDateObject();
   const year = businessDate.getFullYear();
   const prefix = `LOAN-${year}-`;
-  
+
   const { data, error } = await supabase
     .from('loans')
     .select('loan_number')
@@ -185,10 +293,10 @@ function calculateLoanDates(
   const appDate = new Date(applicationDate);
   const startDate = new Date(appDate);
   startDate.setDate(startDate.getDate() + repaymentStartDelay);
-  
+
   const maturityDate = new Date(startDate);
   maturityDate.setMonth(maturityDate.getMonth() + termMonths);
-  
+
   const nextPaymentDate = new Date(startDate);
   nextPaymentDate.setMonth(nextPaymentDate.getMonth() + 1);
 

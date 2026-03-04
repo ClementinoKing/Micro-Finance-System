@@ -89,14 +89,16 @@ function formatDate(dateString: string | undefined | null): string {
   }).format(date);
 }
 
-function getStatusBadgeColor(status: string): string {
+function getStatusBadgeColor(status: string, reviewed?: boolean | null): string {
   switch (status) {
     case 'draft':
       return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
     case 'submitted':
       return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
     case 'under_review':
-      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
+      return reviewed
+        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
+        : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
     case 'approved':
       return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
     case 'rejected':
@@ -108,14 +110,14 @@ function getStatusBadgeColor(status: string): string {
   }
 }
 
-function getStatusLabel(status: string): string {
+function getStatusLabel(status: string, reviewed?: boolean | null): string {
   switch (status) {
     case 'draft':
       return 'Draft';
     case 'submitted':
       return 'Submitted';
     case 'under_review':
-      return 'Under Review';
+      return reviewed ? 'Needs Approval' : 'Under Review';
     case 'approved':
       return 'Approved';
     case 'rejected':
@@ -390,7 +392,7 @@ export default function Applications() {
         'Product': app.product.name,
         'Amount': formatNumber(app.amount),
         'Term (months)': app.term,
-        'Status': getStatusLabel(app.status),
+        'Status': getStatusLabel(app.status, app.reviewed),
         'Submitted Date': app.submitted_at ? formatDate(app.submitted_at) : 'N/A',
         'Created Date': formatDate(app.created_at),
       };
@@ -877,10 +879,10 @@ export default function Applications() {
                           <span
                             className={cn(
                               'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                              getStatusBadgeColor(app.status)
+                              getStatusBadgeColor(app.status, app.reviewed)
                             )}
                           >
-                            {getStatusLabel(app.status)}
+                            {getStatusLabel(app.status, app.reviewed)}
                           </span>
                         </TableCell>
                         <TableCell>

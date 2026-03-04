@@ -17,7 +17,8 @@ import {
   Clock,
   FileCheck,
   Users,
-  CheckCircle
+  CheckCircle,
+  ExternalLink
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { LoanApplicationWithRelations, LoanApplicationStatusHistory, GroupMember } from '@/lib/loanApplications';
@@ -31,23 +32,69 @@ import { PageLoader } from '@/components/ui/PageLoader';
 import { Loader } from '@/components/ui/Loader';
 import { toast } from '@/lib/toast';
 import { ConfirmModal } from '@/components/ConfirmModal';
+import { useAuth } from '@/contexts/AuthContext';
+import { fetchDocumentsByApplication, getDocumentUrl, type Document } from '@/lib/documents';
 
 export default function LoanReviewDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { userProfile } = useAuth();
   const [application, setApplication] = useState<LoanApplicationWithRelations | null>(null);
   const [statusHistory, setStatusHistory] = useState<LoanApplicationStatusHistory[]>([]);
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
+  const [documents, setDocuments] = useState<Document[]>([]);
+  const [documentPreviewUrls, setDocumentPreviewUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [loadingDocuments, setLoadingDocuments] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
 
   useEffect(() => {
+    if (userProfile && userProfile.role !== 'head_of_credit') {
+      navigate('/dashboard');
+      return;
+    }
     if (id) {
       loadApplication();
     }
-  }, [id]);
+  }, [id, userProfile, navigate]);
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    const loadPreviewUrls = async () => {
+      const previewCandidates = documents.filter((doc) =>
+        doc.mime_type?.startsWith('image/') || doc.mime_type === 'application/pdf'
+      );
+
+      if (previewCandidates.length === 0) {
+        if (!isCancelled) setDocumentPreviewUrls({});
+        return;
+      }
+
+      const entries = await Promise.all(
+        previewCandidates.map(async (doc) => {
+          const url = await getDocumentUrl(doc.file_path);
+          return [doc.id, url] as const;
+        })
+      );
+
+      if (isCancelled) return;
+
+      const nextMap: Record<string, string> = {};
+      entries.forEach(([docId, url]) => {
+        if (url) nextMap[docId] = url;
+      });
+      setDocumentPreviewUrls(nextMap);
+    };
+
+    loadPreviewUrls();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [documents]);
 
   const loadApplication = async () => {
     if (!id) return;
@@ -62,6 +109,7 @@ export default function LoanReviewDetail() {
       if (data) {
         setApplication(data);
         loadStatusHistory(data.id);
+        loadDocuments(data.id);
         // Load group members if this is a group loan
         if (data.product?.requires_group) {
           const { data: members } = await fetchGroupMembers(data.id);
@@ -83,6 +131,33 @@ export default function LoanReviewDetail() {
       setStatusHistory(data);
     }
     setLoadingHistory(false);
+  };
+
+  const loadDocuments = async (applicationId: string) => {
+    setLoadingDocuments(true);
+    try {
+      const { data, error } = await fetchDocumentsByApplication(applicationId);
+      if (error) {
+        toast.error(`Failed to load documents: ${error.message || 'Unknown error'}`);
+        setDocuments([]);
+        return;
+      }
+      setDocuments(data || []);
+    } catch (error) {
+      toast.error('Failed to load documents');
+      setDocuments([]);
+    } finally {
+      setLoadingDocuments(false);
+    }
+  };
+
+  const handleOpenDocument = async (document: Document) => {
+    const url = await getDocumentUrl(document.file_path);
+    if (!url) {
+      toast.error('Failed to open document');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleMarkAsReviewed = async () => {
@@ -183,6 +258,33 @@ export default function LoanReviewDetail() {
       hour: '2-digit',
       minute: '2-digit',
     });
+  };
+
+  const getDocumentTypeLabel = (type: Document['document_type']) => {
+    const labels: Record<Document['document_type'], string> = {
+      id: 'ID Document',
+      payslip: 'Payslip',
+      verification: 'Verification',
+      psm: 'PSM',
+      business_certificate: 'Business Certificate',
+      bank_statement: 'Bank Statement',
+      lpo: 'LPO',
+      mou: 'MOU',
+      collateral: 'Collateral',
+      loan_application_form: 'Loan Application Form',
+      facility_offer_letter: 'Facility Offer Letter',
+      loan_agreement_form: 'Loan Agreement Form',
+      loan_acknowledgement_form: 'Loan Acknowledgement Form',
+      pledge_of_surety: 'Pledge of Surety',
+      other: 'Other',
+    };
+    return labels[type] || type;
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
   const pageContainerClass = 'relative mx-auto max-w-6xl space-y-8 px-4 pb-10 pt-1 sm:px-6 lg:px-8';
@@ -476,6 +578,88 @@ export default function LoanReviewDetail() {
               </CardContent>
             </Card>
           )}
+
+          <Card className={panelCardClass}>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <FileText className="h-5 w-5 text-muted-foreground" />
+                <CardTitle>Uploaded Documents</CardTitle>
+              </div>
+              <CardDescription>All files attached to this application</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {loadingDocuments ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader />
+                </div>
+              ) : documents.length === 0 ? (
+                <div className="text-center py-8 text-muted-foreground">
+                  <FileText className="h-10 w-10 mx-auto mb-2 opacity-50" />
+                  <p className="text-sm">No documents uploaded yet</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {documents.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/50"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        {(doc.mime_type?.startsWith('image/') || doc.mime_type === 'application/pdf') && (
+                          <div className="h-16 w-24 overflow-hidden rounded border bg-muted/40">
+                            {doc.mime_type?.startsWith('image/') && documentPreviewUrls[doc.id] ? (
+                              <img
+                                src={documentPreviewUrls[doc.id]}
+                                alt={doc.name}
+                                className="h-full w-full object-cover"
+                                loading="lazy"
+                              />
+                            ) : doc.mime_type === 'application/pdf' && documentPreviewUrls[doc.id] ? (
+                              <iframe
+                                title={`Preview ${doc.name}`}
+                                src={`${documentPreviewUrls[doc.id]}#page=1&toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+                                className="h-full w-full border-0"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
+                                Preview
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">{doc.name}</p>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                            <span className="font-medium text-foreground/80">
+                              Type: {getDocumentTypeLabel(doc.document_type)}
+                            </span>
+                            <span>•</span>
+                            <span>{formatFileSize(doc.file_size)}</span>
+                            <span>•</span>
+                            <span>Uploaded: {new Date(doc.created_at).toLocaleDateString()}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex-shrink-0">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleOpenDocument(doc)}
+                          className="h-8 w-8 p-0"
+                          title="Open document"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
 
         {/* Right Column - Timeline & Metadata */}

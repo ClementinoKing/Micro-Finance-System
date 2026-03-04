@@ -42,20 +42,15 @@ const Notifications = lazy(() => import('./pages/Notifications'))
 const Actions = lazy(() => import('./pages/Actions'))
 
 function App() {
-  const [theme, setTheme] = useState<'light' | 'dark'>('light')
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof document === 'undefined') return 'light'
+    return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+  })
   const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine))
   const navigate = useNavigate()
   const location = useLocation()
 
   useEffect(() => {
-    // Force default theme to light on first load (no system theme fallback).
-    const savedTheme = localStorage.getItem('theme')
-    if (!savedTheme) {
-      localStorage.setItem('theme', 'light')
-      document.documentElement.classList.remove('dark')
-    }
-
-    // Check current theme from document
     const checkTheme = () => {
       const isDark = document.documentElement.classList.contains('dark')
       setTheme(isDark ? 'dark' : 'light')

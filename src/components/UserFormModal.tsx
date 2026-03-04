@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Card,
@@ -22,7 +22,6 @@ import { cn } from '@/lib/utils';
 import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { User, CreateUserData, UpdateUserData } from '@/lib/users';
 import { fetchRoles, type Role } from '@/lib/roles';
-import { fetchPermissions, fetchRolePermissionIds, type Permission } from '@/lib/permissions';
 import { Checkbox } from '@/components/ui/checkbox';
 
 interface UserFormModalProps {
@@ -52,8 +51,6 @@ export function UserFormModal({
     status: 'active' as 'active' | 'inactive' | 'suspended',
   });
   const [roles, setRoles] = useState<Role[]>([]);
-  const [permissions, setPermissions] = useState<Permission[]>([]);
-  const [selectedPermissionIds, setSelectedPermissionIds] = useState<string[]>([]);
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -104,8 +101,6 @@ export function UserFormModal({
         const { data } = await fetchRoles();
         const activeRoles = (data || []).filter((role) => role.status === 'active');
         setRoles(activeRoles);
-        const { data: permissionData } = await fetchPermissions();
-        setPermissions(permissionData || []);
 
         let resolvedRoleId = '';
         setFormData((prev) => {
@@ -116,31 +111,12 @@ export function UserFormModal({
           return { ...prev, role_id: resolvedRoleId, role_ids: nextRoleIds };
         });
 
-        if (resolvedRoleId) {
-          const { data: rolePermissionIds } = await fetchRolePermissionIds(resolvedRoleId);
-          setSelectedPermissionIds(rolePermissionIds);
-        }
       } catch {
         setRoles([]);
-        setPermissions([]);
-        setSelectedPermissionIds([]);
       }
     };
     loadLookups();
   }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen || !formData.role_id) return;
-    const loadRolePermissions = async () => {
-      try {
-        const { data } = await fetchRolePermissionIds(formData.role_id);
-        setSelectedPermissionIds(data);
-      } catch {
-        setSelectedPermissionIds([]);
-      }
-    };
-    loadRolePermissions();
-  }, [formData.role_id, isOpen]);
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -228,7 +204,6 @@ export function UserFormModal({
           role_id: formData.role_id,
           role_ids: formData.role_ids,
           status: formData.status,
-          role_permission_ids: selectedPermissionIds,
         };
         await onSubmit(updateData);
       } else {
@@ -239,7 +214,6 @@ export function UserFormModal({
           role_id: formData.role_id,
           role_ids: formData.role_ids,
           status: formData.status,
-          role_permission_ids: selectedPermissionIds,
         };
         await onSubmit(createData);
       }
@@ -248,16 +222,6 @@ export function UserFormModal({
       console.error('Form submission error:', error);
     }
   };
-
-  const groupedPermissions = useMemo(() => {
-    const grouped: Record<string, Permission[]> = {};
-    for (const permission of permissions) {
-      const key = permission.category;
-      if (!grouped[key]) grouped[key] = [];
-      grouped[key].push(permission);
-    }
-    return Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b));
-  }, [permissions]);
 
   // Handle Escape key to close (must be before early return to maintain hook order)
   useEffect(() => {
@@ -279,7 +243,7 @@ export function UserFormModal({
 
   const STEPS = [
     { id: 1 as const, label: 'User Details' },
-    { id: 2 as const, label: 'Role & Permissions' },
+    { id: 2 as const, label: 'Role Assignment' },
   ];
   const isStepOne = currentStep === 1;
   const stepProgress = (currentStep / STEPS.length) * 100;
@@ -326,7 +290,7 @@ export function UserFormModal({
             <div className="px-6 py-4 border-b bg-muted/20">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <p className="text-sm font-medium">
-                  Step {currentStep} of {STEPS.length}: {isStepOne ? 'User Details' : 'Role & Permissions'}
+                  Step {currentStep} of {STEPS.length}: {isStepOne ? 'User Details' : 'Role Assignment'}
                 </p>
                 <span className="text-xs text-muted-foreground">{Math.round(stepProgress)}% complete</span>
               </div>
@@ -526,44 +490,6 @@ export function UserFormModal({
                         )}
                       </Field>
 
-                      <Field>
-                        <FieldLabel>Permissions (grouped by category)</FieldLabel>
-                        <div className="space-y-3 rounded-md border p-3">
-                          {groupedPermissions.map(([category, categoryPermissions]) => (
-                            <div key={category}>
-                              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
-                                {category}
-                              </p>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                {categoryPermissions.map((permission) => {
-                                  const isChecked = selectedPermissionIds.includes(permission.id);
-                                  return (
-                                    <label key={permission.id} className="flex items-start gap-2 text-sm cursor-pointer">
-                                      <Checkbox
-                                        checked={isChecked}
-                                        onCheckedChange={(checked) => {
-                                          setSelectedPermissionIds((prev) =>
-                                            checked
-                                              ? [...prev, permission.id]
-                                              : prev.filter((id) => id !== permission.id)
-                                          );
-                                        }}
-                                        disabled={isLoading}
-                                      />
-                                      <span>
-                                        <span className="font-medium">{permission.name}</span>
-                                        <span className="block text-xs text-muted-foreground">
-                                          {permission.code}
-                                        </span>
-                                      </span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </Field>
                     </>
                   )}
                 </FieldGroup>

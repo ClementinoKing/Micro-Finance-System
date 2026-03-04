@@ -4,6 +4,11 @@ import type { RepaymentSchedule } from './repaymentSchedules';
 import type { Loan } from './loans';
 import type { Client } from './clients';
 import { getBusinessDateObject } from './businessDate';
+import {
+  getPortfolioScopeContext,
+  isCreditOfficerPortfolioScoped,
+  type PortfolioScopeContext,
+} from './portfolioScope';
 
 interface CollectionCaseState {
   loan_id: string;
@@ -44,6 +49,14 @@ function toDateKeyLocal(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
     date.getDate()
   ).padStart(2, '0')}`;
+}
+
+function getLoanProductType(loan: any): string | null {
+  if (!loan?.product) return null;
+  if (Array.isArray(loan.product)) {
+    return loan.product[0]?.type ?? null;
+  }
+  return loan.product.type ?? null;
 }
 
 /**
@@ -173,13 +186,25 @@ function normalizeText(value: string | null | undefined): string {
 
 async function fetchCollectionsPaginated(
   monthYear: string | undefined,
-  options: FetchCollectionsOptions
+  options: FetchCollectionsOptions,
+  scopeContext: PortfolioScopeContext
 ): Promise<{
   data: CollectionItem[] | null;
   error: any;
   total: number;
   summary: FetchCollectionsSummary;
 }> {
+  const isPortfolioScoped = isCreditOfficerPortfolioScoped(scopeContext);
+  const portfolioLoanType = scopeContext.creditOfficerLoanType;
+  if (isPortfolioScoped && !portfolioLoanType) {
+    return {
+      data: [],
+      error: null,
+      total: 0,
+      summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+    };
+  }
+
   const page = Math.max(1, options.page || 1);
   const pageSize = Math.max(1, Math.min(100, options.pageSize || 10));
   const statusFilter = options.status || 'all';
@@ -307,6 +332,7 @@ async function fetchCollectionsPaginated(
       client_id,
       principal_amount,
       last_payment_date,
+      product:loan_products(type),
       client:clients(id,first_name,last_name,email),
       application:loan_applications(group_name)
     `)
@@ -338,6 +364,9 @@ async function fetchCollectionsPaginated(
 
   const loanById = new Map<string, any>();
   for (const loan of loansData || []) {
+    if (isPortfolioScoped && getLoanProductType(loan) !== portfolioLoanType) {
+      continue;
+    }
     loanById.set(loan.id, loan);
   }
   const stateByLoanId = new Map<string, CollectionCaseState>();
@@ -530,8 +559,30 @@ export async function fetchCollections(
   summary: FetchCollectionsSummary;
 }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return {
+        data: null,
+        error: scopeError ?? { message: 'Unable to resolve user scope' },
+        total: 0,
+        summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+      };
+    }
+
+    const isPortfolioScoped = isCreditOfficerPortfolioScoped(scopeContext);
+    const portfolioLoanType = scopeContext.creditOfficerLoanType;
+
     if (options) {
-      return await fetchCollectionsPaginated(monthYear, options);
+      return await fetchCollectionsPaginated(monthYear, options, scopeContext);
+    }
+
+    if (isPortfolioScoped && !portfolioLoanType) {
+      return {
+        data: [],
+        error: null,
+        total: 0,
+        summary: { overdue: 0, upcoming: 0, collected: 0, totalAmount: 0, totalMonthly: 0, collectedAmount: 0 },
+      };
     }
 
     const today = await getBusinessDateObject();
@@ -600,6 +651,7 @@ export async function fetchCollections(
               client_id,
               principal_amount,
               last_payment_date,
+              product:loan_products(type),
               client:clients(id,first_name,last_name,email),
               application:loan_applications(group_name)
             )
@@ -631,6 +683,7 @@ export async function fetchCollections(
               client_id,
               principal_amount,
               last_payment_date,
+              product:loan_products(type),
               client:clients(id,first_name,last_name,email),
               application:loan_applications(group_name)
             )
@@ -665,6 +718,7 @@ export async function fetchCollections(
             client_id,
             principal_amount,
             last_payment_date,
+            product:loan_products(type),
             client:clients(id,first_name,last_name,email),
             application:loan_applications(group_name)
           )
@@ -695,6 +749,7 @@ export async function fetchCollections(
             client_id,
             principal_amount,
             last_payment_date,
+            product:loan_products(type),
             client:clients(id,first_name,last_name,email),
             application:loan_applications(group_name)
           )
@@ -725,6 +780,9 @@ export async function fetchCollections(
       ...(schedulesUpcoming || []), 
       ...(schedulesPaid || [])
     ];
+    const scopedSchedules = isPortfolioScoped
+      ? schedules.filter((schedule: any) => getLoanProductType(schedule?.loan) === portfolioLoanType)
+      : schedules;
 
     if (scheduleError) {
       return {
@@ -735,7 +793,7 @@ export async function fetchCollections(
       };
     }
 
-    if (!schedules || schedules.length === 0) {
+    if (!scopedSchedules || scopedSchedules.length === 0) {
       return {
         data: [],
         error: null,
@@ -750,7 +808,7 @@ export async function fetchCollections(
       schedules: (RepaymentSchedule & { loan: Loan & { client: Client } })[];
     }>();
 
-    for (const schedule of schedules as any[]) {
+    for (const schedule of scopedSchedules as any[]) {
       const loanId = schedule.loan_id;
       const loan = schedule.loan as Loan & { client: Client };
 

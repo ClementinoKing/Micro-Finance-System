@@ -22,6 +22,10 @@ export function hasAnyRole(userRole: UserRole | null | undefined, roles: UserRol
 export function canAccessRoute(userRole: UserRole | null | undefined, route: string): boolean {
   if (!userRole) return false;
 
+  if (route === '/my-reviews' || route.startsWith('/my-reviews/')) {
+    return userRole === 'head_of_credit';
+  }
+
   if (route === '/simulation-clock') {
     return userRole === 'super_admin';
   }
@@ -45,32 +49,9 @@ export function canAccessRoute(userRole: UserRole | null | undefined, route: str
  * If role is not available, returns a default set to keep app functional
  */
 export function getAccessibleNavItems(userRole: UserRole | null | undefined): string[] {
-  // If profile not loaded, show default navigation (admin-level access)
-  // This allows the app to remain functional while profile loads
-  // Once profile loads, proper role-based filtering will apply
+  // No role resolved yet: keep navigation empty until profile is loaded.
   if (!userRole) {
-    return [
-      '/dashboard',
-      '/applications',
-      '/my-reviews',
-      '/clients',
-      '/loans',
-      '/import-loans',
-      '/repayments',
-      '/products',
-      '/actions',
-      '/collections',
-      '/accounting',
-      '/reconciliation',
-      '/reports',
-      '/documents',
-      '/communications',
-      '/settings',
-      '/admin',
-      '/roles',
-      '/audit-log',
-      '/help',
-    ];
+    return [];
   }
 
   // Admin can access all routes
@@ -78,7 +59,6 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
     const items = [
       '/dashboard',
       '/applications',
-      '/my-reviews',
       '/clients',
       '/loans',
       '/import-loans',
@@ -105,12 +85,11 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
     return items;
   }
 
-  // Credit officer can access all except admin routes
+  // Credit officers can access portfolio routes except admin and review-only routes.
   if (userRole === 'credit_officer' || userRole === 'head_of_credit') {
-    return [
+    const items = [
       '/dashboard',
       '/applications',
-      '/my-reviews',
       '/clients',
       '/loans',
       '/import-loans',
@@ -125,6 +104,10 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/settings',
       '/help',
     ];
+    if (userRole === 'head_of_credit') {
+      items.splice(2, 0, '/my-reviews');
+    }
+    return items;
   }
 
   return [];

@@ -16,6 +16,7 @@ interface AuthContextType {
   session: AuthSession | null
   userProfile: UserProfile | null
   loading: boolean
+  profileLoading: boolean
   mfaRequired: boolean
   signIn: (email: string, password: string) => Promise<{ error: any; needsMfa?: boolean }>
   signOut: () => Promise<void>
@@ -90,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<AuthSession | null>(null)
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
+  const [profileLoading, setProfileLoading] = useState(false)
   const [mfaRequired, setMfaRequired] = useState(false)
   const [loading, setLoading] = useState(true)
   const profileFetchInFlight = useRef(false)
@@ -145,6 +147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return
 
     if (profileFetchInFlight.current) return
+    setProfileLoading(true)
     profileFetchInFlight.current = true
     try {
       const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession()
@@ -197,6 +200,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUserProfile(null)
     } finally {
       profileFetchInFlight.current = false
+      setProfileLoading(false)
     }
   }
 
@@ -268,6 +272,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false)
       if (!session?.user) {
         setUserProfile(null)
+        setProfileLoading(false)
         setMfaRequired(false)
         clearCachedProfile()
         lastFetchedUserId.current = null
@@ -277,6 +282,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const cachedProfile = readCachedProfile(uid)
       if (cachedProfile) {
         setUserProfile(cachedProfile)
+        setProfileLoading(false)
+      } else {
+        setProfileLoading(true)
       }
       readMfaRequirement().then((required) => {
         if (mounted) setMfaRequired(required)
@@ -392,6 +400,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await supabase.auth.signOut()
     clearCachedProfile(currentUserId)
     setUserProfile(null)
+    setProfileLoading(false)
     setMfaRequired(false)
   }
 
@@ -427,6 +436,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session,
     userProfile,
     loading,
+    profileLoading,
     mfaRequired,
     signIn,
     signOut,

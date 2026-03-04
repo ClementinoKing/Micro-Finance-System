@@ -96,7 +96,10 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   const location = useLocation();
   const navigate = useNavigate();
   const { user, userProfile, signOut } = useAuth();
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, setIsDark] = useState(() => {
+    if (typeof document === 'undefined') return false;
+    return document.documentElement.classList.contains('dark');
+  });
   const [unreviewedCount, setUnreviewedCount] = useState<number>(0);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
@@ -171,22 +174,6 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
       [groupId]: !prev[groupId],
     }));
   };
-
-  useEffect(() => {
-    // Always default to light mode unless an explicit saved preference exists.
-    const savedTheme = localStorage.getItem('theme');
-    const shouldBeDark = savedTheme === 'dark';
-    
-    setIsDark(shouldBeDark);
-    if (shouldBeDark) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      if (!savedTheme) {
-        localStorage.setItem('theme', 'light');
-      }
-    }
-  }, []);
 
   // Fetch unreviewed applications count
   useEffect(() => {

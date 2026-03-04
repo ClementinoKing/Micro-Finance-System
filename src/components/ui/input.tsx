@@ -1,5 +1,6 @@
 import * as React from "react"
 
+import { DatePickerSimple } from "@/components/ui/date-picker-simple"
 import { cn } from "@/lib/utils"
 
 export interface InputProps
@@ -65,6 +66,31 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
             onChange(patchedEvent)
           }}
           {...props}
+        />
+      )
+    }
+
+    if (type === "date") {
+      const dateValue = typeof value === "string" ? value : ""
+      const minValue = typeof props.min === "string" ? props.min : undefined
+      const maxValue = typeof props.max === "string" ? props.max : undefined
+
+      return (
+        <DatePickerSimple
+          id={props.id}
+          value={dateValue}
+          min={minValue}
+          max={maxValue}
+          disabled={props.disabled}
+          className={className}
+          onValueChange={(nextValue) => {
+            if (!onChange) return
+            const patchedEvent = {
+              target: { value: nextValue },
+              currentTarget: { value: nextValue },
+            } as React.ChangeEvent<HTMLInputElement>
+            onChange(patchedEvent)
+          }}
         />
       )
     }

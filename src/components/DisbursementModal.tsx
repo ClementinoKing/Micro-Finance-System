@@ -42,7 +42,7 @@ export function DisbursementModal({
   loan,
   isLoading = false,
 }: DisbursementModalProps) {
-  const [disbursementMethod, setDisbursementMethod] = useState<'bank_transfer' | 'cash' | 'cheque'>('bank_transfer');
+  const [disbursementMethod, setDisbursementMethod] = useState<'bank_transfer' | 'cash' | 'cheque'>('cheque');
   const [disbursementAccount, setDisbursementAccount] = useState<string>('');
   const [disbursementReference, setDisbursementReference] = useState<string>('');
   const [processingFeePaidUpfront, setProcessingFeePaidUpfront] = useState(true);
@@ -60,7 +60,7 @@ export function DisbursementModal({
   useEffect(() => {
     if (isOpen && loan) {
       // Reset form when modal opens
-      setDisbursementMethod('bank_transfer');
+      setDisbursementMethod('cheque');
       setDisbursementAccount('');
       setProcessingFeePaidUpfront(true);
       // Auto-generate reference number
@@ -200,8 +200,8 @@ export function DisbursementModal({
                     <SelectValue placeholder="Select disbursement method" />
                   </SelectTrigger>
                   <SelectContent className="z-[10000]">
-                    <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
                     <SelectItem value="cheque">Cheque</SelectItem>
+                    <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
                     <SelectItem value="cash">Cash</SelectItem>
                   </SelectContent>
                 </Select>

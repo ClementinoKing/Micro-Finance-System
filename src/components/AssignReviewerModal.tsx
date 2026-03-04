@@ -60,19 +60,22 @@ export function AssignReviewerModal({
   const loadReviewers = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.rpc('list_assignable_reviewers', {});
+      // Use direct query to avoid runtime dependency on RPC deployment state.
+      const { data, error } = await supabase
+        .from('users')
+        .select('id,name,email,role,credit_officer_loan_type,status')
+        .eq('role', 'head_of_credit')
+        .eq('status', 'active')
+        .is('deleted_at', null)
+        .order('name', { ascending: true });
+
       if (error) {
         const message = error.message || 'Unknown error';
-        if (message.toLowerCase().includes('schema cache') || message.toLowerCase().includes('could not find the function')) {
-          toast.error('Reviewer service is not deployed yet. Please run database migrations.');
-        } else {
-          toast.error(`Failed to load reviewers: ${message}`);
-        }
+        toast.error(`Failed to load reviewers: ${message}`);
         return;
       }
 
-      const officers = (data || []) as User[];
-      setReviewers(officers);
+      setReviewers((data || []) as User[]);
     } catch (error) {
       toast.error('Failed to load reviewers');
       console.error('Error loading reviewers:', error);
@@ -105,6 +108,13 @@ export function AssignReviewerModal({
       onClose();
     } catch (error) {
       console.error('Assign reviewer error:', error);
+      const message =
+        typeof error === 'object' && error !== null && 'message' in error
+          ? String((error as { message?: string }).message || '')
+          : '';
+      if (message) {
+        toast.error(message);
+      }
     } finally {
       setSubmitting(false);
     }

@@ -30,6 +30,7 @@ import {
 } from '@/lib/loanApplications';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { TablePagination } from '@/components/ui/TablePagination';
+import { useAuth } from '@/contexts/AuthContext';
 
 type FilterStatus = 'all' | 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'cancelled';
 type ReviewStatusFilter = 'all' | 'reviewed' | 'needs_review';
@@ -139,6 +140,7 @@ function getClientDisplayName(app: LoanApplicationWithRelations): string {
 
 export default function MyReviews() {
   const navigate = useNavigate();
+  const { userProfile } = useAuth();
   const [applications, setApplications] = useState<LoanApplicationWithRelations[]>([]);
   const [loading, setLoading] = useState(true);
   const [initialLoadDone, setInitialLoadDone] = useState(false);
@@ -151,8 +153,12 @@ export default function MyReviews() {
   const [totalItems, setTotalItems] = useState(0);
 
   useEffect(() => {
+    if (userProfile && userProfile.role !== 'head_of_credit') {
+      navigate('/dashboard');
+      return;
+    }
     loadData();
-  }, [currentPage, statusFilter, reviewStatusFilter, searchQuery]);
+  }, [currentPage, statusFilter, reviewStatusFilter, searchQuery, userProfile, navigate]);
 
   const loadData = async () => {
     setLoading(true);

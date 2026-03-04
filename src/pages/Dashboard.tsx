@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -21,7 +21,6 @@ import {
   LineChart,
   Pie,
   PieChart,
-  ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
   YAxis,
@@ -43,15 +42,25 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAccessibleDashboardSections } from '@/lib/rbac';
 import {
+  fetchDashboardPortfolioProducts,
   fetchDashboardSnapshot,
   type DashboardAlert,
   type DashboardEvent,
   type DashboardKpi,
+  type DashboardPortfolioProduct,
+  type DashboardScope,
   type DashboardSnapshot,
   type HighRiskLoanRow,
 } from '@/lib/dashboard';
@@ -123,13 +132,104 @@ function KpiCard({ kpi }: { kpi: DashboardKpi }) {
   );
 }
 
+function useElementDimensions<T extends HTMLElement>() {
+  const [node, setNode] = useState<T | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const ref = useCallback((el: T | null) => {
+    setNode(el);
+  }, []);
+
+  useEffect(() => {
+    if (!node) return;
+
+    const update = () => {
+      const rect = node.getBoundingClientRect();
+      setSize({
+        width: Math.max(0, Math.floor(rect.width)),
+        height: Math.max(0, Math.floor(rect.height)),
+      });
+    };
+
+    update();
+    const rafId = window.requestAnimationFrame(update);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    observer?.observe(node);
+    window.addEventListener('resize', update);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', update);
+      observer?.disconnect();
+    };
+  }, [node]);
+
+  return { ref, ...size };
+}
+
 export default function Dashboard() {
   const { user, userProfile } = useAuth();
   const sections = getAccessibleDashboardSections(userProfile?.role);
+  const agingChart = useElementDimensions<HTMLDivElement>();
+  const collectionsChart = useElementDimensions<HTMLDivElement>();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [portfolioProducts, setPortfolioProducts] = useState<DashboardPortfolioProduct[]>([]);
+  const [selectedPortfolioProductType, setSelectedPortfolioProductType] = useState('all');
+  const isPortfolioSwitcherEnabled = userProfile?.role === 'admin' || userProfile?.role === 'super_admin';
+  const canViewCollectorPerformance = userProfile?.role === 'admin' || userProfile?.role === 'super_admin';
+
+  useEffect(() => {
+    let mounted = true;
+
+    const loadPortfolioProducts = async () => {
+      if (!isPortfolioSwitcherEnabled) {
+        setPortfolioProducts([]);
+        setSelectedPortfolioProductType('all');
+        return;
+      }
+
+      const { data, error: productsError } = await fetchDashboardPortfolioProducts();
+      if (!mounted) return;
+
+      if (productsError) {
+        setPortfolioProducts([]);
+        setSelectedPortfolioProductType('all');
+        return;
+      }
+
+      const products = data || [];
+      setPortfolioProducts(products);
+      setSelectedPortfolioProductType((current) => {
+        if (current === 'all') return current;
+        const stillExists = products.some((product) => product.type === current);
+        return stillExists ? current : 'all';
+      });
+    };
+
+    void loadPortfolioProducts();
+
+    return () => {
+      mounted = false;
+    };
+  }, [isPortfolioSwitcherEnabled]);
+
+  const dashboardScope: DashboardScope = useMemo(() => {
+    if (!isPortfolioSwitcherEnabled || selectedPortfolioProductType === 'all') {
+      return { mode: 'all' };
+    }
+
+    return {
+      mode: 'product',
+      productType: selectedPortfolioProductType,
+    };
+  }, [isPortfolioSwitcherEnabled, selectedPortfolioProductType]);
+
+  const selectedPortfolioProduct = useMemo(
+    () => portfolioProducts.find((product) => product.type === selectedPortfolioProductType) || null,
+    [portfolioProducts, selectedPortfolioProductType],
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -137,7 +237,7 @@ export default function Dashboard() {
     const load = async () => {
       setLoading(true);
       setError(null);
-      const { data, error: dashboardError } = await fetchDashboardSnapshot(userProfile);
+      const { data, error: dashboardError } = await fetchDashboardSnapshot(userProfile, dashboardScope);
       if (!mounted) return;
 
       if (dashboardError) {
@@ -153,7 +253,7 @@ export default function Dashboard() {
     return () => {
       mounted = false;
     };
-  }, [userProfile]);
+  }, [userProfile, dashboardScope]);
 
   const quickActions = useMemo(
     () => [
@@ -217,6 +317,11 @@ export default function Dashboard() {
           <p className="text-sm text-muted-foreground md:text-base">
             Executive, risk, and collections overview for day-to-day decisions
           </p>
+          {dashboardScope.mode === 'product' && selectedPortfolioProduct ? (
+            <p className="mt-1 text-xs font-medium text-primary md:text-sm">
+              Viewing portfolio: {selectedPortfolioProduct.label}
+            </p>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
@@ -230,6 +335,37 @@ export default function Dashboard() {
           ))}
         </div>
       </div>
+
+      {isPortfolioSwitcherEnabled && portfolioProducts.length > 0 ? (
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+              <div>
+                <p className="text-sm font-semibold">Portfolio Dashboard</p>
+                <p className="text-xs text-muted-foreground">Switch between full and loan product portfolio views.</p>
+              </div>
+              <div className="w-full md:w-[320px]">
+                <Select
+                  value={selectedPortfolioProductType}
+                  onValueChange={setSelectedPortfolioProductType}
+                >
+                  <SelectTrigger aria-label="Portfolio View">
+                    <SelectValue placeholder="Select portfolio" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Portfolio</SelectItem>
+                    {portfolioProducts.map((product) => (
+                      <SelectItem key={product.type} value={product.type}>
+                        {product.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {user && !userProfile && (
         <Card className="border-yellow-500 bg-yellow-50 dark:bg-yellow-950">
@@ -275,9 +411,9 @@ export default function Dashboard() {
                 <CardDescription>Grace and arrears distribution across active loans</CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="h-[280px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
+                <div ref={agingChart.ref} className="h-[280px] min-w-0">
+                  {agingChart.width > 0 && agingChart.height > 0 ? (
+                    <PieChart width={agingChart.width} height={agingChart.height}>
                       <Pie
                         data={snapshot.agingBuckets as any}
                         dataKey="count"
@@ -292,7 +428,7 @@ export default function Dashboard() {
                       </Pie>
                       <RechartsTooltip formatter={(value: number, _name, item: any) => [`${value} loans`, item?.payload?.label || 'Bucket']} />
                     </PieChart>
-                  </ResponsiveContainer>
+                  ) : null}
                 </div>
                 <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {snapshot.agingBuckets.map((bucket) => (
@@ -333,9 +469,14 @@ export default function Dashboard() {
                     </p>
                   </div>
                 </div>
-                <div className="h-[320px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={monthlyCollectionsComparison.data} margin={{ top: 12, right: 16, left: -12, bottom: 0 }}>
+                <div ref={collectionsChart.ref} className="h-[320px] min-w-0">
+                  {collectionsChart.width > 0 && collectionsChart.height > 0 ? (
+                    <LineChart
+                      width={collectionsChart.width}
+                      height={collectionsChart.height}
+                      data={monthlyCollectionsComparison.data}
+                      margin={{ top: 12, right: 16, left: -12, bottom: 0 }}
+                    >
                       <CartesianGrid strokeDasharray="3 3" vertical={false} />
                       <XAxis dataKey="day" tickFormatter={(value) => `Day ${value}`} tickLine={false} axisLine={false} />
                       <YAxis tickLine={false} axisLine={false} />
@@ -343,7 +484,7 @@ export default function Dashboard() {
                       <Line type="monotone" dataKey="expectedCumulative" name="Expected (Cumulative)" stroke="#2563eb" strokeWidth={2.5} dot={false} />
                       <Line type="monotone" dataKey="actualCumulative" name="Actual (Cumulative)" stroke="#16a34a" strokeWidth={2.5} dot={false} />
                     </LineChart>
-                  </ResponsiveContainer>
+                  ) : null}
                 </div>
               </CardContent>
             </Card>
@@ -403,7 +544,7 @@ export default function Dashboard() {
                 <CardDescription>Recent system events and automation actions</CardDescription>
               </CardHeader>
               <CardContent className="min-h-0 xl:flex-1">
-                <div className="w-full min-w-0 space-y-2 overflow-y-auto pr-1 max-h-[55vh] xl:h-full xl:max-h-none">
+                <div className="mt-1 w-full min-w-0 space-y-3 overflow-y-auto pr-1 max-h-[55vh] xl:h-full xl:max-h-none">
                   {snapshot.activityFeed.length === 0 ? (
                     <div className="py-8 text-center text-muted-foreground">No recent events</div>
                   ) : (
@@ -433,15 +574,18 @@ export default function Dashboard() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-5">
-            <Card className="xl:col-span-2 flex w-full min-w-0 flex-col xl:h-[520px]">
+            <Card className={cn(
+              'flex w-full min-w-0 flex-col xl:h-[520px]',
+              canViewCollectorPerformance ? 'xl:col-span-2' : 'xl:col-span-5',
+            )}>
               <CardHeader>
                 <CardTitle>Tasks & Alerts</CardTitle>
                 <CardDescription>Click any alert to open the related workflow</CardDescription>
               </CardHeader>
               <CardContent className="min-h-0 xl:flex-1">
-                <div className="w-full min-w-0 space-y-2 overflow-y-auto pr-1 max-h-[55vh] xl:h-full xl:max-h-none">
+                <div className="mt-2 w-full min-w-0 space-y-4 overflow-y-auto pr-1 max-h-[55vh] xl:h-full xl:max-h-none">
                   {snapshot.alerts.map((alert) => (
-                    <Link key={alert.key} to={alert.to}>
+                    <Link key={alert.key} to={alert.to} className="block">
                       <div className={cn('rounded-md border px-3 py-3 transition-colors hover:bg-muted/40', severityClasses(alert))}>
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-sm font-medium">{alert.title}</p>
@@ -455,46 +599,48 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
-            <Card className="xl:col-span-3 flex w-full min-w-0 flex-col xl:h-[520px]">
-              <CardHeader>
-                <CardTitle>Collector Performance</CardTitle>
-                <CardDescription>Daily and month-to-date collection performance by officer</CardDescription>
-              </CardHeader>
-              <CardContent className="min-h-0 xl:flex-1">
-                <div className="w-full min-w-0 rounded-md border overflow-auto max-h-[55vh] xl:h-full xl:max-h-none">
-                  <Table className="min-w-[680px]">
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Officer</TableHead>
-                        <TableHead className="text-right">Assigned Loans</TableHead>
-                        <TableHead className="text-right">Collected Today</TableHead>
-                        <TableHead className="text-right">Monthly Target</TableHead>
-                        <TableHead className="text-right">Achievement %</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {snapshot.collectorPerformance.length === 0 ? (
+            {canViewCollectorPerformance ? (
+              <Card className="xl:col-span-3 flex w-full min-w-0 flex-col xl:h-[520px]">
+                <CardHeader>
+                  <CardTitle>Collector Performance</CardTitle>
+                  <CardDescription>Daily and month-to-date collection performance by officer</CardDescription>
+                </CardHeader>
+                <CardContent className="min-h-0 xl:flex-1">
+                  <div className="w-full min-w-0 rounded-md border overflow-auto max-h-[55vh] xl:h-full xl:max-h-none">
+                    <Table className="min-w-[680px]">
+                      <TableHeader>
                         <TableRow>
-                          <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No collector performance data yet</TableCell>
+                          <TableHead>Officer</TableHead>
+                          <TableHead className="text-right">Assigned Loans</TableHead>
+                          <TableHead className="text-right">Collected Today</TableHead>
+                          <TableHead className="text-right">Monthly Target</TableHead>
+                          <TableHead className="text-right">Achievement %</TableHead>
                         </TableRow>
-                      ) : (
-                        snapshot.collectorPerformance.map((row) => (
-                          <TableRow key={row.officerId}>
-                            <TableCell>{row.officerName}</TableCell>
-                            <TableCell className="text-right">{formatNumber(row.assignedLoans)}</TableCell>
-                            <TableCell className="text-right">{formatCurrency(row.collectedToday)}</TableCell>
-                            <TableCell className="text-right">{formatCurrency(row.monthlyTarget)}</TableCell>
-                            <TableCell className={cn('text-right font-medium', row.achievementPct >= 100 ? 'text-emerald-600' : 'text-amber-600')}>
-                              {row.achievementPct.toFixed(1)}%
-                            </TableCell>
+                      </TableHeader>
+                      <TableBody>
+                        {snapshot.collectorPerformance.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No collector performance data yet</TableCell>
                           </TableRow>
-                        ))
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
-              </CardContent>
-            </Card>
+                        ) : (
+                          snapshot.collectorPerformance.map((row) => (
+                            <TableRow key={row.officerId}>
+                              <TableCell>{row.officerName}</TableCell>
+                              <TableCell className="text-right">{formatNumber(row.assignedLoans)}</TableCell>
+                              <TableCell className="text-right">{formatCurrency(row.collectedToday)}</TableCell>
+                              <TableCell className="text-right">{formatCurrency(row.monthlyTarget)}</TableCell>
+                              <TableCell className={cn('text-right font-medium', row.achievementPct >= 100 ? 'text-emerald-600' : 'text-amber-600')}>
+                                {row.achievementPct.toFixed(1)}%
+                              </TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : null}
           </div>
 
           <Card>

@@ -110,6 +110,12 @@ function getClientDisplayName(loan: LoanWithRelations): string {
   if (loan.application?.group_name) {
     return loan.application.group_name;
   }
+  if (loan.group_members && loan.group_members.length > 0) {
+    return loan.group_members
+      .map((member) => member.name)
+      .filter((name) => !!name)
+      .join(', ');
+  }
   // Otherwise, use client name
   if (loan.client) {
     return `${loan.client.first_name} ${loan.client.last_name}`;

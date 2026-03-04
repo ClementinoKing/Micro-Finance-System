@@ -2,6 +2,16 @@ import { supabase } from './supabase';
 import type { UserProfile } from '@/contexts/AuthContext';
 import { getBusinessDateObject } from './businessDate';
 
+export interface DashboardScope {
+  mode: 'all' | 'product';
+  productType?: string | null;
+}
+
+export interface DashboardPortfolioProduct {
+  type: string;
+  label: string;
+}
+
 export interface DashboardKpi {
   key:
     | 'portfolio_outstanding_principal'
@@ -97,6 +107,7 @@ let dashboardSnapshotCache: {
   fetchedAt: number;
   data: DashboardSnapshot;
 } | null = null;
+let par30AccessDenied = false;
 
 type LoanLite = {
   id: string;
@@ -115,6 +126,7 @@ type LoanLite = {
   created_at: string;
   product?: { type?: string | null } | null;
   client?: { first_name?: string | null; last_name?: string | null } | null;
+  application?: { created_by_user_id?: string | null } | null;
 };
 
 type RepaymentLite = {
@@ -227,18 +239,94 @@ function applyCreditOfficerScope<T extends { product?: { type?: string | null } 
   return rows.filter((row) => row.product?.type === userProfile.credit_officer_loan_type);
 }
 
-function dashboardCacheKey(userProfile: UserProfile | null): string {
+export function applyProductPortfolioScope<T extends { product?: { type?: string | null } | null }>(
+  rows: T[],
+  scope: DashboardScope
+): T[] {
+  if (scope.mode !== 'product') return rows;
+  const productType = scope.productType?.trim();
+  if (!productType) return rows;
+  return rows.filter((row) => row.product?.type === productType);
+}
+
+function normalizeDashboardScope(scope?: DashboardScope): DashboardScope {
+  if (!scope || scope.mode !== 'product') {
+    return { mode: 'all' };
+  }
+
+  const productType = scope.productType?.trim();
+  if (!productType) {
+    return { mode: 'all' };
+  }
+
+  return {
+    mode: 'product',
+    productType,
+  };
+}
+
+export function dashboardCacheKey(userProfile: UserProfile | null, scope?: DashboardScope): string {
   const role = userProfile?.role || 'anonymous';
   const loanType = userProfile?.credit_officer_loan_type || 'all';
   const userId = userProfile?.id || 'unknown';
-  return `${userId}:${role}:${loanType}`;
+  const normalizedScope = normalizeDashboardScope(scope);
+  const scopeMode = normalizedScope.mode;
+  const scopeProductType = normalizedScope.productType || 'all';
+  return `${userId}:${role}:${loanType}:${scopeMode}:${scopeProductType}`;
 }
 
-export async function fetchDashboardSnapshot(userProfile: UserProfile | null): Promise<{ data: DashboardSnapshot | null; error: any }> {
+export async function fetchDashboardPortfolioProducts(): Promise<{
+  data: DashboardPortfolioProduct[] | null;
+  error: any;
+}> {
   try {
+    const { data, error } = await supabase
+      .from('loan_products')
+      .select('type')
+      .is('deleted_at', null)
+      .order('type', { ascending: true });
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    const labelByType: Record<string, string> = {
+      civil: 'Civil',
+      business: 'Business',
+      contract: 'Contract',
+      private_employee: 'Private Employee',
+      group: 'Group',
+    };
+
+    const uniqueTypes = Array.from(
+      new Set(
+        ((data || []) as Array<{ type: string | null }>)
+          .map((row) => row.type?.trim() || '')
+          .filter(Boolean),
+      ),
+    );
+
+    const products = uniqueTypes.map((type) => ({
+      type,
+      label: labelByType[type] || type.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase()),
+    }));
+
+    return { data: products, error: null };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+export async function fetchDashboardSnapshot(
+  userProfile: UserProfile | null,
+  scope?: DashboardScope
+): Promise<{ data: DashboardSnapshot | null; error: any }> {
+  try {
+    const canViewCollectorPerformance = userProfile?.role === 'admin' || userProfile?.role === 'super_admin';
+    const normalizedScope = normalizeDashboardScope(scope);
     const today = startOfDay(await getBusinessDateObject());
     const businessDate = toDateKey(today);
-    const cacheKey = dashboardCacheKey(userProfile);
+    const cacheKey = dashboardCacheKey(userProfile, normalizedScope);
     const now = Date.now();
     if (
       dashboardSnapshotCache
@@ -262,6 +350,12 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     const prevMonthComparableEndKey = toDateKey(prevMonthComparableEnd);
     const in3DaysKey = toDateKey(in3Days);
 
+    const par30Promise = par30AccessDenied
+      ? Promise.resolve({ data: [], error: null })
+      : supabase
+          .from('vw_par30_secure')
+          .select('loan_id,past_due_amount');
+
     const [
       loansResult,
       repaymentsResult,
@@ -275,7 +369,7 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     ] = await Promise.all([
       supabase
         .from('loans')
-        .select('id,loan_number,application_id,principal_amount,total_interest,outstanding_principal,outstanding_interest,total_outstanding,accrued_penalties,days_overdue,grace_period_days,status,disbursement_date,created_at,product:loan_products(type),client:clients(first_name,last_name)')
+        .select('id,loan_number,application_id,principal_amount,total_interest,outstanding_principal,outstanding_interest,total_outstanding,accrued_penalties,days_overdue,grace_period_days,status,disbursement_date,created_at,product:loan_products(type),client:clients(first_name,last_name),application:loan_applications(created_by_user_id)')
         .is('deleted_at', null),
       supabase
         .from('repayments')
@@ -295,9 +389,7 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
         .from('penalty_accruals')
         .select('loan_id,accrual_date,penalty_amount')
         .gte('accrual_date', toDateKey(addDays(today, -90))),
-      supabase
-        .from('vw_par30_secure')
-        .select('loan_id,past_due_amount'),
+      par30Promise,
       supabase
         .from('loan_audit_logs')
         .select('id,loan_id,event_type,event_description,created_at')
@@ -323,6 +415,9 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     }
     if (par30Result.error) {
       console.warn('[dashboard] vw_par30_secure unavailable; continuing with defaults', par30Result.error);
+      if ((par30Result.error as any)?.code === '42501') {
+        par30AccessDenied = true;
+      }
     }
     if (loanAuditResult.error) {
       console.warn('[dashboard] loan_audit_logs unavailable; continuing with defaults', loanAuditResult.error);
@@ -335,7 +430,8 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
     }
 
     const allLoans = (loansResult.data || []) as LoanLite[];
-    const loans = applyCreditOfficerScope(allLoans, userProfile);
+    const roleScopedLoans = applyCreditOfficerScope(allLoans, userProfile);
+    const loans = applyProductPortfolioScope(roleScopedLoans, normalizedScope);
     const allowedLoanIds = new Set(loans.map((loan) => loan.id));
 
     const repayments = ((repaymentsResult.data || []) as RepaymentLite[]).filter((r) => allowedLoanIds.has(r.loan_id));
@@ -709,7 +805,7 @@ export async function fetchDashboardSnapshot(userProfile: UserProfile | null): P
       agingBuckets,
       highRiskLoans,
       collectionsSeries,
-      collectorPerformance,
+      collectorPerformance: canViewCollectorPerformance ? collectorPerformance : [],
       activityFeed: activityFeed.slice(0, 12),
       alerts,
       cashFlow,

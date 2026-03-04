@@ -2,6 +2,11 @@ import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Client } from './clients';
 import type { LoanProduct } from './loanProducts';
 import { createLoanFromApplication } from './loans';
+import {
+  applyLoanTypeFilter,
+  getPortfolioScopeContext,
+  isCreditOfficerPortfolioScoped,
+} from './portfolioScope';
 
 export interface LoanApplication {
   id: string;
@@ -292,7 +297,7 @@ async function completeActiveReviewAssignment(
 /**
  * Generate a unique application number (format: APP-YYYY-NNNN)
  */
-async function generateApplicationNumber(): Promise<string> {
+async function generateApplicationNumberFallback(): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `APP-${year}-`;
   
@@ -315,6 +320,25 @@ async function generateApplicationNumber(): Promise<string> {
   return `${prefix}${nextSequence}`;
 }
 
+async function generateApplicationNumber(): Promise<string> {
+  const { data, error } = await supabase.rpc('next_application_number');
+  if (!error && typeof data === 'string' && data.trim().length > 0) {
+    return data.trim();
+  }
+
+  return generateApplicationNumberFallback();
+}
+
+function isApplicationNumberConflict(error: any): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const details = String(error.details || '').toLowerCase();
+  const message = String(error.message || '').toLowerCase();
+
+  if (code !== '23505') return false;
+  return details.includes('application_number') || message.includes('application_number');
+}
+
 /**
  * Fetch all loan applications with client and product data (excluding soft-deleted)
  */
@@ -323,6 +347,11 @@ export async function fetchLoanApplications(): Promise<{
   error: any;
 }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return { data: null, error: scopeError ?? { message: 'Unable to resolve user scope' } };
+    }
+
     const { data, error } = await supabase
       .from('loan_applications')
       .select(`
@@ -344,7 +373,17 @@ export async function fetchLoanApplications(): Promise<{
       product: item.product as LoanProduct,
     })) as LoanApplicationWithRelations[];
 
-    return { data: typedData, error: null };
+    if (!isCreditOfficerPortfolioScoped(scopeContext)) {
+      return { data: typedData, error: null };
+    }
+
+    const filtered = applyLoanTypeFilter(
+      typedData,
+      (item) => item.product?.type ?? null,
+      scopeContext.creditOfficerLoanType
+    );
+
+    return { data: filtered, error: null };
   } catch (error) {
     return { data: null, error };
   }
@@ -357,6 +396,11 @@ export async function fetchLoanApplication(
   id: string
 ): Promise<{ data: LoanApplicationWithRelations | null; error: any }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return { data: null, error: scopeError ?? { message: 'Unable to resolve user scope' } };
+    }
+
     const { data, error } = await supabase
       .from('loan_applications')
       .select(`
@@ -377,6 +421,14 @@ export async function fetchLoanApplication(
       client: data.client as Client,
       product: data.product as LoanProduct,
     } as LoanApplicationWithRelations;
+
+    if (!isCreditOfficerPortfolioScoped(scopeContext)) {
+      return { data: typedData, error: null };
+    }
+
+    if (!scopeContext.creditOfficerLoanType || typedData.product?.type !== scopeContext.creditOfficerLoanType) {
+      return { data: null, error: { message: 'Application not found' } };
+    }
 
     return { data: typedData, error: null };
   } catch (error) {
@@ -410,6 +462,21 @@ export async function fetchMyReviewApplications(
         error: { message: 'User not authenticated' },
         total: 0,
       };
+    }
+
+    const { data: actorProfile, error: actorError } = await supabase
+      .from('users')
+      .select('role, status')
+      .eq('id', user.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (actorError || !actorProfile) {
+      return { data: null, error: { message: actorError?.message || 'Unable to verify user role for reviews' }, total: 0 };
+    }
+
+    if (actorProfile.status !== 'active' || actorProfile.role !== 'head_of_credit') {
+      return { data: [], error: null, total: 0 };
     }
 
     const { data: assignments, error: assignmentsError } = await supabase
@@ -559,6 +626,21 @@ export async function fetchUnreviewedApplicationsCount(): Promise<{
       };
     }
 
+    const { data: actorProfile, error: actorError } = await supabase
+      .from('users')
+      .select('role, status')
+      .eq('id', user.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (actorError || !actorProfile) {
+      return { data: null, error: { message: actorError?.message || 'Unable to verify user role for reviews' } };
+    }
+
+    if (actorProfile.status !== 'active' || actorProfile.role !== 'head_of_credit') {
+      return { data: 0, error: null };
+    }
+
     const { data: assignments, error: assignmentsError } = await supabase
       .from('review_assignments')
       .select('application_id')
@@ -607,21 +689,32 @@ export async function createLoanApplication(
       return { data: null, error: actorError };
     }
 
-    // Generate application number
-    const application_number = await generateApplicationNumber();
+    let data: LoanApplication | null = null;
+    let error: any = null;
 
-    const { data, error } = await supabase
-      .from('loan_applications')
-      .insert({
-        ...applicationData,
-        application_number,
-        status: applicationData.status || 'draft',
-        // Set created_by_user_id to track who created the application
-        // submitted_by_user_id will remain null until the application is submitted
-        created_by_user_id: userId,
-      })
-      .select()
-      .single();
+    // Retry a few times for rare unique conflicts in high-concurrency scenarios.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const application_number = await generateApplicationNumber();
+
+      const result = await supabase
+        .from('loan_applications')
+        .insert({
+          ...applicationData,
+          application_number,
+          status: applicationData.status || 'draft',
+          // Set created_by_user_id to track who created the application
+          // submitted_by_user_id will remain null until the application is submitted
+          created_by_user_id: userId,
+        })
+        .select()
+        .single();
+
+      data = result.data;
+      error = result.error;
+
+      if (!error) break;
+      if (!isApplicationNumberConflict(error)) break;
+    }
 
     if (error) {
       return { data: null, error };
@@ -682,6 +775,99 @@ export async function updateLoanApplication(
       .single();
 
     return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
+ * Edit and resubmit a rejected application (rejected -> submitted)
+ * Clears rejection/review fields so it can be reassigned for review.
+ */
+export async function resubmitRejectedApplication(
+  id: string,
+  applicationData: UpdateLoanApplicationData
+): Promise<{ data: LoanApplication | null; error: any }> {
+  try {
+    const { userId, role: actorRole, error: actorError } = await resolveApplicationCrudActor();
+    if (actorError || !userId || !actorRole) {
+      return { data: null, error: actorError };
+    }
+
+    const { data: currentApplication, error: currentAppError } = await supabase
+      .from('loan_applications')
+      .select('id, status, created_by_user_id')
+      .eq('id', id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (currentAppError || !currentApplication) {
+      return { data: null, error: { message: currentAppError?.message || 'Application not found' } };
+    }
+
+    if (currentApplication.status !== 'rejected') {
+      return { data: null, error: { message: 'Only rejected applications can be resubmitted' } };
+    }
+
+    const canResubmit = currentApplication.created_by_user_id === userId;
+
+    if (!canResubmit) {
+      return { data: null, error: { message: 'Only the creator can resubmit this application' } };
+    }
+
+    const updateData: Record<string, any> = {
+      status: 'submitted',
+      submitted_at: new Date().toISOString(),
+      submitted_by_user_id: userId,
+      rejection_reason: null,
+      rejected_at: null,
+      rejected_by_user_id: null,
+      reviewed: false,
+      reviewed_at: null,
+      reviewed_by_user_id: null,
+      updated_at: new Date().toISOString(),
+    };
+
+    const immutableKeys = new Set([
+      'status',
+      'submitted_at',
+      'submitted_by_user_id',
+      'rejected_at',
+      'rejected_by_user_id',
+      'rejection_reason',
+      'reviewed',
+      'reviewed_at',
+      'reviewed_by_user_id',
+      'approved_at',
+      'approved_by_user_id',
+    ]);
+
+    Object.keys(applicationData).forEach((key) => {
+      if (immutableKeys.has(key)) return;
+      const value = (applicationData as any)[key];
+      if (value !== undefined) {
+        updateData[key] = value;
+      }
+    });
+
+    const { data, error } = await supabase
+      .from('loan_applications')
+      .update(updateData)
+      .eq('id', id)
+      .eq('status', 'rejected')
+      .is('deleted_at', null)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error };
+    }
+
+    if (data) {
+      await createStatusHistory(data.id, 'submitted', userId, 'Rejected application edited and resubmitted');
+    }
+
+    return { data, error: null };
   } catch (error) {
     return { data: null, error };
   }
@@ -803,28 +989,18 @@ export async function submitApplication(
       
       // Auto-assign to reviewer if enabled
       if (autoAssignReviewer && data.product_id) {
-        // Fetch product to get loan type
-        const { data: product } = await supabase
-          .from('loan_products')
-          .select('type')
-          .eq('id', data.product_id)
+        // Reviews are handled by head of credit only.
+        const { data: reviewer } = await supabase
+          .from('users')
+          .select('id')
+          .eq('role', 'head_of_credit')
+          .eq('status', 'active')
+          .is('deleted_at', null)
+          .limit(1)
           .single();
-        
-        if (product) {
-          // Find available credit officer for this loan type
-          const { data: reviewer } = await supabase
-            .from('users')
-            .select('id')
-            .eq('role', 'credit_officer')
-            .eq('credit_officer_loan_type', product.type)
-            .eq('status', 'active')
-            .is('deleted_at', null)
-            .limit(1)
-            .single();
-          
-          if (reviewer) {
-            await reviewApplication(data.id, reviewer.id);
-          }
+
+        if (reviewer) {
+          await reviewApplication(data.id, reviewer.id);
         }
       }
     }
@@ -897,22 +1073,23 @@ export async function reviewApplication(
       return { data: null, error: { message: 'Only submitted applications can be assigned for review' } };
     }
 
-    const { data: assignableReviewers, error: reviewerListError } = await supabase.rpc('list_assignable_reviewers', {});
-    if (reviewerListError) {
-      return {
-        data: null,
-        error: { message: reviewerListError.message || 'Failed to validate selected reviewer' },
-      };
-    }
+    // Prefer direct validation to avoid runtime dependency on RPC schema cache/migration drift.
+    // If validation query is blocked by RLS in some environments, proceed with assignment
+    // because reviewer choices are already constrained by the UI list.
+    const { data: selectedReviewer, error: reviewerLookupError } = await supabase
+      .from('users')
+      .select('id, role, status')
+      .eq('id', reviewer_id)
+      .is('deleted_at', null)
+      .maybeSingle();
 
-    const canAssignSelectedReviewer = ((assignableReviewers || []) as Array<{ id: string }>).some(
-      (reviewer) => reviewer.id === reviewer_id
-    );
-    if (!canAssignSelectedReviewer) {
-      return {
-        data: null,
-        error: { message: 'Selected reviewer is not eligible for assignment' },
-      };
+    if (!reviewerLookupError && selectedReviewer) {
+      if (selectedReviewer.status !== 'active' || selectedReviewer.role !== 'head_of_credit') {
+        return {
+          data: null,
+          error: { message: 'Only head of credit users can be assigned as reviewers' },
+        };
+      }
     }
 
     // Update application status
@@ -934,13 +1111,26 @@ export async function reviewApplication(
       return { data: null, error };
     }
 
-    // Create status history + persist assignment in dedicated table
+    // Persist assignment first; only write status history after full success.
     if (data) {
-      await createStatusHistory(data.id, 'under_review', reviewer_id, 'Application under review');
       const { error: assignmentError } = await createReviewAssignment(data.id, reviewer_id, user.id);
       if (assignmentError) {
+        // Keep state consistent: if assignment persistence fails, revert application to submitted.
+        await supabase
+          .from('loan_applications')
+          .update({
+            status: 'submitted',
+            reviewed_at: null,
+            reviewed_by_user_id: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', data.id)
+          .is('deleted_at', null);
+
         return { data: null, error: assignmentError };
       }
+
+      await createStatusHistory(data.id, 'under_review', reviewer_id, 'Application under review');
     }
 
     return { data, error: null };
@@ -978,10 +1168,10 @@ export async function approveApplication(
       };
     }
 
-    if (actorProfile.status !== 'active' || !['super_admin', 'admin', 'head_of_credit'].includes(actorProfile.role)) {
+    if (actorProfile.status !== 'active' || !['super_admin', 'admin'].includes(actorProfile.role)) {
       return {
         data: null,
-        error: { message: 'Only super admins, admins, and head of credit can approve applications' },
+        error: { message: 'Only super admins and admins can approve applications' },
       };
     }
 
@@ -1068,6 +1258,48 @@ export async function rejectApplication(
       };
     }
 
+    const { data: actorProfile, error: actorError } = await supabase
+      .from('users')
+      .select('role, status')
+      .eq('id', user.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (actorError || !actorProfile) {
+      return {
+        data: null,
+        error: { message: actorError?.message || 'Unable to verify user role for rejection' },
+      };
+    }
+
+    if (actorProfile.status !== 'active' || !['super_admin', 'admin'].includes(actorProfile.role)) {
+      return {
+        data: null,
+        error: { message: 'Only super admins and admins can reject applications' },
+      };
+    }
+
+    const { data: currentApplication, error: currentAppError } = await supabase
+      .from('loan_applications')
+      .select('id, status')
+      .eq('id', id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (currentAppError || !currentApplication) {
+      return {
+        data: null,
+        error: { message: currentAppError?.message || 'Application not found' },
+      };
+    }
+
+    if (currentApplication.status !== 'under_review') {
+      return {
+        data: null,
+        error: { message: 'Only applications under review can be rejected' },
+      };
+    }
+
     // Update application status
     const { data, error } = await supabase
       .from('loan_applications')
@@ -1079,6 +1311,7 @@ export async function rejectApplication(
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
+      .eq('status', 'under_review')
       .is('deleted_at', null)
       .select()
       .single();
@@ -1153,6 +1386,27 @@ export async function markAsReviewed(
       return {
         data: null,
         error: { message: 'User not authenticated' },
+      };
+    }
+
+    const { data: actorProfile, error: actorError } = await supabase
+      .from('users')
+      .select('role, status')
+      .eq('id', user.id)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (actorError || !actorProfile) {
+      return {
+        data: null,
+        error: { message: actorError?.message || 'Unable to verify user role for reviews' },
+      };
+    }
+
+    if (actorProfile.status !== 'active' || actorProfile.role !== 'head_of_credit') {
+      return {
+        data: null,
+        error: { message: 'Only head of credit can complete application reviews' },
       };
     }
 

@@ -27,7 +27,6 @@ import { ConfirmModal } from '@/components/ConfirmModal';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 import { TablePagination } from '@/components/ui/TablePagination';
-import { upsertRolePermissions } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 
 function getRoleLabel(role: string): string {
@@ -172,29 +171,11 @@ export default function Users() {
         if (error) {
           throw new Error(error.message || 'Failed to update user');
         }
-        if ((data as UpdateUserData).role_id && (data as UpdateUserData).role_permission_ids) {
-          const { error: permissionError } = await upsertRolePermissions(
-            (data as UpdateUserData).role_id as string,
-            (data as UpdateUserData).role_permission_ids || []
-          );
-          if (permissionError) {
-            throw new Error((permissionError as { message?: string })?.message || 'Failed to map role permissions');
-          }
-        }
         toast.success('User updated successfully');
       } else {
         const { error } = await createUser(data as CreateUserData);
         if (error) {
           throw new Error(error.message || 'Failed to create user');
-        }
-        if ((data as CreateUserData).role_id && (data as CreateUserData).role_permission_ids) {
-          const { error: permissionError } = await upsertRolePermissions(
-            (data as CreateUserData).role_id,
-            (data as CreateUserData).role_permission_ids || []
-          );
-          if (permissionError) {
-            throw new Error((permissionError as { message?: string })?.message || 'Failed to map role permissions');
-          }
         }
         toast.success('User created successfully');
       }

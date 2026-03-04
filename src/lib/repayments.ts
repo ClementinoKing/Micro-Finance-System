@@ -2,6 +2,11 @@ import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Loan } from './loans';
 import type { User } from './users';
 import { createRepaymentJournal } from './financialJournal';
+import {
+  applyLoanTypeFilter,
+  getPortfolioScopeContext,
+  isCreditOfficerPortfolioScoped,
+} from './portfolioScope';
 
 export interface RepaymentSchedule {
   id: string;
@@ -88,6 +93,11 @@ export async function fetchRepayments(): Promise<{
   error: any;
 }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return { data: null, error: scopeError ?? { message: 'Unable to resolve user scope' } };
+    }
+
     const { data, error } = await supabase
       .from('repayments')
       .select(`
@@ -118,7 +128,17 @@ export async function fetchRepayments(): Promise<{
       confirmed_by_user: item.confirmed_by_user as User | null,
     })) as RepaymentWithRelations[];
 
-    return { data: typedData, error: null };
+    if (!isCreditOfficerPortfolioScoped(scopeContext)) {
+      return { data: typedData, error: null };
+    }
+
+    const filtered = applyLoanTypeFilter(
+      typedData,
+      (item) => item.loan?.product?.type ?? null,
+      scopeContext.creditOfficerLoanType
+    );
+
+    return { data: filtered, error: null };
   } catch (error) {
     return { data: null, error };
   }
@@ -131,6 +151,11 @@ export async function fetchRepayment(
   id: string
 ): Promise<{ data: RepaymentWithRelations | null; error: any }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return { data: null, error: scopeError ?? { message: 'Unable to resolve user scope' } };
+    }
+
     const { data, error } = await supabase
       .from('repayments')
       .select(`
@@ -161,6 +186,14 @@ export async function fetchRepayment(
       confirmed_by_user: data.confirmed_by_user as User | null,
     } as RepaymentWithRelations;
 
+    if (!isCreditOfficerPortfolioScoped(scopeContext)) {
+      return { data: typedData, error: null };
+    }
+
+    if (!scopeContext.creditOfficerLoanType || typedData.loan?.product?.type !== scopeContext.creditOfficerLoanType) {
+      return { data: null, error: { message: 'Repayment not found' } };
+    }
+
     return { data: typedData, error: null };
   } catch (error) {
     return { data: null, error };
@@ -179,6 +212,11 @@ export async function fetchRepaymentSchedules(
   error: any;
 }> {
   try {
+    const { data: scopeContext, error: scopeError } = await getPortfolioScopeContext();
+    if (scopeError || !scopeContext) {
+      return { data: null, error: scopeError ?? { message: 'Unable to resolve user scope' } };
+    }
+
     let query = supabase
       .from('repayment_schedules')
       .select(`
@@ -207,7 +245,17 @@ export async function fetchRepaymentSchedules(
       loan: item.loan as Loan,
     })) as RepaymentScheduleWithRelations[];
 
-    return { data: typedData, error: null };
+    if (!isCreditOfficerPortfolioScoped(scopeContext)) {
+      return { data: typedData, error: null };
+    }
+
+    const filtered = applyLoanTypeFilter(
+      typedData,
+      (item) => item.loan?.product?.type ?? null,
+      scopeContext.creditOfficerLoanType
+    );
+
+    return { data: filtered, error: null };
   } catch (error) {
     return { data: null, error };
   }

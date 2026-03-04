@@ -23,6 +23,7 @@ import { X, Search, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/contexts/AuthContext';
 import type {
   LoanApplication,
   CreateLoanApplicationData,
@@ -30,7 +31,7 @@ import type {
 } from '@/lib/loanApplications';
 import { calculateLoanTerms } from '@/lib/loanApplications';
 import { fetchClients, type Client } from '@/lib/clients';
-import { fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
+import { fetchLoanProduct, fetchLoanProducts, type LoanProduct } from '@/lib/loanProducts';
 import { CollateralStep, type CollateralFormData } from './CollateralStep';
 
 export interface LoanApplicationSubmitOptions {
@@ -82,6 +83,7 @@ export function LoanApplicationFormModal({
   application,
   isLoading = false,
 }: LoanApplicationFormModalProps) {
+  const { userProfile } = useAuth();
   const isEditMode = !!application;
   const [currentStep, setCurrentStep] = useState<number>(0);
   const [clients, setClients] = useState<Client[]>([]);
@@ -143,6 +145,8 @@ export function LoanApplicationFormModal({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const isCreditOfficerCreate = !isEditMode && userProfile?.role === 'credit_officer';
+  const isCreditOfficerPortfolioLockedCreate = isCreditOfficerCreate;
   const visibleSteps: { id: StepType; label: string }[] = STEPS
     .filter((step) => {
       if (step.id === 'group_name' && !selectedProduct?.requires_group) return false;
@@ -163,7 +167,7 @@ export function LoanApplicationFormModal({
       loadProducts();
       loadActiveLoanCounts();
     }
-  }, [isOpen]);
+  }, [isOpen, userProfile?.role, userProfile?.credit_officer_loan_type]);
 
   // Load form data when editing
   useEffect(() => {
@@ -224,6 +228,12 @@ export function LoanApplicationFormModal({
       }
       if (application.product) {
         setSelectedProduct(application.product);
+        setProducts((prev) => {
+          if (prev.some((product) => product.id === application.product!.id)) {
+            return prev;
+          }
+          return [application.product!, ...prev];
+        });
       }
     } else if (isOpen) {
       // Reset form for new application
@@ -279,6 +289,7 @@ export function LoanApplicationFormModal({
 
   // Reset group members when product changes (if switching away from group loan)
   useEffect(() => {
+    if (isEditMode) return;
     if (!selectedProduct) return;
     
     if (!selectedProduct.requires_group && groupMembers.length > 0) {
@@ -297,7 +308,7 @@ export function LoanApplicationFormModal({
       setAmountDisplay('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedProduct?.id, selectedProduct?.requires_group]);
+  }, [isEditMode, selectedProduct?.id, selectedProduct?.requires_group]);
 
   // Keep current step index valid when visible steps change dynamically
   useEffect(() => {
@@ -390,10 +401,69 @@ export function LoanApplicationFormModal({
 
   const loadProducts = async () => {
     const { data } = await fetchLoanProducts({ status: 'active' });
-    if (data) {
-      setProducts(data);
+    if (!data) return;
+
+    let nextProducts = data;
+    if (userProfile?.role === 'credit_officer') {
+      nextProducts = userProfile.credit_officer_loan_type
+        ? data.filter((product) => product.type === userProfile.credit_officer_loan_type)
+        : [];
     }
+
+    if (isEditMode && application?.product_id) {
+      const existingProductFromList =
+        data.find((product) => product.id === application.product_id) ?? null;
+      const existingProduct =
+        application.product ??
+        existingProductFromList ??
+        (await fetchLoanProduct(application.product_id)).data ??
+        null;
+
+      if (existingProduct && !nextProducts.some((product) => product.id === existingProduct.id)) {
+        nextProducts = [existingProduct, ...nextProducts];
+      }
+    }
+
+    setProducts(nextProducts);
   };
+
+  useEffect(() => {
+    if (!isOpen || !formData.product_id) return;
+
+    const matchedProduct = products.find((product) => product.id === formData.product_id) ?? null;
+    if (matchedProduct) {
+      setSelectedProduct((prev) => (prev?.id === matchedProduct.id ? prev : matchedProduct));
+      return;
+    }
+
+    if (application?.product?.id === formData.product_id) {
+      setSelectedProduct((prev) => (prev?.id === application.product?.id ? prev : application.product || null));
+    }
+  }, [isOpen, formData.product_id, products, application?.product]);
+
+  useEffect(() => {
+    if (!isOpen || isEditMode || !isCreditOfficerCreate || !userProfile?.credit_officer_loan_type) return;
+
+    const currentProductStillAllowed = products.some((product) => product.id === formData.product_id);
+    if (currentProductStillAllowed || products.length === 0) return;
+
+    const lockedProduct = products[0];
+    setSelectedProduct(lockedProduct);
+    setFormData((prev) => ({
+      ...prev,
+      product_id: lockedProduct.id,
+      interest_rate: lockedProduct.interest_rate || 0,
+      processing_fee: 0,
+      amount: 0,
+      term: 0,
+      monthly_payment: 0,
+      total_interest: 0,
+      total_amount: 0,
+    }));
+    setAmountDisplay('');
+    setProcessingFeeRate(lockedProduct.processing_fee ?? DEFAULT_PROCESSING_FEE_RATE);
+    setErrors((prev) => ({ ...prev, product_id: '' }));
+  }, [isOpen, isEditMode, isCreditOfficerCreate, userProfile?.credit_officer_loan_type, products, formData.product_id]);
 
   // Filter clients based on search
   const filteredClients = clients.filter(
@@ -878,7 +948,7 @@ export function LoanApplicationFormModal({
                       setProcessingFeeRate(product?.processing_fee ?? DEFAULT_PROCESSING_FEE_RATE);
                       setErrors({ ...errors, product_id: '' });
                     }}
-                    disabled={isLoading}
+                    disabled={isLoading || isCreditOfficerPortfolioLockedCreate}
                   >
                     <SelectTrigger id="product_id" className={cn(errors.product_id && 'border-destructive')}>
                       <SelectValue placeholder="Select a loan product" />
@@ -893,6 +963,13 @@ export function LoanApplicationFormModal({
                   </Select>
                   {errors.product_id && (
                     <p className="text-sm text-destructive">{errors.product_id}</p>
+                  )}
+                  {isCreditOfficerPortfolioLockedCreate && (
+                    <p className="text-xs text-muted-foreground">
+                      {userProfile?.credit_officer_loan_type
+                        ? 'Product is locked to your assigned portfolio.'
+                        : 'No portfolio is assigned to your account. Contact an administrator.'}
+                    </p>
                   )}
                   {selectedProduct && (
                     <div className="mt-2 p-3 bg-muted rounded-md text-sm space-y-1">

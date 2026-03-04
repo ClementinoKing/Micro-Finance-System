@@ -27,6 +27,7 @@ import {
   Users,
   Download,
   FileUp,
+  Loader2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { LoanApplicationWithRelations, LoanApplicationStatusHistory, GroupMember } from '@/lib/loanApplications';
@@ -35,10 +36,12 @@ import {
   fetchApplicationStatusHistory,
   fetchGroupMembers,
   submitApplication,
+  resubmitRejectedApplication,
   reviewApplication, 
   approveApplication, 
   rejectApplication, 
-  cancelApplication 
+  cancelApplication,
+  type UpdateLoanApplicationData
 } from '@/lib/loanApplications';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageLoader } from '@/components/ui/PageLoader';
@@ -56,11 +59,19 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { DocumentUploadModal } from '@/components/DocumentUploadModal';
-import { uploadApplicationDocument, fetchDocuments, fetchDocumentsByApplication, deleteDocument, type Document } from '@/lib/documents';
+import {
+  uploadApplicationDocument,
+  fetchDocuments,
+  fetchDocumentsByApplication,
+  deleteDocument,
+  getDocumentUrl,
+  type Document,
+} from '@/lib/documents';
 import { fetchCollaterals, type Collateral } from '@/lib/collaterals';
 import { Trash2, ExternalLink, Shield, CheckCircle2 } from 'lucide-react';
 import { DocumentESignModal } from '@/components/DocumentESignModal';
 import { useDocumentSignedDownload } from '@/hooks/useDocumentSignedDownload';
+import { LoanApplicationFormModal } from '@/components/LoanApplicationFormModal';
 
 type GeneratedDocumentSelection =
   | 'loan-application-form'
@@ -109,6 +120,16 @@ const GENERATED_DOCUMENT_CONFIG: Record<GeneratedDocumentSelection, GeneratedDoc
   },
 };
 
+const isGeneratedSignatureDocument = (document: Document): boolean => {
+  const fileName = (document.file_name || '').toUpperCase();
+  return Object.values(GENERATED_DOCUMENT_CONFIG).some((config) => {
+    if (document.document_type !== config.documentType) {
+      return false;
+    }
+    return config.filePrefixes.some((prefix) => fileName.startsWith(prefix));
+  });
+};
+
 export default function ApplicationDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -119,6 +140,9 @@ export default function ApplicationDetail() {
   const [loading, setLoading] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [isAssignReviewerModalOpen, setIsAssignReviewerModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editingApplication, setEditingApplication] = useState<LoanApplicationWithRelations | null>(null);
+  const [isPreparingEdit, setIsPreparingEdit] = useState(false);
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -127,6 +151,7 @@ export default function ApplicationDetail() {
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [documents, setDocuments] = useState<Document[]>([]);
+  const [documentPreviewUrls, setDocumentPreviewUrls] = useState<Record<string, string>>({});
   const [loadingDocuments, setLoadingDocuments] = useState(false);
   const [collaterals, setCollaterals] = useState<Collateral[]>([]);
   const {
@@ -152,6 +177,42 @@ export default function ApplicationDetail() {
       loadDocuments();
     }
   }, [id]);
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    const loadPreviewUrls = async () => {
+      const previewCandidates = documents.filter((doc) =>
+        doc.mime_type?.startsWith('image/') || doc.mime_type === 'application/pdf'
+      );
+
+      if (previewCandidates.length === 0) {
+        if (!isCancelled) setDocumentPreviewUrls({});
+        return;
+      }
+
+      const entries = await Promise.all(
+        previewCandidates.map(async (doc) => {
+          const url = await getDocumentUrl(doc.file_path);
+          return [doc.id, url] as const;
+        })
+      );
+
+      if (isCancelled) return;
+
+      const nextMap: Record<string, string> = {};
+      entries.forEach(([docId, url]) => {
+        if (url) nextMap[docId] = url;
+      });
+      setDocumentPreviewUrls(nextMap);
+    };
+
+    loadPreviewUrls();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [documents]);
 
   const loadApplication = async () => {
     if (!id) return;
@@ -228,6 +289,49 @@ export default function ApplicationDetail() {
     } else {
       await loadApplication();
       toast.success('Reviewer assigned successfully');
+    }
+  };
+
+  const handleOpenEditModal = async () => {
+    if (!application || isPreparingEdit) return;
+
+    // Open immediately with local snapshot for responsive UX.
+    setEditingApplication(application);
+    setIsEditModalOpen(true);
+    setIsPreparingEdit(true);
+
+    // Refresh in background to ensure latest values hydrate the form.
+    try {
+      const { data, error } = await fetchLoanApplication(application.id);
+      if (!error && data) {
+        setApplication(data);
+        setEditingApplication(data);
+      }
+    } catch {
+      // Keep current snapshot if refresh fails.
+    } finally {
+      setIsPreparingEdit(false);
+    }
+  };
+
+  const handleEditAndResubmit = async (data: UpdateLoanApplicationData) => {
+    if (!application) return;
+    setIsSubmitting(true);
+    try {
+      const { error } = await resubmitRejectedApplication(application.id, data);
+      if (error) {
+        toast.error(`Failed to resubmit application: ${error.message || 'Unknown error'}`);
+        throw error;
+      }
+
+      toast.success('Application updated and resubmitted successfully');
+      setIsEditModalOpen(false);
+      await loadApplication();
+
+      // Open assign reviewer flow immediately after resubmission.
+      setIsAssignReviewerModalOpen(true);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -411,6 +515,18 @@ export default function ApplicationDetail() {
 
   const handleDownloadDocument = async (document: Document) => {
     if (!application) return;
+
+    if (!isGeneratedSignatureDocument(document)) {
+      const sourceUrl = await getDocumentUrl(document.file_path);
+      if (!sourceUrl) {
+        toast.error('Failed to open document');
+        return;
+      }
+
+      window.open(sourceUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
     const fullName = `${application.client?.first_name || ''} ${application.client?.last_name || ''}`.trim();
     await startSignedDownload(document, {
       clientFullName: fullName || null,
@@ -527,10 +643,10 @@ export default function ApplicationDetail() {
     return canAssignByRole && canManageCreatedFlow(app) && app.status === 'submitted';
   };
 
-  const canApproveDecision = userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || userProfile?.role === 'head_of_credit';
-  const canRejectDecision = userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || userProfile?.role === 'credit_officer' || userProfile?.role === 'head_of_credit';
+  const canApproveDecision = userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
+  const canRejectDecision = userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
 
-  const canEdit = canPerformActionsOnApp(application) && application.status === 'draft';
+  const canEdit = canPerformActionsOnApp(application) && (application.status === 'draft' || (application.status === 'rejected' && isCreatorForApp(application)));
   const canSubmit = canPerformActionsOnApp(application) && canManageCreatedFlow(application) && application.status === 'draft';
   const canUploadApplicationDocuments = canManageCreatedFlow(application);
   const canApprove = !!canApproveDecision && application.status === 'under_review' && application.reviewed === true;
@@ -538,11 +654,13 @@ export default function ApplicationDetail() {
   const canCancel = canPerformActionsOnApp(application) && application.status !== 'approved' && application.status !== 'cancelled' && application.status !== 'rejected';
   const canAssignReviewer = canAssignReviewerOnApp(application);
 
-  const getStatusBadgeClass = (status: string) => {
+  const getStatusBadgeClass = (status: string, reviewed?: boolean | null) => {
     const classes: Record<string, string> = {
       draft: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
       submitted: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-      under_review: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
+      under_review: reviewed
+        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
+        : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
       approved: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
       rejected: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
       cancelled: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
@@ -550,11 +668,11 @@ export default function ApplicationDetail() {
     return classes[status] || 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
   };
 
-  const getStatusLabel = (status: string) => {
+  const getStatusLabel = (status: string, reviewed?: boolean | null) => {
     const labels: Record<string, string> = {
       draft: 'Draft',
       submitted: 'Submitted',
-      under_review: 'Under Review',
+      under_review: reviewed ? 'Needs Approval' : 'Under Review',
       approved: 'Approved',
       rejected: 'Rejected',
       cancelled: 'Cancelled',
@@ -671,10 +789,10 @@ export default function ApplicationDetail() {
                   </h1>
                   <span className={cn(
                     'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium',
-                    getStatusBadgeClass(application.status)
+                    getStatusBadgeClass(application.status, application.reviewed)
                   )}>
                     {getStatusIcon(application.status)}
-                    {getStatusLabel(application.status)}
+                    {getStatusLabel(application.status, application.reviewed)}
                   </span>
                 </div>
                 <p className="mt-1.5 text-sm text-muted-foreground">{application.application_number}</p>
@@ -735,11 +853,22 @@ export default function ApplicationDetail() {
               )}
               {canEdit && (
                 <Button
-                  variant="outline"
-                  onClick={() => navigate(`/applications?edit=${application.id}`)}
+                  variant={application.status === 'rejected' ? 'default' : 'outline'}
+                  onClick={() => {
+                    if (application.status === 'rejected') {
+                      handleOpenEditModal();
+                    } else {
+                      navigate(`/applications?edit=${application.id}`);
+                    }
+                  }}
+                  disabled={isPreparingEdit}
                 >
-                  <Edit className="h-4 w-4 mr-2" />
-                  Edit
+                  {isPreparingEdit ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Edit className="h-4 w-4 mr-2" />
+                  )}
+                  {application.status === 'rejected' ? 'Edit & Resubmit' : 'Edit'}
                 </Button>
               )}
               {canAssignReviewer && (
@@ -1145,9 +1274,9 @@ export default function ApplicationDetail() {
                           <div className="flex items-center gap-2 mb-1">
                             <span className={cn(
                               'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium',
-                              getStatusBadgeClass(history.status)
+                              getStatusBadgeClass(history.status, history.status === 'under_review' ? application.reviewed : undefined)
                             )}>
-                              {getStatusLabel(history.status)}
+                              {getStatusLabel(history.status, history.status === 'under_review' ? application.reviewed : undefined)}
                             </span>
                             <span className="text-xs text-muted-foreground">
                               {new Date(history.created_at).toLocaleDateString()}
@@ -1262,7 +1391,30 @@ export default function ApplicationDetail() {
                   className="flex items-center justify-between p-3 border rounded-lg hover:bg-muted/50 transition-colors"
                 >
                   <div className="flex items-center gap-3 flex-1 min-w-0">
-                    <FileText className="h-5 w-5 text-blue-600 flex-shrink-0" />
+                    {(doc.mime_type?.startsWith('image/') || doc.mime_type === 'application/pdf') ? (
+                      <div className="h-16 w-24 overflow-hidden rounded border bg-muted/40 flex-shrink-0">
+                        {doc.mime_type?.startsWith('image/') && documentPreviewUrls[doc.id] ? (
+                          <img
+                            src={documentPreviewUrls[doc.id]}
+                            alt={doc.name}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : doc.mime_type === 'application/pdf' && documentPreviewUrls[doc.id] ? (
+                          <iframe
+                            title={`Preview ${doc.name}`}
+                            src={`${documentPreviewUrls[doc.id]}#page=1&toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+                            className="h-full w-full border-0"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
+                            Preview
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <FileText className="h-5 w-5 text-blue-600 flex-shrink-0" />
+                    )}
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">{doc.name}</p>
                       <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
@@ -1338,6 +1490,21 @@ export default function ApplicationDetail() {
         onClose={() => setIsAssignReviewerModalOpen(false)}
         onAssign={handleAssignReviewer}
         applicationId={application.id}
+      />
+
+      <LoanApplicationFormModal
+        key={editingApplication?.id ? `${editingApplication.id}:${editingApplication.updated_at || ''}` : 'edit-modal'}
+        isOpen={isEditModalOpen}
+        onClose={() => {
+          setIsEditModalOpen(false);
+          setEditingApplication(null);
+          setIsPreparingEdit(false);
+        }}
+        onSubmit={async (formData) => {
+          await handleEditAndResubmit(formData as UpdateLoanApplicationData);
+        }}
+        application={editingApplication || application}
+        isLoading={isSubmitting}
       />
 
       {/* Reject Modal */}
