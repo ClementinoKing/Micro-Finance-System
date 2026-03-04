@@ -27,6 +27,7 @@ import { PageLoader } from '@/components/ui/PageLoader';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/contexts/AuthContext';
 
 function formatRoleType(role: Role['app_role']) {
   if (role === 'admin') return 'Admin';
@@ -67,6 +68,8 @@ function getRoleVisuals(role: Role) {
 }
 
 export default function Roles() {
+  const { userProfile } = useAuth();
+  const isSuperAdmin = userProfile?.role === 'super_admin';
   const [roles, setRoles] = useState<Role[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -106,10 +109,10 @@ export default function Roles() {
         role.app_role.toLowerCase().includes(query)
     );
   }, [roles, searchQuery]);
-  const visibleRoles = useMemo(
-    () => filteredRoles.filter((role) => role.app_role !== 'super_admin'),
-    [filteredRoles]
-  );
+  const visibleRoles = useMemo(() => {
+    if (isSuperAdmin) return filteredRoles;
+    return filteredRoles.filter((role) => role.app_role !== 'super_admin');
+  }, [filteredRoles, isSuperAdmin]);
 
   const totalPages = Math.ceil(visibleRoles.length / itemsPerPage);
   const paginatedRoles = useMemo(() => {

@@ -55,11 +55,21 @@ import {
   regenerateLoanRepaymentSchedule,
 } from '@/lib/loans';
 import { fetchRepaymentSchedules, type RepaymentSchedule } from '@/lib/repaymentSchedules';
+import { markRepaymentScheduleAsOverdue } from '@/lib/repaymentSchedules';
 import { fetchGroupMembers, type GroupMember } from '@/lib/loanApplications';
-import { fetchPenaltyAccruals, type PenaltyAccrual } from '@/lib/penalties';
+import {
+  calculateBackdatedLoanPenaltiesMonthly,
+  previewBackdatedLoanPenaltiesMonthly,
+  type BackdatedPenaltyProjectionRow,
+  type BackdatedPenaltyProjectionSummary,
+  fetchPenaltyAccruals,
+  type PenaltyAccrual,
+} from '@/lib/penalties';
 import { fetchLoanNotices, type LoanNotice } from '@/lib/notices';
 import { fetchLoanAuditLogs, type LoanAuditLogWithRelations } from '@/lib/auditLogs';
 import { fetchCollaterals, type Collateral } from '@/lib/collaterals';
+import { quickRecordSchedulePayment } from '@/lib/repayments';
+import { getBusinessDate } from '@/lib/businessDate';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { Loader } from '@/components/ui/Loader';
@@ -91,6 +101,17 @@ export default function LoanDetail() {
   const [defaultReason, setDefaultReason] = useState('');
   const [scheduleCurrentPage, setScheduleCurrentPage] = useState(1);
   const [penaltyCurrentPage, setPenaltyCurrentPage] = useState(1);
+  const [businessDate, setBusinessDate] = useState<string | null>(null);
+  const [rowActionLoading, setRowActionLoading] = useState<Record<string, 'paid' | 'unpaid' | null>>({});
+  const [isPenaltyPreviewOpen, setIsPenaltyPreviewOpen] = useState(false);
+  const [isPenaltyPreviewLoading, setIsPenaltyPreviewLoading] = useState(false);
+  const [isCalculatePenaltiesLoading, setIsCalculatePenaltiesLoading] = useState(false);
+  const [penaltyPreviewRows, setPenaltyPreviewRows] = useState<BackdatedPenaltyProjectionRow[]>([]);
+  const [penaltyPreviewSummary, setPenaltyPreviewSummary] = useState<BackdatedPenaltyProjectionSummary | null>(null);
+  const [penaltyPreviewError, setPenaltyPreviewError] = useState<string | null>(null);
+  const [notPaidFormSchedule, setNotPaidFormSchedule] = useState<RepaymentSchedule | null>(null);
+  const [notPaidAmountInput, setNotPaidAmountInput] = useState('');
+  const [notPaidFormError, setNotPaidFormError] = useState<string | null>(null);
   const scheduleItemsPerPage = 10;
   const penaltyItemsPerPage = 10;
 
@@ -99,6 +120,10 @@ export default function LoanDetail() {
       loadLoan();
     }
   }, [id]);
+
+  useEffect(() => {
+    void getBusinessDate().then((value) => setBusinessDate(value));
+  }, []);
 
   const loadLoan = async () => {
     if (!id) return;
@@ -198,6 +223,7 @@ export default function LoanDetail() {
     disbursementMethod: 'bank_transfer' | 'cash' | 'cheque';
     disbursementAccount?: string;
     disbursementReference?: string;
+    processingFeePaidUpfront: boolean;
   }) => {
     if (!loan) return;
 
@@ -207,7 +233,8 @@ export default function LoanDetail() {
         loan.id,
         data.disbursementMethod,
         data.disbursementAccount,
-        data.disbursementReference
+        data.disbursementReference,
+        data.processingFeePaidUpfront
       );
 
       if (error) {
@@ -278,6 +305,174 @@ export default function LoanDetail() {
     }
   };
 
+  const handleQuickMarkPaid = async (schedule: RepaymentSchedule) => {
+    if (!loan) return;
+
+    setRowActionLoading((prev) => ({ ...prev, [schedule.id]: 'paid' }));
+    try {
+      const { error, confirmed } = await quickRecordSchedulePayment(
+        schedule,
+        { id: loan.id },
+        userProfile?.role
+      );
+
+      if (error) {
+        toast.error(error.message || 'Failed to record repayment');
+        return;
+      }
+
+      await loadLoan();
+      toast.success(confirmed ? 'Repayment recorded and confirmed' : 'Repayment recorded as pending confirmation');
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to record repayment');
+    } finally {
+      setRowActionLoading((prev) => ({ ...prev, [schedule.id]: null }));
+    }
+  };
+
+  const openNotPaidRepaymentForm = (schedule: RepaymentSchedule) => {
+    setNotPaidFormSchedule(schedule);
+    setNotPaidAmountInput('');
+    setNotPaidFormError(null);
+  };
+
+  const closeNotPaidRepaymentForm = () => {
+    if (notPaidFormSchedule && rowActionLoading[notPaidFormSchedule.id]) return;
+    setNotPaidFormSchedule(null);
+    setNotPaidAmountInput('');
+    setNotPaidFormError(null);
+  };
+
+  const getRemainingScheduleAmount = (schedule: RepaymentSchedule): number => {
+    const total = Number(schedule.total_amount || 0);
+    const paid = Number(schedule.paid_amount || 0);
+    return Math.max(total - paid, 0);
+  };
+
+  const handleQuickMarkNotPaid = async () => {
+    if (!notPaidFormSchedule || !loan) return;
+
+    const enteredAmount = Number(notPaidAmountInput || 0);
+    if (!Number.isFinite(enteredAmount) || enteredAmount < 0) {
+      setNotPaidFormError('Enter a valid amount');
+      return;
+    }
+
+    const remaining = getRemainingScheduleAmount(notPaidFormSchedule);
+    if (enteredAmount > remaining + 0.01) {
+      setNotPaidFormError(`Amount cannot exceed remaining balance (${formatCurrency(remaining)})`);
+      return;
+    }
+
+    setNotPaidFormError(null);
+    setRowActionLoading((prev) => ({ ...prev, [notPaidFormSchedule.id]: 'unpaid' }));
+    try {
+      if (enteredAmount > 0) {
+        const { error, confirmed } = await quickRecordSchedulePayment(
+          notPaidFormSchedule,
+          { id: loan.id },
+          userProfile?.role,
+          {
+            amountOverride: enteredAmount,
+            paymentDateOverride: notPaidFormSchedule.due_date,
+            notes: 'Backdated repayment captured from Loan Detail',
+          }
+        );
+
+        if (error) {
+          toast.error(error.message || 'Failed to record repayment');
+          return;
+        }
+
+        toast.success(
+          confirmed
+            ? 'Backdated repayment recorded and confirmed'
+            : 'Backdated repayment recorded as pending confirmation'
+        );
+      } else {
+        const { error } = await markRepaymentScheduleAsOverdue(notPaidFormSchedule.id);
+        if (error) {
+          toast.error(error.message || 'Failed to mark schedule as not paid');
+          return;
+        }
+
+        toast.success('Schedule marked as not paid');
+      }
+
+      await loadLoan();
+      closeNotPaidRepaymentForm();
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to update schedule');
+    } finally {
+      setRowActionLoading((prev) => ({ ...prev, [notPaidFormSchedule.id]: null }));
+    }
+  };
+
+  const handleCalculatePenalties = async () => {
+    if (!isBackdatedLoan || !loan || !businessDate || !effectiveDisbursementDate) return;
+
+    setIsCalculatePenaltiesLoading(true);
+    try {
+      const { data, error } = await calculateBackdatedLoanPenaltiesMonthly(
+        loan.id,
+        businessDate,
+        effectiveDisbursementDate
+      );
+      if (error) {
+        toast.error(error.message || 'Failed to calculate penalties');
+        return;
+      }
+
+      await loadLoan();
+      toast.success(
+        data && data.insertedCount > 0
+          ? `Calculated ${data.insertedCount} monthly penalty accrual(s) up to ${businessDate}`
+          : `No missing monthly penalties up to ${businessDate}`
+      );
+      setIsPenaltyPreviewOpen(false);
+    } catch (error: any) {
+      toast.error(error?.message || 'Failed to calculate penalties');
+    } finally {
+      setIsCalculatePenaltiesLoading(false);
+    }
+  };
+
+  const handleOpenPenaltyPreview = async () => {
+    if (!isBackdatedLoan || !loan || !businessDate || !effectiveDisbursementDate) return;
+
+    setIsPenaltyPreviewOpen(true);
+    setIsPenaltyPreviewLoading(true);
+    setPenaltyPreviewError(null);
+    try {
+      const { data, error } = await previewBackdatedLoanPenaltiesMonthly(
+        loan.id,
+        businessDate,
+        effectiveDisbursementDate
+      );
+      if (error || !data) {
+        setPenaltyPreviewRows([]);
+        setPenaltyPreviewSummary(null);
+        setPenaltyPreviewError(error?.message || 'Failed to load penalty projection');
+        return;
+      }
+
+      setPenaltyPreviewRows(data.rows);
+      setPenaltyPreviewSummary(data.summary);
+    } catch (error: any) {
+      setPenaltyPreviewRows([]);
+      setPenaltyPreviewSummary(null);
+      setPenaltyPreviewError(error?.message || 'Failed to load penalty projection');
+    } finally {
+      setIsPenaltyPreviewLoading(false);
+    }
+  };
+
+  const closePenaltyPreview = () => {
+    if (isPenaltyPreviewLoading || isCalculatePenaltiesLoading) return;
+    setIsPenaltyPreviewOpen(false);
+    setPenaltyPreviewError(null);
+  };
+
   // Check if loan can be disbursed (calculate before conditional returns)
   // Only admin, super admin, and head of credit can disburse loans
   const isPending = loan?.status === 'pending';
@@ -298,6 +493,10 @@ export default function LoanDetail() {
     (userProfile?.role === 'admin' || userProfile?.role === 'super_admin') &&
     ['active', 'grace_period', 'penalized'].includes(loan?.status || '') &&
     hasReachedExposureThreshold;
+  const effectiveDisbursementDate = loan?.application?.disbursement_date
+    ? String(loan.application.disbursement_date).split('T')[0]
+    : (loan?.disbursement_date ? String(loan.disbursement_date).split('T')[0] : null);
+  const isBackdatedLoan = !!businessDate && !!effectiveDisbursementDate && effectiveDisbursementDate < businessDate;
   
   useEffect(() => {
     setScheduleCurrentPage(1);
@@ -422,12 +621,31 @@ export default function LoanDetail() {
     });
   };
 
+  const formatScheduleDate = (dateString: string | null | undefined) => {
+    if (!dateString) return 'N/A';
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  };
+
+  const formatMonthYear = (dateString: string): string => {
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+    });
+  };
+
   const paidSchedules = schedules.filter(s => s.status === 'paid').length;
   const partialSchedules = schedules.filter(s => s.status === 'partial').length;
   const overdueSchedules = schedules.filter(s => s.status === 'overdue').length;
   const pendingSchedules = schedules.filter(s => s.status === 'pending').length;
   const scheduleTotalPages = Math.ceil(schedules.length / scheduleItemsPerPage);
   const penaltyTotalPages = Math.ceil(penaltyAccruals.length / penaltyItemsPerPage);
+  const regenerateButtonLabel = loan.interest_method === 'reducing_balance'
+    ? 'Recalculate Loan'
+    : 'Generate Repayment Schedule';
 
   const clampPercent = (value: number): number => {
     if (!Number.isFinite(value)) return 0;
@@ -439,6 +657,14 @@ export default function LoanDetail() {
     outstandingPenalties: penaltiesOutstanding,
     fullCycleOutstanding,
   } = getLoanOutstandingBreakdown(loan);
+  const latestPenaltyAccrual = [...penaltyAccruals]
+    .sort((a, b) => new Date(b.accrual_date).getTime() - new Date(a.accrual_date).getTime())[0] || null;
+  const reducingBalancePenaltyDerivedOutstanding = latestPenaltyAccrual
+    ? Number(latestPenaltyAccrual.outstanding_balance || 0) + Number(loan?.accrued_penalties || 0)
+    : 0;
+  const effectiveTotalOutstanding = loan?.interest_method === 'reducing_balance' && reducingBalancePenaltyDerivedOutstanding > 0
+    ? reducingBalancePenaltyDerivedOutstanding
+    : Math.max(fullCycleOutstanding, Number(loan?.total_outstanding || 0));
   const contractualPaid = (loan.principal_paid || 0) + (loan.interest_paid || 0);
   const repaymentProgress = loan.total_amount > 0
     ? clampPercent(Math.round((contractualPaid / loan.total_amount) * 100))
@@ -570,12 +796,12 @@ export default function LoanDetail() {
           <CardContent>
             <div className={cn(
               'text-2xl font-semibold',
-              fullCycleOutstanding > 0 ? 'text-orange-600' : 'text-green-600'
+              effectiveTotalOutstanding > 0 ? 'text-orange-600' : 'text-green-600'
             )}>
-              MWK {formatCurrency(fullCycleOutstanding)}
+              MWK {formatCurrency(effectiveTotalOutstanding)}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              {fullCycleOutstanding > 0 ? 'Remaining balance (principal + interest + penalties)' : 'Fully paid'}
+              {effectiveTotalOutstanding > 0 ? 'Remaining balance (principal + interest + penalties)' : 'Fully paid'}
             </p>
           </CardContent>
         </Card>
@@ -710,9 +936,9 @@ export default function LoanDetail() {
                           </td>
                           <td className={cn(
                             "py-3 px-4 text-sm text-right",
-                            fullCycleOutstanding > 0 ? "text-orange-600" : "text-green-600"
+                            effectiveTotalOutstanding > 0 ? "text-orange-600" : "text-green-600"
                           )}>
-                            MWK {formatCurrency(fullCycleOutstanding)}
+                            MWK {formatCurrency(effectiveTotalOutstanding)}
                           </td>
                         </tr>
                       </tfoot>
@@ -984,9 +1210,9 @@ export default function LoanDetail() {
                   <div className="text-xs font-medium text-muted-foreground">Total Outstanding</div>
                   <div className={cn(
                     "text-lg font-bold",
-                    fullCycleOutstanding > 0 ? "text-orange-600" : "text-green-600"
+                    effectiveTotalOutstanding > 0 ? "text-orange-600" : "text-green-600"
                   )}>
-                    MWK {formatCurrency(fullCycleOutstanding)}
+                    MWK {formatCurrency(effectiveTotalOutstanding)}
                   </div>
                 </div>
                 <div className="space-y-2">
@@ -1051,8 +1277,19 @@ export default function LoanDetail() {
                     disabled={isRegeneratingSchedule || loadingSchedules}
                   >
                     <RefreshCw className={cn('h-4 w-4 mr-2', isRegeneratingSchedule && 'animate-spin')} />
-                    Generate Repayment Schedule
+                    {regenerateButtonLabel}
                   </Button>
+                  {isBackdatedLoan && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleOpenPenaltyPreview}
+                      disabled={isPenaltyPreviewLoading || loadingSchedules}
+                    >
+                      <Percent className={cn('h-4 w-4 mr-2', isPenaltyPreviewLoading && 'animate-pulse')} />
+                      Calculate Penalties
+                    </Button>
+                  )}
                   <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-100 dark:bg-green-900/30">
                     <div className="w-2 h-2 rounded-full bg-green-500" />
                     <span className="font-medium text-green-800 dark:text-green-200">Paid: {paidSchedules}</span>
@@ -1095,6 +1332,7 @@ export default function LoanDetail() {
                         <TableHead className="text-right font-semibold">Balance After</TableHead>
                         <TableHead className="font-semibold">Status</TableHead>
                         <TableHead className="font-semibold">Paid Date</TableHead>
+                        {isBackdatedLoan && <TableHead className="text-right font-semibold">Actions</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1113,7 +1351,7 @@ export default function LoanDetail() {
                           <TableCell>
                             <div className="flex items-center gap-2">
                               <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                              {formatDate(schedule.due_date)}
+                              {formatScheduleDate(schedule.due_date)}
                             </div>
                           </TableCell>
                           <TableCell className="text-right font-medium">
@@ -1143,12 +1381,38 @@ export default function LoanDetail() {
                             {schedule.paid_date ? (
                               <div className="flex items-center gap-2">
                                 <CheckCircle className="h-3.5 w-3.5 text-green-600" />
-                                {formatDate(schedule.paid_date)}
+                                {formatScheduleDate(schedule.paid_date)}
                               </div>
                             ) : (
                               <span className="text-muted-foreground">—</span>
                             )}
                           </TableCell>
+                          {isBackdatedLoan && (
+                            <TableCell className="text-right">
+                              <div className="flex justify-end gap-2">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  disabled={schedule.status === 'paid' || !!rowActionLoading[schedule.id]}
+                                  onClick={() => handleQuickMarkPaid(schedule)}
+                                  title="Mark Paid"
+                                  aria-label="Mark Paid"
+                                >
+                                  <CheckCircle className={cn('h-4 w-4', rowActionLoading[schedule.id] === 'paid' && 'animate-pulse')} />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  disabled={schedule.status === 'paid' || !!rowActionLoading[schedule.id]}
+                                  onClick={() => openNotPaidRepaymentForm(schedule)}
+                                  title="Mark Not Paid"
+                                  aria-label="Mark Not Paid"
+                                >
+                                  <XCircle className={cn('h-4 w-4', rowActionLoading[schedule.id] === 'unpaid' && 'animate-pulse')} />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          )}
                         </TableRow>
                       ))}
                     </TableBody>
@@ -1397,7 +1661,9 @@ export default function LoanDetail() {
                           {paginatedPenaltyAccruals.map((accrual) => (
                             <TableRow key={accrual.id}>
                               <TableCell>{formatDate(accrual.accrual_date)}</TableCell>
-                              <TableCell className="text-right">MWK {formatCurrency(accrual.outstanding_balance)}</TableCell>
+                            <TableCell className="text-right">
+                              MWK {formatCurrency(Number(accrual.outstanding_balance || 0) + Number(loan?.accrued_penalties || 0))}
+                            </TableCell>
                               <TableCell className="text-right font-semibold text-orange-600">MWK {formatCurrency(accrual.penalty_amount)}</TableCell>
                               <TableCell className="text-right">{accrual.days_past_due}</TableCell>
                             </TableRow>
@@ -1440,7 +1706,7 @@ export default function LoanDetail() {
                         Loan exposure has reached 80% of collateral value
                       </div>
                       <div className="text-xs text-orange-800 dark:text-orange-200 space-y-1">
-                        <div>Total Exposure: MWK {formatCurrency(fullCycleOutstanding)}</div>
+                        <div>Total Exposure: MWK {formatCurrency(effectiveTotalOutstanding)}</div>
                         <div>Total Collateral Value: MWK {formatCurrency(totalCollateralValue)}</div>
                       </div>
                     </div>
@@ -1524,6 +1790,7 @@ export default function LoanDetail() {
         onClose={() => setIsDisbursementModalOpen(false)}
         onDisburse={handleDisbursementSubmit}
         loan={loan}
+        effectiveDisbursementDate={effectiveDisbursementDate}
         isLoading={isDisbursing}
       />
 
@@ -1578,6 +1845,174 @@ export default function LoanDetail() {
                     className="w-full sm:w-auto"
                   >
                     {isDefaulting ? 'Updating...' : 'Confirm Default'}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>,
+          document.body
+        )}
+
+      {/* Not Paid Repayment Modal */}
+      {notPaidFormSchedule &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
+            <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={closeNotPaidRepaymentForm} />
+            <Card className="relative z-10 w-[calc(100vw-1rem)] max-w-lg max-h-[95dvh] overflow-y-auto shadow-lg sm:max-h-[90vh]">
+              <CardHeader>
+                <CardTitle>Record Repayment for Installment #{notPaidFormSchedule.payment_number}</CardTitle>
+                <CardDescription>
+                  Enter amount paid. Use 0 to mark this installment as not paid.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-md border bg-muted/20 p-3 text-sm">
+                  <div>Due date: <span className="font-medium">{formatScheduleDate(notPaidFormSchedule.due_date)}</span></div>
+                  <div className="mt-1">
+                    Remaining balance: <span className="font-medium">MWK {formatCurrency(getRemainingScheduleAmount(notPaidFormSchedule))}</span>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="not-paid-amount">Amount Paid</Label>
+                  <Input
+                    id="not-paid-amount"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={notPaidAmountInput}
+                    onChange={(e) => setNotPaidAmountInput(e.target.value)}
+                    placeholder="0.00"
+                    disabled={!!rowActionLoading[notPaidFormSchedule.id]}
+                  />
+                  {notPaidFormError && <p className="text-sm text-destructive">{notPaidFormError}</p>}
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <Button
+                    variant="outline"
+                    onClick={closeNotPaidRepaymentForm}
+                    disabled={!!rowActionLoading[notPaidFormSchedule.id]}
+                    className="w-full sm:w-auto"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={handleQuickMarkNotPaid}
+                    disabled={!!rowActionLoading[notPaidFormSchedule.id]}
+                    className="w-full sm:w-auto"
+                  >
+                    {rowActionLoading[notPaidFormSchedule.id] ? 'Saving...' : 'Save'}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>,
+          document.body
+        )}
+
+      {/* Penalty Projection Modal */}
+      {isPenaltyPreviewOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:items-center sm:p-4">
+            <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={closePenaltyPreview} />
+            <Card className="relative z-10 w-[calc(100vw-1rem)] max-w-4xl max-h-[95dvh] overflow-hidden shadow-lg sm:max-h-[90vh]">
+              <CardHeader>
+                <CardTitle>Monthly Penalty Projection</CardTitle>
+                <CardDescription>
+                  Preview monthly penalty calculation for this backdated loan before applying.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 overflow-y-auto max-h-[70dvh]">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-md border bg-muted/20 p-3 text-sm">
+                    <div className="text-muted-foreground">Period</div>
+                    <div className="font-medium">
+                      {penaltyPreviewSummary
+                        ? `${formatMonthYear(penaltyPreviewSummary.startMonth)} - ${formatMonthYear(penaltyPreviewSummary.endMonth)}`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-md border bg-muted/20 p-3 text-sm">
+                    <div className="text-muted-foreground">Existing Penalties</div>
+                    <div className="font-medium">MWK {formatCurrency(penaltyPreviewSummary?.existingTotal || 0)}</div>
+                  </div>
+                  <div className="rounded-md border bg-muted/20 p-3 text-sm">
+                    <div className="text-muted-foreground">Expected Additional</div>
+                    <div className="font-semibold text-primary">MWK {formatCurrency(penaltyPreviewSummary?.expectedAdditional || 0)}</div>
+                  </div>
+                </div>
+
+                {isPenaltyPreviewLoading ? (
+                  <div className="flex flex-col items-center justify-center py-10">
+                    <Loader />
+                    <p className="mt-3 text-sm text-muted-foreground">Preparing monthly calculation...</p>
+                  </div>
+                ) : penaltyPreviewError ? (
+                  <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                    {penaltyPreviewError}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="bg-muted/50">
+                          <TableHead>Month</TableHead>
+                          <TableHead>Evaluation Date</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead className="text-right">Rate</TableHead>
+                          <TableHead className="text-right">Days Past Due</TableHead>
+                          <TableHead className="text-right">Expected Penalty</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {penaltyPreviewRows.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                              No monthly rows available for projection.
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          penaltyPreviewRows.map((row) => (
+                            <TableRow key={`${row.month_key}-${row.accrual_date}`}>
+                              <TableCell>{formatMonthYear(row.accrual_date)}</TableCell>
+                              <TableCell>{formatScheduleDate(row.accrual_date)}</TableCell>
+                              <TableCell>
+                                <span className={cn(
+                                  'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium',
+                                  row.status === 'existing' && 'bg-emerald-100 text-emerald-800',
+                                  row.status === 'to_accrue' && 'bg-blue-100 text-blue-800',
+                                  row.status === 'not_due' && 'bg-gray-100 text-gray-800'
+                                )}>
+                                  {row.status === 'existing' ? 'Existing' : row.status === 'to_accrue' ? 'To Accrue' : 'Not Due'}
+                                </span>
+                              </TableCell>
+                              <TableCell className="text-right">{row.penalty_rate ? `${row.penalty_rate}%` : '—'}</TableCell>
+                              <TableCell className="text-right">{row.days_past_due || 0}</TableCell>
+                              <TableCell className="text-right font-medium">MWK {formatCurrency(row.expected_penalty || 0)}</TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <Button
+                    variant="outline"
+                    onClick={closePenaltyPreview}
+                    disabled={isPenaltyPreviewLoading || isCalculatePenaltiesLoading}
+                    className="w-full sm:w-auto"
+                  >
+                    Close
+                  </Button>
+                  <Button
+                    onClick={handleCalculatePenalties}
+                    disabled={isPenaltyPreviewLoading || isCalculatePenaltiesLoading || !!penaltyPreviewError}
+                    className="w-full sm:w-auto"
+                  >
+                    {isCalculatePenaltiesLoading ? 'Calculating...' : 'Apply Calculation'}
                   </Button>
                 </div>
               </CardContent>

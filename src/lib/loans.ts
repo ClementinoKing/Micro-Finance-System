@@ -2,6 +2,7 @@ import { getCurrentUserNetworkAware, supabase } from './supabase';
 import type { Client } from './clients';
 import type { LoanProduct } from './loanProducts';
 import type { LoanApplication } from './loanApplications';
+import { logLoanEvent } from './auditLogs';
 import { generateRepaymentSchedules } from './repaymentSchedules';
 import { createDisbursementJournal, postJournal } from './financialJournal';
 import { sendDelinquencyNotifications } from './collections';
@@ -307,6 +308,13 @@ function calculateLoanDates(
   };
 }
 
+function toDateOnly(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const normalized = String(value).trim();
+  if (!normalized) return null;
+  return normalized.includes('T') ? normalized.split('T')[0] : normalized;
+}
+
 function calculateContractualTotals(
   principal: number,
   interestRate: number,
@@ -373,6 +381,7 @@ export async function createLoanFromApplication(
         total_interest,
         total_amount,
         created_at,
+        disbursement_date,
         approved_at,
         approved_by_user_id,
         notes,
@@ -449,11 +458,8 @@ export async function createLoanFromApplication(
     const gracePeriodDays = product?.grace_period_days ?? 5;
 
     // 4. Calculate dates
-    const dates = calculateLoanDates(
-      application.created_at,
-      application.term,
-      repaymentStartDelay
-    );
+    const effectiveAnchorDate = toDateOnly(application.disbursement_date) || toDateOnly(application.created_at) || businessDate;
+    const dates = calculateLoanDates(effectiveAnchorDate, application.term, repaymentStartDelay);
 
     // 4.5. Calculate penalty-related dates
     const contractualDueDate = dates.maturityDate;
@@ -490,7 +496,7 @@ export async function createLoanFromApplication(
       term_months: application.term,
       interest_method: interestMethod,
       repayment_start_delay: repaymentStartDelay,
-      application_date: application.created_at.split('T')[0],
+      application_date: effectiveAnchorDate,
       approved_date: application.approved_at?.split('T')[0] || businessDate,
       start_date: dates.startDate,
       maturity_date: dates.maturityDate,
@@ -601,7 +607,7 @@ export async function disburseLoan(
     // 1. Fetch loan to compute totals for disbursement rules
     const { data: loanData, error: loanFetchError } = await supabase
       .from('loans')
-      .select('principal_amount, status, total_interest, processing_fee, term_months, interest_rate, interest_method, start_date, repayment_start_delay, grace_period_days')
+      .select('application_id, principal_amount, status, total_interest, processing_fee, term_months, interest_rate, interest_method, start_date, repayment_start_delay, grace_period_days')
       .eq('id', loanId)
       .single();
 
@@ -613,29 +619,114 @@ export async function disburseLoan(
       return { data: null, error: { message: `Loan cannot be disbursed. Current status: ${loanData.status}` } };
     }
 
-    // Use current schedules as source of truth during disbursement.
-    const { data: existingScheduleRows, error: existingScheduleError } = await supabase
-      .from('repayment_schedules')
-      .select('payment_number,due_date,total_amount,interest_amount,status')
-      .eq('loan_id', loanId)
-      .order('payment_number', { ascending: true });
+    const loadScheduleSnapshot = async (): Promise<{
+      rows: any[];
+      hasValidExistingScheduleSet: boolean;
+      error: any;
+    }> => {
+      const { data: existingScheduleRows, error: existingScheduleError } = await supabase
+        .from('repayment_schedules')
+        .select('payment_number,due_date,total_amount,interest_amount,status')
+        .eq('loan_id', loanId)
+        .order('payment_number', { ascending: true });
 
-    if (existingScheduleError) {
-      return { data: null, error: existingScheduleError };
+      if (existingScheduleError) {
+        return { rows: [], hasValidExistingScheduleSet: false, error: existingScheduleError };
+      }
+
+      const rows = existingScheduleRows || [];
+      const scheduleMaxPaymentNumber = rows.reduce(
+        (max, row: any) => Math.max(max, Number(row.payment_number || 0)),
+        0
+      );
+      const scheduleMinPaymentNumber = rows.reduce(
+        (min, row: any) => Math.min(min, Number(row.payment_number || 0)),
+        Number.POSITIVE_INFINITY
+      );
+      const hasOnlyPendingLikeStatuses = rows.every((row: any) =>
+        ['pending', 'overdue', 'partial'].includes(String(row.status || 'pending'))
+      );
+      const hasContiguousPaymentNumbers = rows.length > 0
+        && scheduleMinPaymentNumber === 1
+        && scheduleMaxPaymentNumber === rows.length;
+
+      return {
+        rows,
+        hasValidExistingScheduleSet: hasOnlyPendingLikeStatuses && hasContiguousPaymentNumbers,
+        error: null,
+      };
+    };
+
+    let { rows: schedulesSnapshot, hasValidExistingScheduleSet, error: snapshotError } = await loadScheduleSnapshot();
+    if (snapshotError) {
+      return { data: null, error: snapshotError };
     }
 
-    const schedulesSnapshot = existingScheduleRows || [];
-    const scheduleMaxPaymentNumber = schedulesSnapshot.reduce(
-      (max, row: any) => Math.max(max, Number(row.payment_number || 0)),
-      0
-    );
-    const scheduleMinPaymentNumber = schedulesSnapshot.reduce(
-      (min, row: any) => Math.min(min, Number(row.payment_number || 0)),
-      Number.POSITIVE_INFINITY
-    );
-    const hasOnlyPendingLikeStatuses = schedulesSnapshot.every((row: any) => ['pending', 'overdue', 'partial'].includes(String(row.status || 'pending')));
-    const hasContiguousPaymentNumbers = schedulesSnapshot.length > 0 && scheduleMinPaymentNumber === 1 && scheduleMaxPaymentNumber === schedulesSnapshot.length;
-    const hasValidExistingScheduleSet = hasOnlyPendingLikeStatuses && hasContiguousPaymentNumbers;
+    let applicationBackdatedDisbursement: string | null = null;
+    if (loanData.application_id) {
+      const { data: applicationRow, error: applicationError } = await supabase
+        .from('loan_applications')
+        .select('disbursement_date')
+        .eq('id', loanData.application_id)
+        .maybeSingle();
+
+      if (applicationError) {
+        return { data: null, error: { message: applicationError.message || 'Failed to read application disbursement date' } };
+      }
+
+      applicationBackdatedDisbursement = toDateOnly(applicationRow?.disbursement_date);
+      if (applicationBackdatedDisbursement && applicationBackdatedDisbursement > businessDate) {
+        return { data: null, error: { message: `Disbursement date cannot be in the future. Business date is ${businessDate}.` } };
+      }
+    }
+
+    const effectiveDisbursementDate = applicationBackdatedDisbursement || businessDate;
+
+    // If loan has a backdated disbursement anchor, force schedule alignment before disbursement.
+    if (applicationBackdatedDisbursement) {
+      const alignedDates = calculateLoanDates(
+        effectiveDisbursementDate,
+        Number(loanData.term_months || 0),
+        Number(loanData.repayment_start_delay || 0)
+      );
+      const gracePeriodDaysForAlignment = Math.max(0, Number(loanData.grace_period_days || 0));
+      const alignedGracePeriodEnd = new Date(`${alignedDates.maturityDate}T00:00:00`);
+      alignedGracePeriodEnd.setDate(alignedGracePeriodEnd.getDate() + gracePeriodDaysForAlignment);
+      const alignedGracePeriodEndDate = alignedGracePeriodEnd.toISOString().split('T')[0];
+      const currentFirstDueDate = schedulesSnapshot.length > 0 ? String(schedulesSnapshot[0].due_date) : null;
+
+      if (currentFirstDueDate !== alignedDates.nextPaymentDate) {
+        const { error: alignError } = await supabase
+          .from('loans')
+          .update({
+            application_date: effectiveDisbursementDate,
+            start_date: alignedDates.startDate,
+            next_payment_date: alignedDates.nextPaymentDate,
+            maturity_date: alignedDates.maturityDate,
+            contractual_due_date: alignedDates.maturityDate,
+            grace_period_end_date: alignedGracePeriodEndDate,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', loanId)
+          .eq('status', 'pending');
+
+        if (alignError) {
+          return { data: null, error: alignError };
+        }
+
+        const { error: regenerateError } = await regenerateLoanRepaymentSchedule(loanId);
+        if (regenerateError) {
+          return { data: null, error: regenerateError };
+        }
+
+        const refreshedSnapshot = await loadScheduleSnapshot();
+        if (refreshedSnapshot.error) {
+          return { data: null, error: refreshedSnapshot.error };
+        }
+        schedulesSnapshot = refreshedSnapshot.rows;
+        hasValidExistingScheduleSet = refreshedSnapshot.hasValidExistingScheduleSet;
+      }
+    }
 
     if (schedulesSnapshot.length === 0) {
       return { error: { message: 'No repayment schedule found. Generate repayment schedule before disbursement.' }, data: null };
@@ -646,17 +737,11 @@ export async function disburseLoan(
     }
 
     // 1.5. Validate all collaterals are endorsed before disbursement
-    const { data: loanWithApp } = await supabase
-      .from('loans')
-      .select('application_id')
-      .eq('id', loanId)
-      .single();
-
-    if (loanWithApp?.application_id) {
+    if (loanData.application_id) {
       const { data: collaterals, error: collateralError } = await supabase
         .from('collaterals')
         .select('id, endorsed')
-        .eq('application_id', loanWithApp.application_id);
+        .eq('application_id', loanData.application_id);
 
       if (collateralError) {
         return { data: null, error: { message: 'Failed to check collateral status' } };
@@ -745,7 +830,7 @@ export async function disburseLoan(
     const { data, error } = await supabase
       .from('loans')
       .update({
-        disbursement_date: businessDate,
+        disbursement_date: effectiveDisbursementDate,
         next_payment_date: nextPaymentDate,
         maturity_date: maturityDate,
         contractual_due_date: maturityDate,
@@ -767,6 +852,20 @@ export async function disburseLoan(
       .eq('id', loanId)
       .select()
       .single();
+
+    if (!error && data) {
+      const isBackdated = effectiveDisbursementDate < businessDate;
+      const oldValue = isBackdated ? { disbursement_date: businessDate } : null;
+      const newValue = {
+        disbursement_date: effectiveDisbursementDate,
+        is_backdated: isBackdated,
+        business_date: businessDate,
+      };
+      const description = isBackdated
+        ? `Loan disbursed with backdated effective date ${effectiveDisbursementDate} (business date ${businessDate})`
+        : `Loan disbursed on ${effectiveDisbursementDate}`;
+      await logLoanEvent(loanId, 'disbursement', description, oldValue, newValue, user.id);
+    }
 
     return { data, error };
   } catch (error) {

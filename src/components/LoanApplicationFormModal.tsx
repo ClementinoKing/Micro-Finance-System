@@ -23,6 +23,7 @@ import { X, Search, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import { supabase } from '@/lib/supabase';
+import { getBusinessDate } from '@/lib/businessDate';
 import { useAuth } from '@/contexts/AuthContext';
 import type {
   LoanApplication,
@@ -76,6 +77,13 @@ function calculateProcessingFee(amount: number, ratePercent: number): number {
   return Math.round((Math.max(0, amount) * Math.max(0, ratePercent)) * 100) / 10000;
 }
 
+function toDateOnly(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const normalized = String(value).trim();
+  if (!normalized) return null;
+  return normalized.includes('T') ? normalized.split('T')[0] : normalized;
+}
+
 export function LoanApplicationFormModal({
   isOpen,
   onClose,
@@ -105,6 +113,7 @@ export function LoanApplicationFormModal({
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [groupClientSearchQuery, setGroupClientSearchQuery] = useState<string>('');
   const [collaterals, setCollaterals] = useState<CollateralFormData[]>([]);
+  const [businessDate, setBusinessDate] = useState<string | null>(null);
 
   const [formData, setFormData] = useState<CreateLoanApplicationData>({
     client_id: '',
@@ -166,6 +175,7 @@ export function LoanApplicationFormModal({
       loadClients();
       loadProducts();
       loadActiveLoanCounts();
+      void getBusinessDate().then((value) => setBusinessDate(value));
     }
   }, [isOpen, userProfile?.role, userProfile?.credit_officer_loan_type]);
 
@@ -202,7 +212,7 @@ export function LoanApplicationFormModal({
         cheque_number: application.cheque_number ?? null,
         crb_fee: application.crb_fee ?? null,
         psm_fee: application.psm_fee ?? null,
-        disbursement_date: application.disbursement_date ?? null,
+        disbursement_date: toDateOnly(application.disbursement_date),
         disbursement_method: application.disbursement_method ?? null,
         financial_statements_frequency: application.financial_statements_frequency ?? null,
         received_by_user_id: application.received_by_user_id ?? null,
@@ -678,6 +688,11 @@ export function LoanApplicationFormModal({
           }
         }
       }
+
+      const backdatedDisbursementDate = toDateOnly(formData.disbursement_date);
+      if (backdatedDisbursementDate && businessDate && backdatedDisbursementDate > businessDate) {
+        newErrors.disbursement_date = `Disbursement date cannot be in the future. Business date is ${businessDate}.`;
+      }
     }
 
     setErrors(newErrors);
@@ -710,10 +725,10 @@ export function LoanApplicationFormModal({
         // Editing: single application
         const updateData: UpdateLoanApplicationData = {
           ...formData,
+          disbursement_date: toDateOnly(formData.disbursement_date),
           cheque_number: null,
           crb_fee: null,
           psm_fee: null,
-          disbursement_date: null,
           disbursement_method: null,
           financial_statements_frequency: null,
         };
@@ -783,7 +798,7 @@ export function LoanApplicationFormModal({
             cheque_number: null,
             crb_fee: null,
             psm_fee: null,
-            disbursement_date: null,
+            disbursement_date: toDateOnly(formData.disbursement_date),
             disbursement_method: null,
             financial_statements_frequency: null,
             received_by_user_id: formData.received_by_user_id,
@@ -802,11 +817,11 @@ export function LoanApplicationFormModal({
           // Single application
           const createData: CreateLoanApplicationData = {
             ...formData,
+            disbursement_date: toDateOnly(formData.disbursement_date),
             administration_fee: null,
             cheque_number: null,
             crb_fee: null,
             psm_fee: null,
-            disbursement_date: null,
             disbursement_method: null,
             financial_statements_frequency: null,
             collateral_type: null, // Removed - using collaterals table
@@ -1562,6 +1577,31 @@ export function LoanApplicationFormModal({
 
                 {/* Notes - Always available */}
                 <Field>
+                  <FieldLabel htmlFor="disbursement_date">
+                    Disbursement Date (optional, can be backdated)
+                  </FieldLabel>
+                  <Input
+                    id="disbursement_date"
+                    type="date"
+                    value={toDateOnly(formData.disbursement_date) || ''}
+                    onChange={(e) => {
+                      setFormData({ ...formData, disbursement_date: e.target.value || null });
+                      setErrors({ ...errors, disbursement_date: '' });
+                    }}
+                    disabled={isLoading}
+                    className={cn(errors.disbursement_date && 'border-destructive')}
+                  />
+                  {businessDate && (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Business date: {businessDate}. Future dates are not allowed.
+                    </p>
+                  )}
+                  {errors.disbursement_date && (
+                    <p className="text-sm text-destructive">{errors.disbursement_date}</p>
+                  )}
+                </Field>
+
+                <Field>
                   <FieldLabel htmlFor="notes">Notes</FieldLabel>
                   <Textarea
                     id="notes"
@@ -1803,6 +1843,11 @@ export function LoanApplicationFormModal({
                         {formData.group_deposit && !selectedProduct?.requires_deposit && (
                           <div>
                             <strong>Deposit:</strong> {formData.group_deposit.toLocaleString()}
+                          </div>
+                        )}
+                        {formData.disbursement_date && (
+                          <div>
+                            <strong>Disbursement Date:</strong> {new Date(String(formData.disbursement_date)).toLocaleDateString()}
                           </div>
                         )}
                       </div>

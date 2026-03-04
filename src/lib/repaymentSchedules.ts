@@ -105,3 +105,38 @@ export async function updateRepaymentSchedule(
     return { data: null, error };
   }
 }
+
+/**
+ * Mark an unpaid schedule row as overdue.
+ * Intended for backdated-loan quick actions on Loan Detail.
+ */
+export async function markRepaymentScheduleAsOverdue(
+  scheduleId: string
+): Promise<{ data: RepaymentSchedule | null; error: any }> {
+  try {
+    const { data: schedule, error: scheduleError } = await supabase
+      .from('repayment_schedules')
+      .select('*')
+      .eq('id', scheduleId)
+      .single();
+
+    if (scheduleError || !schedule) {
+      return { data: null, error: scheduleError || { message: 'Repayment schedule not found' } };
+    }
+
+    if (schedule.status === 'paid') {
+      return { data: null, error: { message: 'Paid schedules cannot be marked overdue' } };
+    }
+
+    if (schedule.status === 'overdue') {
+      return { data: schedule as RepaymentSchedule, error: null };
+    }
+
+    return await updateRepaymentSchedule(scheduleId, {
+      status: 'overdue',
+      paid_date: null,
+    });
+  } catch (error) {
+    return { data: null, error };
+  }
+}

@@ -81,6 +81,7 @@ export function ProductFormModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [collateralThresholdDisplay, setCollateralThresholdDisplay] = useState<string>('');
   const [interestRateInput, setInterestRateInput] = useState<string>('0');
+  const [penaltyRateInput, setPenaltyRateInput] = useState<string>('5');
 
   useEffect(() => {
     if (isOpen) {
@@ -116,6 +117,7 @@ export function ProductFormModal({
           deposit_percentage: product.deposit_percentage,
         });
         setInterestRateInput(String(product.interest_rate ?? 0));
+        setPenaltyRateInput(String(product.penalty_rate ?? 5));
         setCollateralThresholdDisplay(
           product.collateral_threshold != null
             ? product.collateral_threshold.toLocaleString('en-US')
@@ -150,6 +152,7 @@ export function ProductFormModal({
           deposit_percentage: null,
         });
         setInterestRateInput('0');
+        setPenaltyRateInput('5');
         setCollateralThresholdDisplay('');
       }
       setErrors({});
@@ -194,6 +197,8 @@ export function ProductFormModal({
 
     if ((candidate.penalty_rate ?? 0) < 0 || (candidate.penalty_rate ?? 0) > 100) {
       newErrors.penalty_rate = 'Penalty rate must be between 0 and 100';
+    } else if (Math.abs((candidate.penalty_rate ?? 0) * 10 - Math.round((candidate.penalty_rate ?? 0) * 10)) > 1e-9) {
+      newErrors.penalty_rate = 'Penalty rate supports up to 1 decimal place';
     }
 
     if ((candidate.grace_period_days ?? 0) < 0) {
@@ -244,7 +249,15 @@ export function ProductFormModal({
 
     const parsedInterestRate = Number.parseFloat(interestRateInput);
     const normalizedInterestRate = Number.isFinite(parsedInterestRate) ? parsedInterestRate : 0;
-    const nextFormData = { ...formData, interest_rate: normalizedInterestRate };
+    const parsedPenaltyRate = Number.parseFloat(penaltyRateInput);
+    const roundedPenaltyRate = Number.isFinite(parsedPenaltyRate)
+      ? Math.round((parsedPenaltyRate + Number.EPSILON) * 10) / 10
+      : 0;
+    const nextFormData = {
+      ...formData,
+      interest_rate: normalizedInterestRate,
+      penalty_rate: roundedPenaltyRate,
+    };
     setFormData(nextFormData);
     
     if (
@@ -254,6 +267,14 @@ export function ProductFormModal({
       setErrors((prev) => ({
         ...prev,
         interest_rate: 'Interest rate must be between 0 and 100',
+      }));
+      return;
+    }
+
+    if (roundedPenaltyRate < 0 || roundedPenaltyRate > 100) {
+      setErrors((prev) => ({
+        ...prev,
+        penalty_rate: 'Penalty rate must be between 0 and 100',
       }));
       return;
     }
@@ -637,18 +658,33 @@ export function ProductFormModal({
                     <FieldLabel htmlFor="penalty_rate">Penalty Rate (%)</FieldLabel>
                     <Input
                       id="penalty_rate"
-                      type="number"
-                      step="0.01"
+                      type="text"
+                      inputMode="decimal"
                       min="0"
                       max="100"
-                      value={formData.penalty_rate ?? 5}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          penalty_rate: parseFloat(e.target.value) || 0,
-                        })
-                      }
-                      placeholder="5.00"
+                      value={penaltyRateInput}
+                      onChange={(e) => {
+                        const nextValue = e.target.value.replace(/,/g, '');
+                        if (/^\d*\.?\d?$/.test(nextValue) || nextValue === '') {
+                          setPenaltyRateInput(nextValue);
+                          if (errors.penalty_rate) {
+                            setErrors((prev) => {
+                              const clone = { ...prev };
+                              delete clone.penalty_rate;
+                              return clone;
+                            });
+                          }
+                        }
+                      }}
+                      onBlur={() => {
+                        const parsed = Number.parseFloat(penaltyRateInput);
+                        const normalized = Number.isFinite(parsed)
+                          ? Math.round((parsed + Number.EPSILON) * 10) / 10
+                          : 0;
+                        setFormData((prev) => ({ ...prev, penalty_rate: normalized }));
+                        setPenaltyRateInput(penaltyRateInput === '' ? '0' : penaltyRateInput);
+                      }}
+                      placeholder="5.0"
                     />
                     {errors.penalty_rate && (
                       <p className="text-sm text-destructive mt-1">{errors.penalty_rate}</p>

@@ -10,6 +10,8 @@ import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { lockBodyScroll, unlockBodyScroll } from '@/lib/scrollLock';
 import type { CreateRoleData, Role, UpdateRoleData } from '@/lib/roles';
+import { fetchLoanProducts } from '@/lib/loanProducts';
+import { useAuth } from '@/contexts/AuthContext';
 
 interface RoleFormModalProps {
   isOpen: boolean;
@@ -19,15 +21,34 @@ interface RoleFormModalProps {
   isLoading?: boolean;
 }
 
+function generateRoleCode(name: string, appRole: 'admin' | 'credit_officer' | 'head_of_credit'): string {
+  const normalizedName = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s_-]/g, '')
+    .replace(/[\s-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+  if (normalizedName) return normalizedName;
+
+  return `${appRole}_role`;
+}
+
 export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = false }: RoleFormModalProps) {
+  const { userProfile } = useAuth();
+  const canEditSystemRoleFields = userProfile?.role === 'super_admin';
   const isEditMode = !!role;
-  const loanTypeOptions: Array<{ value: 'civil' | 'business' | 'contract' | 'private_employee' | 'group'; label: string }> = [
+  const [loanTypeOptions, setLoanTypeOptions] = useState<Array<{
+    value: 'civil' | 'business' | 'contract' | 'private_employee' | 'group';
+    label: string;
+  }>>([
     { value: 'business', label: 'Business' },
-    { value: 'contract', label: 'Private' },
+    { value: 'contract', label: 'Contract' },
     { value: 'group', label: 'Group' },
     { value: 'civil', label: 'Civil' },
     { value: 'private_employee', label: 'Private Employee' },
-  ];
+  ]);
   const [formData, setFormData] = useState({
     code: '',
     name: '',
@@ -77,6 +98,50 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
       unlockBodyScroll();
     };
   }, [isOpen, role]);
+
+  useEffect(() => {
+    if (!isOpen || isEditMode) return;
+
+    setFormData((prev) => ({
+      ...prev,
+      code: generateRoleCode(prev.name, prev.app_role),
+    }));
+  }, [isOpen, isEditMode, formData.name, formData.app_role]);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const loadPortfolioOptions = async () => {
+      if (!isOpen) return;
+
+      const { data, error } = await fetchLoanProducts({ status: 'active' });
+      if (!mounted || error || !data || data.length === 0) return;
+
+      const byType = new Map<string, string[]>();
+      data.forEach((product) => {
+        const type = product.type;
+        if (!byType.has(type)) byType.set(type, []);
+        byType.get(type)!.push(product.name);
+      });
+
+      const options = Array.from(byType.entries())
+        .map(([value, names]) => ({
+          value: value as 'civil' | 'business' | 'contract' | 'private_employee' | 'group',
+          label: names.sort((a, b) => a.localeCompare(b))[0],
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+
+      if (options.length > 0) {
+        setLoanTypeOptions(options);
+      }
+    };
+
+    void loadPortfolioOptions();
+
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -145,10 +210,18 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
                 <Input
                   id="role-code"
                   value={formData.code}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, code: e.target.value.toLowerCase().replace(/\s+/g, '_') }))}
+                  onChange={(e) => {
+                    if (!isEditMode) return;
+                    setFormData((prev) => ({ ...prev, code: e.target.value.toLowerCase().replace(/\s+/g, '_') }));
+                  }}
                   className={cn(errors.code && 'border-destructive')}
-                  disabled={isLoading || !!role?.is_system}
+                  disabled={isLoading || (!canEditSystemRoleFields && !!role?.is_system) || !isEditMode}
                 />
+                {!isEditMode && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Auto-generated from role name.
+                  </p>
+                )}
               </Field>
               <Field>
                 <FieldLabel htmlFor="app-role">Role Type *</FieldLabel>
@@ -162,7 +235,7 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
                       loan_types: value === 'credit_officer' ? prev.loan_types : [],
                     }))
                   }
-                  disabled={isLoading || !!role?.is_system}
+                  disabled={isLoading || (!canEditSystemRoleFields && !!role?.is_system)}
                 >
                   <SelectTrigger id="app-role">
                     <SelectValue />
@@ -186,7 +259,7 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
                             setFormData((prev) => ({ ...prev, loan_types: [], loan_type: null }));
                           }
                         }}
-                        disabled={isLoading || !!role?.is_system}
+                        disabled={isLoading || (!canEditSystemRoleFields && !!role?.is_system)}
                       />
                       <span>None (default)</span>
                     </label>
@@ -209,7 +282,7 @@ export function RoleFormModal({ isOpen, onClose, onSubmit, role, isLoading = fal
                                 };
                               });
                             }}
-                            disabled={isLoading || !!role?.is_system}
+                            disabled={isLoading || (!canEditSystemRoleFields && !!role?.is_system)}
                           />
                           <span>{option.label}</span>
                         </label>

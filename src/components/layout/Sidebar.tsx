@@ -37,7 +37,6 @@ import {
   ClipboardCheck,
   FlaskConical,
   Sparkles,
-  FileUp,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -61,7 +60,6 @@ const navItems: NavItem[] = [
   { label: 'Applications', path: '/applications', icon: FileText, group: 'portfolio' },
   { label: 'My Reviews', path: '/my-reviews', icon: ClipboardCheck, group: 'portfolio' },
   { label: 'Loans', path: '/loans', icon: CreditCard, group: 'portfolio' },
-  { label: 'Import Loans', path: '/import-loans', icon: FileUp, group: 'portfolio' },
   { label: 'Repayments', path: '/repayments', icon: Receipt, group: 'portfolio' },
   { label: 'Collections', path: '/collections', icon: FolderKanban, group: 'portfolio' },
   { label: 'Products', path: '/products', icon: Package, group: 'operations' },
