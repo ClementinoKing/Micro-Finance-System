@@ -54,8 +54,6 @@ import { PageLoader } from '@/components/ui/PageLoader';
 import { toast } from '@/lib/toast';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { ClientFormModal } from '@/components/ClientFormModal';
-import { DocumentESignModal } from '@/components/DocumentESignModal';
-import { useDocumentSignedDownload } from '@/hooks/useDocumentSignedDownload';
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
@@ -75,22 +73,6 @@ export default function ClientDetail() {
   const [applicationCurrentPage, setApplicationCurrentPage] = useState(1);
   const loanItemsPerPage = 8;
   const applicationItemsPerPage = 8;
-  const {
-    isModalOpen: isESignModalOpen,
-    isSubmitting: isESignSubmitting,
-    modalMode: eSignModalMode,
-    activeDocumentName,
-    existingSignature,
-    defaultClientFullName,
-    defaultClientIdNumber,
-    startSignedDownload,
-    closeModal: closeESignModal,
-    confirmExistingSignature,
-    submitSignature,
-  } = useDocumentSignedDownload({
-    capturedByUserId: userProfile?.id ?? null,
-    capturedByDisplayName: userProfile?.name ?? null,
-  });
 
   useEffect(() => {
     if (id) {
@@ -286,11 +268,7 @@ export default function ClientDetail() {
   };
 
   const openDocument = async (document: ClientDocument) => {
-    const fullName = `${client.first_name || ''} ${client.last_name || ''}`.trim();
-    await startSignedDownload(document, {
-      clientFullName: fullName || null,
-      clientIdNumber: client.id_number ?? null,
-    });
+    navigate(`/documents/view/${document.id}`);
   };
 
   // Calculate statistics
@@ -1164,19 +1142,6 @@ export default function ClientDetail() {
           isLoading={isSubmittingEdit}
         />
       )}
-
-      <DocumentESignModal
-        isOpen={isESignModalOpen}
-        mode={eSignModalMode}
-        documentName={activeDocumentName}
-        existingSignature={existingSignature}
-        defaultClientFullName={defaultClientFullName}
-        defaultClientIdNumber={defaultClientIdNumber}
-        isSubmitting={isESignSubmitting}
-        onClose={closeESignModal}
-        onConfirmExisting={confirmExistingSignature}
-        onSubmitSignature={submitSignature}
-      />
     </div>
   );
 }

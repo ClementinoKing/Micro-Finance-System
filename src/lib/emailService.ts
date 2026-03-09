@@ -8,8 +8,9 @@ import {
   DisbursementNotificationEmail,
 } from '../emails/templates';
 import { CommunicationEmail } from '../emails/templates/CommunicationEmail';
+import { appUrl } from './appDomain';
 
-const BASE_URL = (import.meta.env.VITE_APP_URL || 'https://app.platinumfinancelimited.com').replace(/\/$/, '');
+const BASE_URL = appUrl();
 
 interface SendEmailOptions {
   recipientEmail: string;

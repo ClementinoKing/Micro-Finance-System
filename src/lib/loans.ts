@@ -285,7 +285,8 @@ async function generateLoanNumber(): Promise<string> {
 function calculateLoanDates(
   applicationDate: string,
   termMonths: number,
-  repaymentStartDelay: number
+  repaymentStartDelay: number,
+  immediateFirstPayment = false
 ): {
   startDate: string;
   maturityDate: string;
@@ -295,16 +296,46 @@ function calculateLoanDates(
   const startDate = new Date(appDate);
   startDate.setDate(startDate.getDate() + repaymentStartDelay);
 
-  const maturityDate = new Date(startDate);
-  maturityDate.setMonth(maturityDate.getMonth() + termMonths);
-
   const nextPaymentDate = new Date(startDate);
-  nextPaymentDate.setMonth(nextPaymentDate.getMonth() + 1);
+  if (!immediateFirstPayment) {
+    nextPaymentDate.setMonth(nextPaymentDate.getMonth() + 1);
+  }
+
+  const maturityDate = new Date(nextPaymentDate);
+  maturityDate.setMonth(maturityDate.getMonth() + Math.max(0, termMonths - 1));
 
   return {
     startDate: startDate.toISOString().split('T')[0],
     maturityDate: maturityDate.toISOString().split('T')[0],
     nextPaymentDate: nextPaymentDate.toISOString().split('T')[0],
+  };
+}
+
+function getIssueDateRepaymentPolicy(
+  disbursementDate: string,
+  configuredRepaymentStartDelay: number,
+  configuredGracePeriodDays: number
+): {
+  repaymentStartDelay: number;
+  gracePeriodDays: number;
+  immediateFirstPayment: boolean;
+} {
+  const issueDate = new Date(`${disbursementDate}T00:00:00`);
+  const issueDay = issueDate.getDate();
+  const issuedAfter25th = issueDay > 25;
+
+  if (issuedAfter25th) {
+    return {
+      repaymentStartDelay: 0,
+      gracePeriodDays: 0,
+      immediateFirstPayment: true,
+    };
+  }
+
+  return {
+    repaymentStartDelay: Math.max(0, Number(configuredRepaymentStartDelay || 0)),
+    gracePeriodDays: Math.max(0, Number(configuredGracePeriodDays || 0)),
+    immediateFirstPayment: false,
   };
 }
 
@@ -455,16 +486,26 @@ export async function createLoanFromApplication(
     const repaymentStartDelay = product?.repayment_start_delay || 1;
     const interestMethod = (product?.interest_method || 'simple_compound') as 'simple_compound' | 'true_compound' | 'reducing_balance';
     const penaltyRate = product?.penalty_rate ?? 5.0;
-    const gracePeriodDays = product?.grace_period_days ?? 5;
+    const configuredGracePeriodDays = product?.grace_period_days ?? 5;
 
     // 4. Calculate dates
     const effectiveAnchorDate = toDateOnly(application.disbursement_date) || toDateOnly(application.created_at) || businessDate;
-    const dates = calculateLoanDates(effectiveAnchorDate, application.term, repaymentStartDelay);
+    const issuePolicy = getIssueDateRepaymentPolicy(
+      effectiveAnchorDate,
+      repaymentStartDelay,
+      configuredGracePeriodDays
+    );
+    const dates = calculateLoanDates(
+      effectiveAnchorDate,
+      application.term,
+      issuePolicy.repaymentStartDelay,
+      issuePolicy.immediateFirstPayment
+    );
 
     // 4.5. Calculate penalty-related dates
     const contractualDueDate = dates.maturityDate;
     const gracePeriodEndDate = new Date(contractualDueDate);
-    gracePeriodEndDate.setDate(gracePeriodEndDate.getDate() + gracePeriodDays);
+    gracePeriodEndDate.setDate(gracePeriodEndDate.getDate() + issuePolicy.gracePeriodDays);
 
     // 5. Create loan record
     // For group loans, use group_name from application, otherwise use application number
@@ -495,7 +536,7 @@ export async function createLoanFromApplication(
       monthly_payment: Math.round(baseMonthlyPayment * 100) / 100,
       term_months: application.term,
       interest_method: interestMethod,
-      repayment_start_delay: repaymentStartDelay,
+      repayment_start_delay: issuePolicy.repaymentStartDelay,
       application_date: effectiveAnchorDate,
       approved_date: application.approved_at?.split('T')[0] || businessDate,
       start_date: dates.startDate,
@@ -505,7 +546,7 @@ export async function createLoanFromApplication(
       penalty_rate: penaltyRate,
       arrangement_fee: application.amount * 0.05, // 5% of loan amount
       accrued_penalties: 0,
-      grace_period_days: gracePeriodDays,
+      grace_period_days: issuePolicy.gracePeriodDays,
       grace_period_end_date: gracePeriodEndDate.toISOString().split('T')[0],
       exposure_threshold_flag: false,
       final_notice_date: null,
@@ -682,20 +723,31 @@ export async function disburseLoan(
 
     const effectiveDisbursementDate = applicationBackdatedDisbursement || businessDate;
 
-    // If loan has a backdated disbursement anchor, force schedule alignment before disbursement.
-    if (applicationBackdatedDisbursement) {
+    const disbursementPolicy = getIssueDateRepaymentPolicy(
+      effectiveDisbursementDate,
+      Number(loanData.repayment_start_delay || 0),
+      Number(loanData.grace_period_days || 0)
+    );
+
+    // Force schedule alignment when disbursement date changes schedule anchor
+    // or issuance policy must be enforced (issued after 25th => no grace + immediate first payment).
+    if (applicationBackdatedDisbursement || disbursementPolicy.immediateFirstPayment) {
       const alignedDates = calculateLoanDates(
         effectiveDisbursementDate,
         Number(loanData.term_months || 0),
-        Number(loanData.repayment_start_delay || 0)
+        disbursementPolicy.repaymentStartDelay,
+        disbursementPolicy.immediateFirstPayment
       );
-      const gracePeriodDaysForAlignment = Math.max(0, Number(loanData.grace_period_days || 0));
+      const gracePeriodDaysForAlignment = disbursementPolicy.gracePeriodDays;
       const alignedGracePeriodEnd = new Date(`${alignedDates.maturityDate}T00:00:00`);
       alignedGracePeriodEnd.setDate(alignedGracePeriodEnd.getDate() + gracePeriodDaysForAlignment);
       const alignedGracePeriodEndDate = alignedGracePeriodEnd.toISOString().split('T')[0];
       const currentFirstDueDate = schedulesSnapshot.length > 0 ? String(schedulesSnapshot[0].due_date) : null;
 
-      if (currentFirstDueDate !== alignedDates.nextPaymentDate) {
+      if (
+        currentFirstDueDate !== alignedDates.nextPaymentDate
+        || Math.max(0, Number(loanData.grace_period_days || 0)) !== gracePeriodDaysForAlignment
+      ) {
         const { error: alignError } = await supabase
           .from('loans')
           .update({
@@ -704,6 +756,8 @@ export async function disburseLoan(
             next_payment_date: alignedDates.nextPaymentDate,
             maturity_date: alignedDates.maturityDate,
             contractual_due_date: alignedDates.maturityDate,
+            repayment_start_delay: disbursementPolicy.repaymentStartDelay,
+            grace_period_days: gracePeriodDaysForAlignment,
             grace_period_end_date: alignedGracePeriodEndDate,
             updated_at: new Date().toISOString(),
           })
@@ -776,7 +830,7 @@ export async function disburseLoan(
     const unpaidRows = finalRows.filter((row: any) => String(row.status || 'pending') !== 'paid');
     const nextPaymentDate = unpaidRows.length > 0 ? String(unpaidRows[0].due_date) : (loanData.start_date || businessDate);
     const maturityDate = String(finalRows[finalRows.length - 1]?.due_date || nextPaymentDate);
-    const gracePeriodDays = Math.max(0, Number(loanData.grace_period_days || 0));
+    const gracePeriodDays = disbursementPolicy.gracePeriodDays;
     const gracePeriodEndObj = new Date(`${maturityDate}T00:00:00`);
     gracePeriodEndObj.setDate(gracePeriodEndObj.getDate() + gracePeriodDays);
     const gracePeriodEndDate = gracePeriodEndObj.toISOString().split('T')[0];
@@ -842,6 +896,8 @@ export async function disburseLoan(
         total_amount: finalTotalAmount,
         monthly_payment: finalMonthlyPayment,
         term_months: finalTermMonths,
+        repayment_start_delay: disbursementPolicy.repaymentStartDelay,
+        grace_period_days: disbursementPolicy.gracePeriodDays,
         payments_remaining: unpaidRows.length,
         outstanding_interest: finalTotalInterest,
         total_outstanding: finalTotalAmount,

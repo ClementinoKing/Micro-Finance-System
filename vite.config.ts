@@ -20,7 +20,8 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    include: ['@supabase/supabase-js'],
+    force: true,
+    include: ['@supabase/supabase-js', 'jspdf', 'jspdf-autotable', 'xlsx'],
   },
   build: {
     rollupOptions: {

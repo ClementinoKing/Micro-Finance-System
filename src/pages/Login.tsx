@@ -43,7 +43,13 @@ export default function Login() {
         let errorMessage = "Failed to sign in. Please check your credentials."
         
         if (error.message) {
-          if (error.message.includes("Invalid login credentials") || error.message.includes("Invalid credentials")) {
+          if (error.message === "Your account is inactive. Contact an administrator.") {
+            errorMessage = error.message
+          } else if (error.message === "Your account has been suspended. Contact an administrator.") {
+            errorMessage = error.message
+          } else if (error.message === "Access denied. Your account is not available. Contact an administrator.") {
+            errorMessage = error.message
+          } else if (error.message.includes("Invalid login credentials") || error.message.includes("Invalid credentials")) {
             errorMessage = "Invalid email or password. Please try again."
           } else if (error.message.includes("Email not confirmed")) {
             errorMessage = "Please verify your email address before signing in."

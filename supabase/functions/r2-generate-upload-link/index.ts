@@ -2,28 +2,17 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
 import { requireAuthenticatedUser } from '../_shared/auth.ts';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
 
 type EntityType = 'client' | 'application' | 'loan';
 type LinkStatus = 'active' | 'used' | 'expired' | 'revoked';
 
 const ALLOWED_ROLES = new Set(['admin', 'super_admin', 'credit_officer', 'head_of_credit']);
 const MAX_EXPIRY_SECONDS = 300;
-const DEFAULT_PUBLIC_UPLOAD_BASE_URL = 'https://app.platinumfinancelimited.com';
+const DEFAULT_PUBLIC_UPLOAD_BASE_URL = APP_MAIN_DOMAIN;
 
 function isEntityType(value: string): value is EntityType {
   return value === 'client' || value === 'application' || value === 'loan';
-}
-
-function normalizeBaseUrl(raw?: string): string | null {
-  const input = (raw || '').trim();
-  if (!input) return null;
-  try {
-    const parsed = new URL(input);
-    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
-    return `${parsed.origin}`.replace(/\/+$/, '');
-  } catch {
-    return null;
-  }
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -58,10 +47,7 @@ serve(async (req) => {
     const idType = body?.idType ? String(body.idType) : null;
     const expiryDate = body?.expiryDate ? String(body.expiryDate) : null;
     const requestedExpirySeconds = Number(body?.expiresInSeconds || MAX_EXPIRY_SECONDS);
-    const baseUrl =
-      normalizeBaseUrl(Deno.env.get('PUBLIC_APP_URL') || '') ||
-      normalizeBaseUrl(Deno.env.get('SITE_URL') || '') ||
-      DEFAULT_PUBLIC_UPLOAD_BASE_URL;
+    const baseUrl = DEFAULT_PUBLIC_UPLOAD_BASE_URL;
 
     if (!isEntityType(entityType) || !entityId || !documentType || !baseUrl) {
       return new Response(JSON.stringify({ error: 'Missing or invalid payload fields' }), {

@@ -12,11 +12,13 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
-const BASE_URL = Deno.env.get('BASE_URL') || 'https://app.platinumfinancelimited.com';
+const BASE_URL = APP_MAIN_DOMAIN;
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {
@@ -173,14 +175,21 @@ serve(async (req) => {
       );
 
       // Build email content
-      const emailHtml = buildReminderEmailHtml({
-        officerName: officer.name,
-        todayDueCount: todayDue.length,
-        overdueCount: overdue.length,
-        totalAmount,
-        loans: officerLoans.slice(0, 20), // Limit to 20 loans in email
-        totalLoans: officerLoans.length,
-        dashboardUrl: `${BASE_URL}/collections`,
+      const subject = `Daily Loan Reminder - ${todayDue.length} Due Today, ${overdue.length} Overdue`;
+      const collectionsUrl = `${BASE_URL}/collections`;
+      const emailHtml = renderPlatinumEmailTemplate({
+        subject,
+        title: 'Daily Loan Reminder',
+        bodyHtml: renderBodyFromLines([
+          `Dear ${officer.name || 'Credit Officer'},`,
+          `Business date: ${today}`,
+          `Payments due today: ${todayDue.length}`,
+          `Overdue payments: ${overdue.length}`,
+          `Total value: MWK ${totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          `Loans in this reminder: ${officerLoans.length}`,
+        ]),
+        primaryCtaUrl: collectionsUrl,
+        primaryCtaText: 'Open Collections',
       });
 
       // Send email via Resend
@@ -200,7 +209,7 @@ serve(async (req) => {
           body: JSON.stringify({
             from: `${FROM_NAME} <${FROM_EMAIL}>`,
             to: [officer.email],
-            subject: `Daily Loan Reminder - ${todayDue.length} Due Today, ${overdue.length} Overdue`,
+            subject,
             html: emailHtml,
           }),
         });

@@ -521,6 +521,7 @@ export async function fetchMyReviewApplications(
       .select(`
         id,
         application_number,
+        group_name,
         amount,
         term,
         status,
@@ -528,7 +529,7 @@ export async function fetchMyReviewApplications(
         submitted_at,
         created_at,
         client:clients(id,first_name,last_name,email,main_phone),
-        product:loan_products(id,name)
+        product:loan_products(id,name,requires_group)
       `)
       .in('id', applicationIds)
       .is('deleted_at', null);
@@ -562,12 +563,13 @@ export async function fetchMyReviewApplications(
       const clientIds = (matchedClients || []).map((client) => client.id);
       if (clientIds.length > 0) {
         const quotedIds = clientIds.map((id) => `"${id}"`).join(',');
-        const searchFilter = `application_number.ilike.${searchPattern},client_id.in.(${quotedIds})`;
+        const searchFilter = `application_number.ilike.${searchPattern},group_name.ilike.${searchPattern},client_id.in.(${quotedIds})`;
         countQuery = countQuery.or(searchFilter);
         dataQuery = dataQuery.or(searchFilter);
       } else {
-        countQuery = countQuery.ilike('application_number', searchPattern);
-        dataQuery = dataQuery.ilike('application_number', searchPattern);
+        const searchFilter = `application_number.ilike.${searchPattern},group_name.ilike.${searchPattern}`;
+        countQuery = countQuery.or(searchFilter);
+        dataQuery = dataQuery.or(searchFilter);
       }
     }
 
@@ -1324,6 +1326,19 @@ export async function rejectApplication(
     if (data) {
       await createStatusHistory(data.id, 'rejected', user.id, `Application rejected: ${rejection_reason}`);
       await completeActiveReviewAssignment(data.id, 'completed');
+
+      // Notify creator/submitter that application was rejected, including reason.
+      try {
+        const { error: notifyError } = await supabase.functions.invoke('notify-application-rejected', {
+          body: { application_id: data.id },
+        });
+
+        if (notifyError) {
+          console.warn('Failed to send application rejection notifications:', notifyError);
+        }
+      } catch (notificationError) {
+        console.warn('Failed to send application rejection notifications:', notificationError);
+      }
     }
 
     return { data, error: null };

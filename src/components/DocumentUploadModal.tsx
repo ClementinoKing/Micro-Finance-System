@@ -26,6 +26,7 @@ import { generateSecureDocumentUploadLink } from '@/lib/documents';
 import { toast } from '@/lib/toast';
 import { SecureUploadLinkCard } from '@/components/SecureUploadLinkCard';
 import { supabase } from '@/lib/supabase';
+import { normalizeToMainAppDomain } from '@/lib/appDomain';
 
 interface DocumentUploadModalProps {
   isOpen: boolean;
@@ -92,6 +93,12 @@ export function DocumentUploadModal({
   const [generatedUploadLink, setGeneratedUploadLink] = useState('');
   const [generatedLinkExpiresAt, setGeneratedLinkExpiresAt] = useState<string | null>(null);
   const [generatedLinkId, setGeneratedLinkId] = useState<string | null>(null);
+  const [generatedLinkContext, setGeneratedLinkContext] = useState<{
+    entityType: 'client' | 'application' | 'loan';
+    entityId: string;
+    applicationId: string | null;
+    documentType: Document['document_type'];
+  } | null>(null);
   const [isGeneratingLink, setIsGeneratingLink] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -167,6 +174,7 @@ export function DocumentUploadModal({
     setGeneratedUploadLink('');
     setGeneratedLinkExpiresAt(null);
     setGeneratedLinkId(null);
+    setGeneratedLinkContext(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -199,9 +207,15 @@ export function DocumentUploadModal({
           expiryDate: (documentType === 'id' || documentType === 'business_certificate') ? (expiryDate || null) : null,
           expiresInSeconds: 300,
         });
-        setGeneratedUploadLink(result.url);
+        setGeneratedUploadLink(normalizeToMainAppDomain(result.url));
         setGeneratedLinkExpiresAt(result.expiresAt);
         setGeneratedLinkId(result.linkId || null);
+        setGeneratedLinkContext({
+          entityType,
+          entityId,
+          applicationId: applicationId || null,
+          documentType,
+        });
       } else {
         const { data, error } = await generateSecureDocumentUploadLink({
           entityType,
@@ -219,6 +233,12 @@ export function DocumentUploadModal({
         setGeneratedUploadLink(data.url);
         setGeneratedLinkExpiresAt(data.expiresAt);
         setGeneratedLinkId(data.linkId);
+        setGeneratedLinkContext({
+          entityType,
+          entityId,
+          applicationId: applicationId || null,
+          documentType,
+        });
       }
       toast.success('Secure upload link generated');
     } catch (error: any) {
@@ -238,6 +258,7 @@ export function DocumentUploadModal({
       setGeneratedUploadLink('');
       setGeneratedLinkExpiresAt(null);
       setGeneratedLinkId(null);
+      setGeneratedLinkContext(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -249,7 +270,7 @@ export function DocumentUploadModal({
   }, [isLoading, onClose]);
 
   useEffect(() => {
-    if (!isOpen || !generatedLinkId) return;
+    if (!isOpen || !generatedLinkId || !generatedLinkContext) return;
 
     let handled = false;
     const channel = supabase
@@ -276,6 +297,39 @@ export function DocumentUploadModal({
           }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'documents',
+          filter: `entity_type=eq.${generatedLinkContext.entityType}`,
+        },
+        async (payload: any) => {
+          if (handled) return;
+          const row = payload?.new;
+          if (!row) return;
+
+          const matchesEntity = String(row.entity_id || '') === generatedLinkContext.entityId;
+          const matchesApplication = generatedLinkContext.applicationId
+            ? String(row.application_id || '') === generatedLinkContext.applicationId
+            : true;
+          const matchesDocumentType =
+            String(row.document_type || '') === generatedLinkContext.documentType;
+
+          if (!matchesEntity || !matchesApplication || !matchesDocumentType) {
+            return;
+          }
+
+          handled = true;
+          try {
+            await onSecureUploadComplete?.();
+          } finally {
+            toast.success('Secure document uploaded');
+            handleClose();
+          }
+        }
+      )
       .subscribe();
 
     return () => {
@@ -284,6 +338,7 @@ export function DocumentUploadModal({
   }, [
     isOpen,
     generatedLinkId,
+    generatedLinkContext,
     onSecureUploadComplete,
     handleClose,
   ]);

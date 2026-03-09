@@ -1,5 +1,6 @@
 import { getCurrentUserNetworkAware, supabase } from './supabase';
 import { compressFile, isImageFile, isPdfFile, getCompressionStats } from './fileCompression';
+import { normalizeToMainAppDomain } from './appDomain';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 
@@ -380,7 +381,7 @@ export async function generateSecureDocumentUploadLink(
     return {
       data: {
         linkId: result.linkId,
-        url: result.url,
+        url: normalizeToMainAppDomain(String(result.url)),
         expiresAt: result.expiresAt,
         expiresInSeconds: Number(result.expiresInSeconds || 300),
       },
@@ -546,6 +547,26 @@ export async function fetchDocuments(
 }
 
 /**
+ * Fetch a single document by id
+ */
+export async function fetchDocumentById(
+  documentId: string
+): Promise<{ data: Document | null; error: any }> {
+  try {
+    const { data, error } = await supabase
+      .from('documents')
+      .select('*')
+      .eq('id', documentId)
+      .is('deleted_at', null)
+      .single();
+
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+/**
  * Fetch documents for an application
  * This is the primary way to fetch documents since all documents are linked to applications
  */
@@ -553,12 +574,31 @@ export async function fetchDocumentsByApplication(
   applicationId: string
 ): Promise<{ data: Document[] | null; error: any }> {
   try {
-    const { data, error } = await supabase
+    // Include all application-linked documents plus client ID documents
+    // so ID uploads done at client level are visible in application/review flows.
+    let clientId: string | null = null;
+    const { data: applicationRow, error: applicationError } = await supabase
+      .from('loan_applications')
+      .select('client_id')
+      .eq('id', applicationId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (!applicationError) {
+      clientId = applicationRow?.client_id || null;
+    }
+
+    const query = supabase
       .from('documents')
       .select('*')
-      .eq('application_id', applicationId)
       .is('deleted_at', null)
       .order('created_at', { ascending: false });
+
+    const { data, error } = clientId
+      ? await query.or(
+          `application_id.eq.${applicationId},and(entity_type.eq.client,entity_id.eq.${clientId},document_type.eq.id)`
+        )
+      : await query.eq('application_id', applicationId);
 
     return { data, error };
   } catch (error) {

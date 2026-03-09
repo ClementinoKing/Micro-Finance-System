@@ -9,6 +9,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const TWILIO_ACCOUNT_SID = Deno.env.get('TWILIO_ACCOUNT_SID') || '';
@@ -201,20 +202,18 @@ serve(async (req) => {
         );
       }
 
-      // Use pre-rendered HTML from React Email if provided, otherwise use fallback template
-      const emailHtml = communication.html || `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #1e40af;">Platinum Finance</h2>
-          <p>Dear ${communication.recipient_name},</p>
-          <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
-            ${communication.message.replace(/\n/g, '<br>')}
-          </div>
-          ${communication.loan_id ? `<p><strong>Loan ID:</strong> ${communication.loan_id}</p>` : ''}
-          <p style="color: #6b7280; font-size: 12px; margin-top: 30px;">
-            This is an automated message from Platinum Finance. Please do not reply to this email.
-          </p>
-        </div>
-      `;
+      // Always render with the shared Platinum template.
+      const emailHtml = renderPlatinumEmailTemplate({
+        subject: communication.subject || 'Message from Platinum Finance',
+        title: communication.subject || 'Message from Platinum Finance',
+        bodyHtml:
+          communication.html ||
+          renderBodyFromLines([
+            `Dear ${communication.recipient_name},`,
+            communication.message,
+            communication.loan_id ? `Loan ID: ${communication.loan_id}` : '',
+          ]),
+      });
 
       const emailResponse = await fetch('https://api.resend.com/emails', {
         method: 'POST',

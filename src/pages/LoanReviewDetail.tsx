@@ -34,6 +34,7 @@ import { toast } from '@/lib/toast';
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { fetchDocumentsByApplication, getDocumentUrl, type Document } from '@/lib/documents';
+import { getApplicationDisplayName } from '@/lib/displayNames';
 
 export default function LoanReviewDetail() {
   const { id } = useParams<{ id: string }>();
@@ -152,12 +153,7 @@ export default function LoanReviewDetail() {
   };
 
   const handleOpenDocument = async (document: Document) => {
-    const url = await getDocumentUrl(document.file_path);
-    if (!url) {
-      toast.error('Failed to open document');
-      return;
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    navigate(`/documents/view/${document.id}`);
   };
 
   const handleMarkAsReviewed = async () => {
@@ -204,6 +200,7 @@ export default function LoanReviewDetail() {
   }
 
   const isReviewed = application.reviewed === true;
+  const applicationDisplayName = getApplicationDisplayName(application);
 
   const getStatusBadgeClass = (status: string) => {
     const classes: Record<string, string> = {
@@ -339,7 +336,9 @@ export default function LoanReviewDetail() {
                     </span>
                   )}
                 </div>
-                <p className="mt-1.5 text-sm text-muted-foreground">{application.application_number}</p>
+                <p className="mt-1.5 text-sm text-muted-foreground">
+                  {application.application_number} · {applicationDisplayName}
+                </p>
               </div>
             </div>
             <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:w-auto lg:ml-auto">
@@ -366,11 +365,9 @@ export default function LoanReviewDetail() {
                   <Users className="h-5 w-5 text-muted-foreground" />
                   <CardTitle>Group Members</CardTitle>
                 </div>
-                {application.group_name && (
-                  <CardDescription>
-                    Group Name: <span className="font-semibold">{application.group_name}</span>
-                  </CardDescription>
-                )}
+                <CardDescription>
+                  Group Name: <span className="font-semibold">{applicationDisplayName}</span>
+                </CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="overflow-x-auto touch-pan-x [-webkit-overflow-scrolling:touch]">

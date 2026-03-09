@@ -303,7 +303,8 @@ export async function previewBackdatedLoanPenaltiesMonthly(
     const { data: existingAccruals, error: accrualsError } = await supabase
       .from('penalty_accruals')
       .select('accrual_date, penalty_amount')
-      .eq('loan_id', loanId);
+      .eq('loan_id', loanId)
+      .lte('accrual_date', normalizedBusinessDate);
 
     if (accrualsError) {
       return { data: null, error: accrualsError };
@@ -473,7 +474,8 @@ export async function calculateBackdatedLoanPenaltiesMonthly(
     const { data: penaltyRows, error: penaltyRowsError } = await supabase
       .from('penalty_accruals')
       .select('accrual_date, outstanding_balance, penalty_amount')
-      .eq('loan_id', loanId);
+      .eq('loan_id', loanId)
+      .lte('accrual_date', toDateOnly(businessDate));
 
     if (penaltyRowsError) {
       return { data: null, error: penaltyRowsError };

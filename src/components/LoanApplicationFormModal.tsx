@@ -625,6 +625,8 @@ export function LoanApplicationFormModal({
       // Validate term for both group and single loans
       if (!formData.term || formData.term <= 0) {
         newErrors.term = 'Term must be greater than 0';
+      } else if (!Number.isInteger(formData.term)) {
+        newErrors.term = 'Term must be a whole number of months';
       } else if (selectedProduct) {
         if (formData.term < selectedProduct.min_term) {
           newErrors.term = `Term must be at least ${selectedProduct.min_term} months`;
@@ -715,6 +717,14 @@ export function LoanApplicationFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!Number.isInteger(formData.term) || formData.term <= 0) {
+      setErrors((prev) => ({
+        ...prev,
+        term: 'Term must be a whole number of months',
+      }));
+      return;
+    }
 
     if (!validateStep(currentStep)) {
       return;
@@ -1290,12 +1300,28 @@ export function LoanApplicationFormModal({
                     <Input
                       id="term"
                       type="number"
-                      min="0"
+                      min="1"
+                      step="1"
+                      inputMode="numeric"
                       value={formData.term || ''}
                       onChange={(e) => {
-                        const value = parseInt(e.target.value) || 0;
-                        setFormData({ ...formData, term: value });
-                        setErrors({ ...errors, term: '' });
+                        const rawValue = e.target.value.trim();
+                        if (!rawValue) {
+                          setFormData({ ...formData, term: 0 });
+                          setErrors({ ...errors, term: '' });
+                          return;
+                        }
+
+                        const numericValue = Number(rawValue);
+                        if (!Number.isFinite(numericValue)) {
+                          return;
+                        }
+
+                        setFormData({ ...formData, term: numericValue });
+                        setErrors({
+                          ...errors,
+                          term: Number.isInteger(numericValue) ? '' : 'Term must be a whole number of months',
+                        });
                       }}
                       disabled={isLoading}
                       className={cn(errors.term && 'border-destructive')}
@@ -1369,12 +1395,28 @@ export function LoanApplicationFormModal({
                     <Input
                       id="term"
                       type="number"
-                      min="0"
+                      min="1"
+                      step="1"
+                      inputMode="numeric"
                       value={formData.term || ''}
                       onChange={(e) => {
-                        const value = parseInt(e.target.value) || 0;
-                        setFormData({ ...formData, term: value });
-                        setErrors({ ...errors, term: '' });
+                        const rawValue = e.target.value.trim();
+                        if (!rawValue) {
+                          setFormData({ ...formData, term: 0 });
+                          setErrors({ ...errors, term: '' });
+                          return;
+                        }
+
+                        const numericValue = Number(rawValue);
+                        if (!Number.isFinite(numericValue)) {
+                          return;
+                        }
+
+                        setFormData({ ...formData, term: numericValue });
+                        setErrors({
+                          ...errors,
+                          term: Number.isInteger(numericValue) ? '' : 'Term must be a whole number of months',
+                        });
                       }}
                       disabled={isLoading}
                       className={cn(errors.term && 'border-destructive')}

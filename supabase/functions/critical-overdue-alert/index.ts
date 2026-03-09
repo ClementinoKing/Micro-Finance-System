@@ -7,11 +7,13 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
-const BASE_URL = Deno.env.get('BASE_URL') || 'https://app.platinumfinancelimited.com';
+const BASE_URL = APP_MAIN_DOMAIN;
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {
@@ -56,7 +58,7 @@ serve(async (req) => {
     const { data: admins, error: adminsError } = await supabaseClient
       .from('users')
       .select('id, name, email')
-      .eq('role', 'admin')
+      .in('role', ['admin', 'super_admin', 'head_of_credit'])
       .eq('status', 'active')
       .is('deleted_at', null);
 
@@ -154,20 +156,19 @@ serve(async (req) => {
 
     // Send email to each admin
     for (const admin of admins) {
-      const emailHtml = buildCriticalOverdueEmailHtml({
-        todayDate: today,
-        adminName: admin.name,
-        overdue30Plus: {
-          count: (overdue30Plus || []).length,
-          amount: total30PlusAmount,
-          items: (overdue30Plus || []).slice(0, 20),
-        },
-        overdue60Plus: {
-          count: (overdue60Plus || []).length,
-          amount: total60PlusAmount,
-          items: (overdue60Plus || []).slice(0, 15),
-        },
-        collectionsUrl: `${BASE_URL}/collections`,
+      const subject = `Critical Overdue Alert - ${(overdue30Plus || []).length} Loans Overdue 30+ Days`;
+      const collectionsUrl = `${BASE_URL}/collections`;
+      const emailHtml = renderPlatinumEmailTemplate({
+        subject,
+        title: 'Critical Overdue Alert',
+        bodyHtml: renderBodyFromLines([
+          `Dear ${admin.name || 'Admin'},`,
+          `Critical action required as of ${today}.`,
+          `Loans overdue 30+ days: ${(overdue30Plus || []).length} (MWK ${total30PlusAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+          `Loans overdue 60+ days: ${(overdue60Plus || []).length} (MWK ${total60PlusAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+        ]),
+        primaryCtaUrl: collectionsUrl,
+        primaryCtaText: 'Open Collections',
       });
 
       if (!RESEND_API_KEY) {
@@ -185,7 +186,7 @@ serve(async (req) => {
           body: JSON.stringify({
             from: `${FROM_NAME} <${FROM_EMAIL}>`,
             to: [admin.email],
-            subject: `🚨 Critical Overdue Alert - ${(overdue30Plus || []).length} Loans Overdue 30+ Days`,
+            subject,
             html: emailHtml,
           }),
         });

@@ -1,4 +1,5 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -100,6 +101,10 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   });
   const [unreviewedCount, setUnreviewedCount] = useState<number>(0);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [flyoutGroupId, setFlyoutGroupId] = useState<string | null>(null);
+  const [flyoutPosition, setFlyoutPosition] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const groupButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const closeFlyoutTimerRef = useRef<number | null>(null);
 
   // Filter navigation items based on user role
   const accessibleNavItems = useMemo(() => {
@@ -214,22 +219,68 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
     navigate('/');
   };
 
-  const groupsToRender = (isCollapsed && !isMobile)
-    ? [{ id: 'collapsed', label: 'Navigation', icon: LayoutDashboard, items: groupedNavItems.flatMap((g) => g.items) }]
-    : groupedNavItems;
+  const groupsToRender = groupedNavItems;
+  const isCollapsedDesktop = isCollapsed && !isMobile;
   const shouldShowText = !isCollapsed || isMobile;
   const roleLabel = userProfile?.role ? userProfile.role.replace('_', ' ') : 'user';
+  const activeFlyoutGroup = useMemo(
+    () => groupsToRender.find((group) => group.id === flyoutGroupId) ?? null,
+    [groupsToRender, flyoutGroupId]
+  );
+
+  const clearFlyoutCloseTimer = () => {
+    if (closeFlyoutTimerRef.current !== null) {
+      window.clearTimeout(closeFlyoutTimerRef.current);
+      closeFlyoutTimerRef.current = null;
+    }
+  };
+
+  const openFlyout = (groupId: string) => {
+    clearFlyoutCloseTimer();
+    setFlyoutGroupId(groupId);
+    const buttonEl = groupButtonRefs.current[groupId];
+    if (buttonEl) {
+      const rect = buttonEl.getBoundingClientRect();
+      setFlyoutPosition({
+        top: Math.max(8, Math.min(rect.top, window.innerHeight - 24)),
+        left: rect.right + 8,
+      });
+    }
+  };
+
+  const scheduleFlyoutClose = () => {
+    clearFlyoutCloseTimer();
+    closeFlyoutTimerRef.current = window.setTimeout(() => {
+      setFlyoutGroupId(null);
+    }, 120);
+  };
+
+  useEffect(() => {
+    if (!isCollapsedDesktop) {
+      setFlyoutGroupId(null);
+    }
+  }, [isCollapsedDesktop]);
+
+  useEffect(() => {
+    setFlyoutGroupId(null);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    return () => {
+      clearFlyoutCloseTimer();
+    };
+  }, []);
 
   return (
     <div
       className={cn(
-        'flex h-[100dvh] md:h-screen flex-col border-r border-primary-foreground/20 bg-primary text-primary-foreground dark:border-white/10 dark:bg-[#0b111b] transition-all duration-300',
+        'flex h-[100dvh] md:h-screen flex-col overflow-hidden border-r border-primary-foreground/20 bg-primary text-primary-foreground dark:border-white/10 dark:bg-[#0b111b] transition-all duration-300',
         isCollapsed && !isMobile ? 'w-16' : 'w-64',
         isMobile && 'w-72'
       )}
     >
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-primary-foreground/20 p-3">
+      <div className="shrink-0 flex items-center justify-between border-b border-primary-foreground/20 p-3">
         <div className={cn('flex items-center gap-3 min-w-0', !shouldShowText && 'w-full justify-center')}>
           <div className="flex h-9 w-9 items-center justify-center rounded-xl">
             <img
@@ -274,8 +325,9 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto px-2 py-3">
-        <ul className="space-y-2">
+      <nav className="relative min-h-0 flex-1 overflow-visible">
+        <div className="h-full overflow-y-auto px-2 py-3">
+          <ul className="space-y-2 overflow-visible">
           {shouldShowText && primaryTopNavItems.length > 0 && (
             <li className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-primary-foreground/55">
               Main
@@ -312,7 +364,41 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
               Workspace
             </li>
           )}
-          {groupsToRender.map((group) => (
+          {isCollapsedDesktop && groupsToRender.map((group) => (
+            <li
+              key={group.id}
+              className="relative"
+              onMouseEnter={() => openFlyout(group.id)}
+              onMouseLeave={scheduleFlyoutClose}
+            >
+              <button
+                type="button"
+                ref={(el) => {
+                  groupButtonRefs.current[group.id] = el;
+                }}
+                onClick={() => {
+                  if (flyoutGroupId === group.id) {
+                    setFlyoutGroupId(null);
+                    return;
+                  }
+                  openFlyout(group.id);
+                }}
+                className={cn(
+                  'flex w-full items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                  'hover:bg-primary-foreground/10 hover:text-primary-foreground',
+                  activeGroupId === group.id
+                    ? 'bg-primary-foreground/20 text-primary-foreground'
+                    : 'text-primary-foreground/80'
+                )}
+                title={group.label}
+                aria-label={`${group.label} menu`}
+                aria-expanded={flyoutGroupId === group.id}
+              >
+                <group.icon className="h-5 w-5 shrink-0" />
+              </button>
+            </li>
+          ))}
+          {!isCollapsedDesktop && groupsToRender.map((group) => (
             <li key={group.id}>
               {shouldShowText && (
                 <button
@@ -413,11 +499,60 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
               </li>
             );
           })}
-        </ul>
+          </ul>
+        </div>
       </nav>
+      {isCollapsedDesktop && activeFlyoutGroup && createPortal(
+        <div
+          className="fixed z-[100] w-56 rounded-lg border border-primary-foreground/20 bg-primary p-2 shadow-xl dark:border-white/10 dark:bg-[#0b111b]"
+          style={{ top: `${flyoutPosition.top}px`, left: `${flyoutPosition.left}px` }}
+          onMouseEnter={clearFlyoutCloseTimer}
+          onMouseLeave={scheduleFlyoutClose}
+        >
+          <div className="px-2 pb-1 pt-0.5 text-xs font-semibold uppercase tracking-wide text-primary-foreground/60">
+            {activeFlyoutGroup.label}
+          </div>
+          <ul className="space-y-1">
+            {activeFlyoutGroup.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = isRouteActive(item.path);
+              const showBadge = item.path === '/my-reviews' && unreviewedCount > 0;
+
+              return (
+                <li key={item.path}>
+                  <Link
+                    to={item.path}
+                    onClick={onClose}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={cn(
+                      'relative flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
+                      'hover:bg-primary-foreground/10 hover:text-primary-foreground',
+                      isActive
+                        ? 'bg-primary-foreground/20 text-primary-foreground shadow-sm'
+                        : 'text-primary-foreground/75'
+                    )}
+                  >
+                    {isActive && <span className="absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r bg-secondary" />}
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="flex items-center gap-2">
+                      {item.label}
+                      {showBadge && (
+                        <span className="flex items-center justify-center h-5 min-w-[20px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold">
+                          {unreviewedCount > 99 ? '99+' : unreviewedCount}
+                        </span>
+                      )}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>,
+        document.body
+      )}
 
       {/* User Info */}
-      <div className="p-2">
+      <div className="shrink-0 p-2">
         <div className={cn(
           'flex items-center gap-3 rounded-lg border border-primary-foreground/20 bg-primary-foreground/5 p-3',
           isCollapsed && !isMobile && 'justify-center'
@@ -441,7 +576,7 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
       </div>
 
       {/* Footer with Logout and Theme Switcher */}
-      <div className="border-t border-primary-foreground/20 p-2">
+      <div className="shrink-0 border-t border-primary-foreground/20 p-2">
         <div className={cn('flex gap-1', (isCollapsed && !isMobile) ? 'flex-col' : 'flex-row')}>
           <Button
             variant="ghost"

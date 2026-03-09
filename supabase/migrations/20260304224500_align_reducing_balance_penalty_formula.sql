@@ -25,6 +25,7 @@ BEGIN
       pa.loan_id,
       COALESCE(SUM(pa.penalty_amount), 0)::numeric(15, 2) AS accrued_penalties
     FROM public.penalty_accruals pa
+    WHERE pa.accrual_date <= p_business_date
     GROUP BY pa.loan_id
   ),
   latest_penalty_base AS (

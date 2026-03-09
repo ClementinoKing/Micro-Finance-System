@@ -9,7 +9,10 @@ interface DashboardLayoutProps {
 }
 
 export function DashboardLayout({ children }: DashboardLayoutProps) {
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return localStorage.getItem('sidebar:collapsed') === 'true';
+  });
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -31,8 +34,12 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     setIsMobileMenuOpen(false);
   };
 
+  useEffect(() => {
+    localStorage.setItem('sidebar:collapsed', String(isCollapsed));
+  }, [isCollapsed]);
+
   return (
-    <div className="flex min-h-[100dvh] md:h-screen overflow-hidden">
+    <div className="flex min-h-[100dvh] md:h-screen">
       {/* Mobile Overlay */}
       {isMobileMenuOpen && (
         <div
@@ -50,7 +57,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       >
         <Sidebar
           isCollapsed={isCollapsed}
-          onToggle={() => setIsCollapsed(!isCollapsed)}
+          onToggle={() => setIsCollapsed((prev) => !prev)}
           onClose={closeMobileMenu}
           isMobile={isMobileMenuOpen}
         />

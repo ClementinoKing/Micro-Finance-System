@@ -660,7 +660,7 @@ export default function LoanDetail() {
   const latestPenaltyAccrual = [...penaltyAccruals]
     .sort((a, b) => new Date(b.accrual_date).getTime() - new Date(a.accrual_date).getTime())[0] || null;
   const reducingBalancePenaltyDerivedOutstanding = latestPenaltyAccrual
-    ? Number(latestPenaltyAccrual.outstanding_balance || 0) + Number(loan?.accrued_penalties || 0)
+    ? Number(latestPenaltyAccrual.outstanding_balance || 0) + Number(latestPenaltyAccrual.penalty_amount || 0)
     : 0;
   const effectiveTotalOutstanding = loan?.interest_method === 'reducing_balance' && reducingBalancePenaltyDerivedOutstanding > 0
     ? reducingBalancePenaltyDerivedOutstanding
@@ -1661,9 +1661,9 @@ export default function LoanDetail() {
                           {paginatedPenaltyAccruals.map((accrual) => (
                             <TableRow key={accrual.id}>
                               <TableCell>{formatDate(accrual.accrual_date)}</TableCell>
-                            <TableCell className="text-right">
-                              MWK {formatCurrency(Number(accrual.outstanding_balance || 0) + Number(loan?.accrued_penalties || 0))}
-                            </TableCell>
+                              <TableCell className="text-right">
+                                MWK {formatCurrency(Number(accrual.outstanding_balance || 0))}
+                              </TableCell>
                               <TableCell className="text-right font-semibold text-orange-600">MWK {formatCurrency(accrual.penalty_amount)}</TableCell>
                               <TableCell className="text-right">{accrual.days_past_due}</TableCell>
                             </TableRow>

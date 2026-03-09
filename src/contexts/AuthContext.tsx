@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, useRef, type ReactNode } from 'react'
 import type { User, AuthSession } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
+import { appUrl } from '@/lib/appDomain'
 
 export interface UserProfile {
   id: string
@@ -30,6 +31,16 @@ const PREFERENCES_CACHE_KEY_PREFIX = 'settings_preferences_cache_v3:'
 const DEFAULT_SESSION_TIMEOUT_MINUTES = 30
 const MIN_SESSION_TIMEOUT_MINUTES = 5
 const MAX_SESSION_TIMEOUT_MINUTES = 480
+const ACCESS_DENIED_MESSAGES = {
+  inactive: 'Your account is inactive. Contact an administrator.',
+  suspended: 'Your account has been suspended. Contact an administrator.',
+  missing_profile: 'Access denied. Your account is not available. Contact an administrator.',
+} as const
+
+type ProfileAccessFailureReason = 'inactive' | 'suspended' | 'missing_profile'
+type ProfileLoadResult =
+  | { profile: UserProfile; reason: null }
+  | { profile: null; reason: ProfileAccessFailureReason | 'fetch_error' }
 
 function profileCacheKey(userId: string): string {
   return `${PROFILE_CACHE_KEY_PREFIX}${userId}`
@@ -99,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const inactivityTimerRef = useRef<number | null>(null)
   const inactivitySignOutInFlightRef = useRef(false)
   const sessionTimeoutMinutesRef = useRef<number>(DEFAULT_SESSION_TIMEOUT_MINUTES)
+  const accessRevocationInFlightRef = useRef(false)
 
   const clearInactivityTimer = () => {
     if (inactivityTimerRef.current !== null) {
@@ -141,6 +153,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return normalizeSessionTimeoutMinutes((tableData as { session_timeout_minutes?: number } | null)?.session_timeout_minutes)
   }
 
+  const getAccessDeniedMessage = (reason: ProfileAccessFailureReason) => ACCESS_DENIED_MESSAGES[reason]
+
+  const revokeAccess = async (userId?: string) => {
+    if (accessRevocationInFlightRef.current) return
+    accessRevocationInFlightRef.current = true
+    try {
+      clearInactivityTimer()
+      setUserProfile(null)
+      setProfileLoading(false)
+      setMfaRequired(false)
+      clearCachedProfile(userId)
+      await supabase.auth.signOut()
+      setSession(null)
+      setUser(null)
+    } finally {
+      accessRevocationInFlightRef.current = false
+    }
+  }
+
+  const loadUserProfileRecord = async (userId: string): Promise<ProfileLoadResult> => {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, name, email, role, credit_officer_loan_type, status')
+      .eq('id', userId)
+      .is('deleted_at', null)
+      .maybeSingle()
+
+    if (error) {
+      return { profile: null, reason: 'fetch_error' }
+    }
+
+    if (!data) {
+      return { profile: null, reason: 'missing_profile' }
+    }
+
+    const profile = data as UserProfile
+    if (profile.status !== 'active') {
+      return { profile: null, reason: profile.status }
+    }
+
+    return { profile, reason: null }
+  }
+
   // Fetch user profile from users table (single-flight, avoids duplicate requests)
   const fetchUserProfile = async (userId: string) => {
     // Avoid noisy auth/profile network calls while offline.
@@ -157,47 +212,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
 
-      // Read profile directly to avoid RPC mismatches across environments.
-      const { data, error } = await supabase
-        .from('users')
-        .select('id, name, email, role, credit_officer_loan_type, status')
-        .eq('id', userId)
-        .is('deleted_at', null)
-        .single()
+      const { profile, reason } = await loadUserProfileRecord(userId)
 
-      if (error) {
-        try {
-          const { data: { user: authUser }, error: userError } = await supabase.auth.getUser()
-          if (!userError && authUser?.user_metadata?.role) {
-            const fallbackProfile: UserProfile = {
-              id: authUser.id,
-              name: authUser.user_metadata.name || authUser.email?.split('@')[0] || 'User',
-              email: authUser.email || '',
-              role: authUser.user_metadata.role,
-              credit_officer_loan_type: authUser.user_metadata.credit_officer_loan_type ?? null,
-              status: authUser.user_metadata.status || 'active',
-            }
-            setUserProfile(fallbackProfile)
-            writeCachedProfile(fallbackProfile)
-            return
-          }
-        } catch {
-          // ignore
-        }
-        setUserProfile(null)
+      if (reason === 'fetch_error') {
         return
       }
 
-      if (data) {
-        const profile = data as UserProfile
+      if (profile) {
         setUserProfile(profile)
         writeCachedProfile(profile)
-      } else {
+        return
+      }
+
+      if (reason) {
         setUserProfile(null)
         clearCachedProfile(userId)
+        await revokeAccess(userId)
       }
     } catch (_err) {
-      setUserProfile(null)
+      // Ignore transient profile fetch failures and keep existing session state.
     } finally {
       profileFetchInFlight.current = false
       setProfileLoading(false)
@@ -362,7 +395,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = async (email: string, password: string) => {
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
       })
@@ -378,6 +411,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) {
         return { error, needsMfa: false }
       }
+
+      const userId = data.user?.id
+      if (!userId) {
+        await revokeAccess()
+        return {
+          error: { message: getAccessDeniedMessage('missing_profile'), status: 403 },
+          needsMfa: false,
+        }
+      }
+
+      const { profile, reason } = await loadUserProfileRecord(userId)
+      if (!profile || reason) {
+        await revokeAccess(userId)
+        return {
+          error: {
+            message: getAccessDeniedMessage(reason === 'fetch_error' ? 'missing_profile' : (reason ?? 'missing_profile')),
+            status: 403,
+          },
+          needsMfa: false,
+        }
+      }
+
+      setUserProfile(profile)
+      writeCachedProfile(profile)
 
       const needsMfa = await readMfaRequirement()
       setMfaRequired(needsMfa)
@@ -406,9 +463,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const resetPassword = async (email: string) => {
     try {
-      const appBaseUrl = (import.meta.env.VITE_APP_URL || 'https://app.platinumfinancelimited.com').replace(/\/$/, '')
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${appBaseUrl}/reset-password`,
+        redirectTo: appUrl('/reset-password'),
       })
       
       if (error) {

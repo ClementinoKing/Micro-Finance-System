@@ -8,6 +8,7 @@ import { PageLoader } from './components/ui/PageLoader'
 // Lazy load pages for code splitting
 const Login = lazy(() => import('./pages/Login'))
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
+const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 const MfaVerify = lazy(() => import('./pages/MfaVerify'))
 const PublicStatement = lazy(() => import('./pages/PublicStatement'))
 const SecureUpload = lazy(() => import('./pages/SecureUpload'))
@@ -39,6 +40,7 @@ const Documents = lazy(() => import('./pages/Documents'))
 const Communications = lazy(() => import('./pages/Communications'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Actions = lazy(() => import('./pages/Actions'))
+const DocumentViewer = lazy(() => import('./pages/DocumentViewer'))
 
 function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -135,6 +137,14 @@ function App() {
           element={
             <Suspense fallback={<PageLoader />}>
               <ForgotPassword />
+            </Suspense>
+          } 
+        />
+        <Route 
+          path="/reset-password" 
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <ResetPassword />
             </Suspense>
           } 
         />
@@ -453,6 +463,18 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Documents />
+                </Suspense>
+              </DashboardLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/documents/view/:id"
+          element={
+            <ProtectedRoute>
+              <DashboardLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <DocumentViewer />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>

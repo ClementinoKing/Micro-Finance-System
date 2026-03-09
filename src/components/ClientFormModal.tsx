@@ -195,7 +195,7 @@ export function ClientFormModal({
     home_phone: null,
     address: null,
     date_of_birth: null,
-    nationality: 'Malawian',
+    nationality: 'Malawi',
     marital_status: null,
     dependents: 0,
     id_type: null,
@@ -344,7 +344,7 @@ export function ClientFormModal({
           home_phone: null,
           address: null,
           date_of_birth: null,
-          nationality: 'Malawian',
+          nationality: 'Malawi',
           marital_status: null,
           dependents: 0,
           id_type: null,
@@ -973,10 +973,14 @@ export function ClientFormModal({
                       variant="outline"
                       size="sm"
                       onClick={() => void handleGenerateIdUploadLink()}
-                      disabled={isLoading || isGeneratingLink || !isEditMode}
+                      disabled={isLoading || isGeneratingLink}
                     >
                       <Link2 className="h-3.5 w-3.5 mr-1" />
-                      {isGeneratingLink ? 'Generating...' : 'Generate Upload Link'}
+                      {isGeneratingLink
+                        ? 'Generating...'
+                        : isEditMode
+                          ? 'Generate Upload Link'
+                          : 'Save Account First'}
                     </Button>
                   </div>
                   <Input

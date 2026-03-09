@@ -1,4 +1,4 @@
-// Supabase Edge Function to send weekly portfolio health report to admins
+// Supabase Edge Function to send weekly admin summary to leadership
 // This function should be called weekly via pg_cron on Mondays at 8:00 AM UTC
 // 
 // To deploy:
@@ -7,11 +7,13 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
-const BASE_URL = Deno.env.get('BASE_URL') || 'https://app.platinumfinancelimited.com';
+const BASE_URL = APP_MAIN_DOMAIN;
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {
@@ -49,13 +51,13 @@ serve(async (req) => {
     const todayStr = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
     const weekStartStr = addDaysIso(todayStr, -7);
 
-    console.log(`Processing weekly portfolio report for week ending ${todayStr}`);
+    console.log(`Processing weekly admin summary for week ending ${todayStr}`);
 
     // Fetch all active admin users
     const { data: admins, error: adminsError } = await supabaseClient
       .from('users')
       .select('id, name, email')
-      .eq('role', 'admin')
+      .in('role', ['admin', 'super_admin', 'head_of_credit'])
       .eq('status', 'active')
       .is('deleted_at', null);
 
@@ -107,6 +109,51 @@ serve(async (req) => {
       .lte('disbursement_date', todayStr)
       .is('deleted_at', null);
 
+    // Snapshot current operational queues
+    const { data: approvedApps, error: approvedAppsError } = await supabaseClient
+      .from('loan_applications')
+      .select('id, amount')
+      .eq('status', 'approved')
+      .is('deleted_at', null);
+
+    const { data: existingLoans, error: existingLoansError } = await supabaseClient
+      .from('loans')
+      .select('application_id')
+      .is('deleted_at', null);
+
+    const { data: pendingDisbursements, error: pendingDisbursementsError } = await supabaseClient
+      .from('loans')
+      .select('id, principal_amount')
+      .eq('status', 'pending')
+      .is('disbursement_date', null)
+      .is('deleted_at', null);
+
+    const { data: pendingRepayments, error: pendingRepaymentsError } = await supabaseClient
+      .from('repayments')
+      .select('id, amount')
+      .eq('status', 'pending')
+      .is('deleted_at', null);
+
+    if (loansError || repaymentsError || disbursementsError || approvedAppsError || existingLoansError || pendingDisbursementsError || pendingRepaymentsError) {
+      return new Response(
+        JSON.stringify({
+          error:
+            loansError?.message ||
+            repaymentsError?.message ||
+            disbursementsError?.message ||
+            approvedAppsError?.message ||
+            existingLoansError?.message ||
+            pendingDisbursementsError?.message ||
+            pendingRepaymentsError?.message ||
+            'Failed to load weekly summary data',
+        }),
+        {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
     // Calculate metrics
     const activeLoans = (allLoans || []).filter((l: any) => l.status === 'active');
     const totalPortfolio = activeLoans.reduce(
@@ -127,6 +174,11 @@ serve(async (req) => {
       (sum: number, l: any) => sum + (l.principal_amount || 0),
       0
     );
+    const loanApplicationIds = new Set((existingLoans || []).map((l: any) => l.application_id));
+    const pendingApprovals = (approvedApps || []).filter((app: any) => !loanApplicationIds.has(app.id));
+    const pendingApprovalsAmount = pendingApprovals.reduce((sum: number, app: any) => sum + (app.amount || 0), 0);
+    const pendingDisbursementAmount = (pendingDisbursements || []).reduce((sum: number, loan: any) => sum + (loan.principal_amount || 0), 0);
+    const pendingRepaymentAmount = (pendingRepayments || []).reduce((sum: number, repayment: any) => sum + (repayment.amount || 0), 0);
 
     // Get previous week for comparison (if needed)
     const previousWeekStartStr = addDaysIso(weekStartStr, -7);
@@ -155,21 +207,26 @@ serve(async (req) => {
 
     // Send email to each admin
     for (const admin of admins) {
-      const emailHtml = buildWeeklyReportEmailHtml({
-        adminName: admin.name,
-        weekEnding: todayStr,
-        portfolioHealth: {
-          totalPortfolio,
-          activeLoans: activeLoans.length,
-          par30: par30.toFixed(2),
-          collectionRate: totalPortfolio > 0 ? ((totalPortfolio - totalOverdue) / totalPortfolio * 100).toFixed(2) : '100.00',
-        },
-        weeklyMetrics: {
-          disbursements: weeklyDisbursementTotal,
-          repayments: weeklyRepaymentTotal,
-          repaymentGrowth: repaymentGrowth.toFixed(1),
-        },
-        dashboardUrl: BASE_URL,
+      const subject = `Weekly Admin Summary - Week Ending ${new Date(todayStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+      const emailHtml = renderPlatinumEmailTemplate({
+        subject,
+        title: 'Weekly Admin Summary',
+        bodyHtml: renderBodyFromLines([
+          `Dear ${admin.name || 'Admin'},`,
+          `Week ending: ${todayStr}`,
+          `Active Loans: ${activeLoans.length}`,
+          `Total Portfolio: MWK ${totalPortfolio.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          `PAR 30: ${par30.toFixed(2)}%`,
+          `Collection Rate: ${totalPortfolio > 0 ? ((totalPortfolio - totalOverdue) / totalPortfolio * 100).toFixed(2) : '100.00'}%`,
+          `Weekly Disbursements: MWK ${weeklyDisbursementTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          `Weekly Repayments: MWK ${weeklyRepaymentTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          `Repayment Growth: ${repaymentGrowth.toFixed(1)}%`,
+          `Pending Approvals: ${pendingApprovals.length} (MWK ${pendingApprovalsAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+          `Pending Disbursements: ${(pendingDisbursements || []).length} (MWK ${pendingDisbursementAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+          `Pending Repayment Confirmations: ${(pendingRepayments || []).length} (MWK ${pendingRepaymentAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+        ]),
+        primaryCtaUrl: BASE_URL,
+        primaryCtaText: 'Open Dashboard',
       });
 
       if (!RESEND_API_KEY) {
@@ -187,7 +244,7 @@ serve(async (req) => {
           body: JSON.stringify({
             from: `${FROM_NAME} <${FROM_EMAIL}>`,
             to: [admin.email],
-            subject: `Weekly Portfolio Report - Week Ending ${new Date(todayStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
+            subject,
             html: emailHtml,
           }),
         });

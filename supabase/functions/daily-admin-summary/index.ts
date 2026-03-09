@@ -7,11 +7,13 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
-const BASE_URL = Deno.env.get('BASE_URL') || 'https://app.platinumfinancelimited.com';
+const BASE_URL = APP_MAIN_DOMAIN;
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {
@@ -54,7 +56,7 @@ serve(async (req) => {
     const { data: admins, error: adminsError } = await supabaseClient
       .from('users')
       .select('id, name, email')
-      .eq('role', 'admin')
+      .in('role', ['admin', 'super_admin', 'head_of_credit'])
       .eq('status', 'active')
       .is('deleted_at', null);
 
@@ -99,6 +101,26 @@ serve(async (req) => {
     const pendingApprovals = (approvedApps || []).filter(
       (app: any) => !loanApplicationIds.has(app.id)
     );
+
+    // Fetch pending repayment confirmations
+    const { data: pendingRepayments, error: pendingRepaymentsError } = await supabaseClient
+      .from('repayments')
+      .select(`
+        id,
+        amount,
+        payment_date,
+        status,
+        loan:loans(
+          id,
+          loan_number,
+          client:clients(first_name, last_name),
+          product:loan_products(name, type)
+        )
+      `)
+      .eq('status', 'pending')
+      .is('deleted_at', null)
+      .order('payment_date', { ascending: true })
+      .limit(20);
 
     // Fetch pending disbursements (approved loans not yet disbursed)
     const { data: pendingDisbursements, error: disbursementsError } = await supabaseClient
@@ -158,6 +180,24 @@ serve(async (req) => {
       .order('days_overdue', { ascending: false })
       .limit(20);
 
+    if (appsError || disbursementsError || overdueError || delinquentError || pendingRepaymentsError) {
+      return new Response(
+        JSON.stringify({
+          error:
+            appsError?.message ||
+            disbursementsError?.message ||
+            overdueError?.message ||
+            delinquentError?.message ||
+            pendingRepaymentsError?.message ||
+            'Failed to load summary data',
+        }),
+        {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
     // Calculate portfolio health metrics
     const { data: allActiveLoans } = await supabaseClient
       .from('loans')
@@ -188,6 +228,11 @@ serve(async (req) => {
       (sum: number, schedule: any) => sum + (schedule.total_amount || 0),
       0
     );
+    const pendingRepaymentCount = (pendingRepayments || []).length;
+    const pendingRepaymentAmount = (pendingRepayments || []).reduce(
+      (sum: number, repayment: any) => sum + (repayment.amount || 0),
+      0
+    );
 
     const results = {
       emailsSent: 0,
@@ -196,35 +241,23 @@ serve(async (req) => {
 
     // Send email to each admin
     for (const admin of admins) {
-      const emailHtml = buildAdminSummaryEmailHtml({
-        adminName: admin.name,
-        date: today,
-        pendingApprovals: {
-          count: pendingApprovals.length,
-          amount: pendingApprovalAmount,
-          items: pendingApprovals.slice(0, 10),
-        },
-        pendingDisbursements: {
-          count: (pendingDisbursements || []).length,
-          amount: pendingDisbursementAmount,
-          items: (pendingDisbursements || []).slice(0, 10),
-        },
-        criticalOverdue: {
-          count: (overdueLoans || []).length,
-          amount: criticalOverdueAmount,
-          items: (overdueLoans || []).slice(0, 10),
-        },
-        delinquentAccounts: {
-          count: (delinquentAccounts || []).length,
-          items: (delinquentAccounts || []).slice(0, 10),
-        },
-        portfolioHealth: {
-          totalPortfolio,
-          activeLoans: (allActiveLoans || []).length,
-          par30: par30.toFixed(2),
-          collectionRate: totalPortfolio > 0 ? ((totalPortfolio - totalOverdue) / totalPortfolio * 100).toFixed(2) : '100.00',
-        },
-        dashboardUrl: BASE_URL,
+      const subject = `Daily Admin Summary - ${pendingApprovals.length} Pending Approvals, ${(pendingDisbursements || []).length} Pending Disbursements, ${pendingRepaymentCount} Pending Repayments`;
+      const emailHtml = renderPlatinumEmailTemplate({
+        subject,
+        title: 'Daily Admin Summary',
+        bodyHtml: renderBodyFromLines([
+          `Dear ${admin.name || 'Admin'},`,
+          `Business date: ${today}`,
+          `Pending Approvals: ${pendingApprovals.length} (MWK ${pendingApprovalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+          `Pending Disbursements: ${(pendingDisbursements || []).length} (MWK ${pendingDisbursementAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+          `Pending Repayment Confirmations: ${pendingRepaymentCount} (MWK ${pendingRepaymentAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+          `Critical Overdue Schedules: ${(overdueLoans || []).length} (MWK ${criticalOverdueAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+          `Delinquent Accounts: ${(delinquentAccounts || []).length}`,
+          `Total Portfolio: MWK ${totalPortfolio.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          `PAR 30: ${par30.toFixed(2)}%`,
+        ]),
+        primaryCtaUrl: BASE_URL,
+        primaryCtaText: 'Open Dashboard',
       });
 
       if (!RESEND_API_KEY) {
@@ -242,7 +275,7 @@ serve(async (req) => {
           body: JSON.stringify({
             from: `${FROM_NAME} <${FROM_EMAIL}>`,
             to: [admin.email],
-            subject: `Daily Admin Summary - ${pendingApprovals.length} Pending Approvals, ${(pendingDisbursements || []).length} Pending Disbursements`,
+            subject,
             html: emailHtml,
           }),
         });
@@ -270,6 +303,7 @@ serve(async (req) => {
         summary: {
           pendingApprovals: pendingApprovals.length,
           pendingDisbursements: (pendingDisbursements || []).length,
+          pendingRepaymentConfirmations: pendingRepaymentCount,
           criticalOverdue: (overdueLoans || []).length,
           delinquentAccounts: (delinquentAccounts || []).length,
         },

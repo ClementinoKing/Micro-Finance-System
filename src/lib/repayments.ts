@@ -84,6 +84,19 @@ export interface CreateRepaymentData {
   status?: 'pending' | 'confirmed' | 'reversed' | 'failed';
 }
 
+async function notifyRepaymentPendingConfirmation(repaymentId: string): Promise<void> {
+  try {
+    const { error } = await supabase.functions.invoke('notify-repayment-pending-confirmation', {
+      body: { repayment_id: repaymentId },
+    });
+    if (error) {
+      console.warn('Failed to send pending repayment notification:', error.message || error);
+    }
+  } catch (error) {
+    console.warn('Failed to invoke pending repayment notification:', error);
+  }
+}
+
 type QuickRecordRole = 'admin' | 'super_admin' | 'credit_officer' | 'head_of_credit' | null | undefined;
 
 function roundTo2(value: number): number {
@@ -374,6 +387,13 @@ export async function createRepayment(
       })
       .select()
       .single();
+
+    if (!error && data?.id) {
+      const createdStatus = data.status || repaymentData.status || 'pending';
+      if (createdStatus === 'pending') {
+        await notifyRepaymentPendingConfirmation(data.id);
+      }
+    }
 
     return { data, error };
   } catch (error) {

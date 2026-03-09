@@ -1,5 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
@@ -7,7 +9,7 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
-const APP_BASE_URL = (Deno.env.get('APP_BASE_URL') || 'https://app.platinumfinancelimited.com').replace(/\/$/, '');
+const APP_BASE_URL = APP_MAIN_DOMAIN;
 const OUTBOUND_COMMUNICATION_ENABLED =
   (Deno.env.get('OUTBOUND_COMMUNICATION_ENABLED') || 'true').toLowerCase() === 'true';
 
@@ -23,6 +25,26 @@ type NotifyPayload = {
 function formatCurrency(amount: number | null | undefined): string {
   if (typeof amount !== 'number' || Number.isNaN(amount)) return 'N/A';
   return `MWK ${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function normalizeText(value: string | null | undefined): string {
+  return String(value || '').trim();
+}
+
+function resolveBorrowerDisplayName(application: any, hasGroupMembers: boolean): string {
+  const groupName = normalizeText(application?.group_name);
+  if (groupName) return groupName;
+
+  const isGroup =
+    application?.product?.requires_group === true ||
+    String(application?.product?.type || '').toLowerCase() === 'group' ||
+    hasGroupMembers;
+  if (isGroup) return 'Unnamed Group';
+
+  const firstName = normalizeText(application?.client?.first_name);
+  const lastName = normalizeText(application?.client?.last_name);
+  const clientName = `${firstName} ${lastName}`.trim();
+  return clientName || 'N/A';
 }
 
 serve(async (req) => {
@@ -120,8 +142,9 @@ serve(async (req) => {
         monthly_payment,
         total_amount,
         status,
+        group_name,
         client:clients(first_name, last_name),
-        product:loan_products(name, type),
+        product:loan_products(name, type, requires_group),
         created_by_user:users!loan_applications_created_by_user_id_fkey(name)
       `)
       .eq('id', applicationId)
@@ -186,32 +209,48 @@ serve(async (req) => {
     }
 
     const actionsUrl = `${APP_BASE_URL}/actions`;
+    const { data: groupMembers, error: groupMembersError } = await supabase
+      .from('group_members')
+      .select('id')
+      .eq('application_id', applicationId)
+      .limit(1);
+
+    if (groupMembersError) {
+      console.warn('Failed to resolve group members for reviewed application email:', groupMembersError.message);
+    }
+
+    const hasGroupMembers = Boolean(groupMembers && groupMembers.length > 0);
     const reviewerName = requester.name || 'Reviewer';
     const creatorName = application.created_by_user?.name || 'Unknown';
-    const clientName = `${application.client?.first_name || ''} ${application.client?.last_name || ''}`.trim() || 'N/A';
+    const borrowerName = resolveBorrowerDisplayName(application, hasGroupMembers);
     const productName = application.product?.name || application.product?.type || 'N/A';
     const subject = `Application Reviewed - ${application.application_number}`;
-    const message = [
-      `Loan application ${application.application_number} has been marked as reviewed by ${reviewerName}.`,
-      `Created by: ${creatorName}`,
-      '',
-      'Loan summary:',
-      `- Client: ${clientName}`,
-      `- Product: ${productName}`,
-      `- Amount: ${formatCurrency(application.amount)}`,
-      `- Term: ${application.term ?? 'N/A'} months`,
-      `- Interest Rate: ${application.interest_rate ?? 'N/A'}%`,
-      `- Monthly Payment: ${formatCurrency(application.monthly_payment)}`,
-      `- Total Repayable: ${formatCurrency(application.total_amount)}`,
-      `- Status: ${application.status || 'N/A'}`,
-      '',
-      `Open Actions: ${actionsUrl}`,
-    ].join('\n');
 
     let sent = 0;
     const failed: Array<{ email: string; error: string }> = [];
 
     for (const recipient of validRecipients) {
+      const emailHtml = renderPlatinumEmailTemplate({
+        subject,
+        title: 'Application Reviewed',
+        bodyHtml: renderBodyFromLines([
+          `Dear ${recipient.name || 'Administrator'},`,
+          `Loan application ${application.application_number} has been marked as reviewed by ${reviewerName}.`,
+          `Created by: ${creatorName}`,
+          'Loan summary:',
+          `Client/Group: ${borrowerName}`,
+          `Product: ${productName}`,
+          `Amount: ${formatCurrency(application.amount)}`,
+          `Term: ${application.term ?? 'N/A'} months`,
+          `Interest Rate: ${application.interest_rate ?? 'N/A'}%`,
+          `Monthly Payment: ${formatCurrency(application.monthly_payment)}`,
+          `Total Repayable: ${formatCurrency(application.total_amount)}`,
+          `Status: ${application.status || 'N/A'}`,
+        ]),
+        primaryCtaUrl: actionsUrl,
+        primaryCtaText: 'Open Actions',
+      });
+
       const emailResponse = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -222,18 +261,7 @@ serve(async (req) => {
           from: `${FROM_NAME} <${FROM_EMAIL}>`,
           to: [recipient.email],
           subject,
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-              <h2 style="color: #1e40af;">Platinum Finance</h2>
-              <p>Dear ${recipient.name || 'Administrator'},</p>
-              <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0; white-space: pre-line;">
-                ${message}
-              </div>
-              <p style="margin-top: 16px;">
-                <a href="${actionsUrl}" style="display:inline-block;padding:10px 14px;background:#1e40af;color:#fff;text-decoration:none;border-radius:6px;">Open Actions</a>
-              </p>
-            </div>
-          `,
+          html: emailHtml,
         }),
       });
 

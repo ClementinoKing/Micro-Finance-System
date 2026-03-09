@@ -15,17 +15,17 @@ const DAILY_JOBS = [
   'daily-loan-evaluation',
   'daily-loan-reminders',
   'critical-overdue-alert',
-  'pending-approvals-reminder',
   'daily-admin-summary',
 ] as const;
 
 const WEEKLY_JOB = 'weekly-portfolio-report' as const;
+const MONTHLY_JOB = 'monthly-admin-report' as const;
 const OUTBOUND_JOBS = new Set<string>([
   'daily-loan-reminders',
   'critical-overdue-alert',
-  'pending-approvals-reminder',
   'daily-admin-summary',
   'weekly-portfolio-report',
+  'monthly-admin-report',
 ]);
 
 type JobStatus = 'running' | 'success' | 'failed' | 'skipped';
@@ -102,6 +102,11 @@ function ensureStagingEnvironment() {
 function isMonday(dateIso: string): boolean {
   const date = new Date(`${dateIso}T00:00:00Z`);
   return date.getUTCDay() === 1;
+}
+
+function isFirstDayOfMonth(dateIso: string): boolean {
+  const date = new Date(`${dateIso}T00:00:00Z`);
+  return date.getUTCDate() === 1;
 }
 
 async function upsertSetting(
@@ -266,7 +271,11 @@ serve(async (req) => {
         }
 
         const simDate = String(advancedDate);
-        const jobsForDay = [...DAILY_JOBS, ...(isMonday(simDate) ? [WEEKLY_JOB] : [])];
+        const jobsForDay = [
+          ...DAILY_JOBS,
+          ...(isMonday(simDate) ? [WEEKLY_JOB] : []),
+          ...(isFirstDayOfMonth(simDate) ? [MONTHLY_JOB] : []),
+        ];
         const jobResults: Array<Record<string, unknown>> = [];
 
         for (const jobName of jobsForDay) {

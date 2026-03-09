@@ -309,7 +309,7 @@ export async function createClient(clientData: CreateClientData): Promise<{ data
       .insert({
         ...clientData,
         created_by_user_id: user.id,
-        nationality: clientData.nationality || 'Malawian',
+        nationality: clientData.nationality || 'Malawi',
         preferred_contact_method: clientData.preferred_contact_method || 'email',
         dependents: clientData.dependents ?? 0,
       })

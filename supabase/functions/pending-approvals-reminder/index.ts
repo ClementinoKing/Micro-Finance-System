@@ -7,11 +7,13 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
 const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
-const BASE_URL = Deno.env.get('BASE_URL') || 'https://app.platinumfinancelimited.com';
+const BASE_URL = APP_MAIN_DOMAIN;
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
 serve(async (req) => {
@@ -125,15 +127,19 @@ serve(async (req) => {
 
     // Send email to each admin
     for (const admin of admins) {
-      const emailHtml = buildPendingApprovalsEmailHtml({
-        todayDate: today,
-        adminName: admin.name,
-        pendingApprovals: {
-          count: pendingApprovals.length,
-          amount: totalAmount,
-          items: pendingApprovals.slice(0, 20),
-        },
-        applicationsUrl: `${BASE_URL}/applications`,
+      const subject = `Pending Approvals Reminder - ${pendingApprovals.length} Applications Need Loan Creation`;
+      const applicationsUrl = `${BASE_URL}/applications`;
+      const emailHtml = renderPlatinumEmailTemplate({
+        subject,
+        title: 'Pending Approvals Reminder',
+        bodyHtml: renderBodyFromLines([
+          `Dear ${admin.name || 'Admin'},`,
+          `You have ${pendingApprovals.length} approved applications that still need loan creation.`,
+          `Total amount pending: MWK ${totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          `Business date: ${today}`,
+        ]),
+        primaryCtaUrl: applicationsUrl,
+        primaryCtaText: 'Open Applications',
       });
 
       if (!RESEND_API_KEY) {
@@ -151,7 +157,7 @@ serve(async (req) => {
           body: JSON.stringify({
             from: `${FROM_NAME} <${FROM_EMAIL}>`,
             to: [admin.email],
-            subject: `Pending Approvals Reminder - ${pendingApprovals.length} Applications Need Loan Creation`,
+            subject,
             html: emailHtml,
           }),
         });

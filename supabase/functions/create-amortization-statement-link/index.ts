@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { requireAuthenticatedUser } from '../_shared/auth.ts';
+import { appUrl } from '../_shared/appDomain.ts';
 import {
   baseHeaders,
   createServiceClient,
@@ -77,9 +78,7 @@ serve(async (req) => {
       return jsonResponse({ error: createError?.message || 'Failed to create statement link' }, 500, baseHeaders());
     }
 
-    const publicAppUrl = 'https://app.platinumfinancelimited.com';
-
-    const statementUrl = `${publicAppUrl.replace(/\/$/, '')}/statement?token=${encodeURIComponent(token)}`;
+    const statementUrl = `${appUrl('/statement')}?token=${encodeURIComponent(token)}`;
 
     return jsonResponse(
       {

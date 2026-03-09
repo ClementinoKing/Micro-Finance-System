@@ -10,6 +10,7 @@ import {
   type StatementData,
   type StatementScheduleRow,
 } from '../_shared/amortizationStatements.ts';
+import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
 
 const PAGE_WIDTH = 595;
 const PAGE_HEIGHT = 842;
@@ -47,14 +48,14 @@ function drawTextRight(page: PDFPage, text: string, xRight: number, y: number, f
 
 async function tryLoadLogo(pdfDoc: PDFDocument): Promise<PDFImage | null> {
   const configured = Deno.env.get('LOGO_URL')?.trim();
-  const publicAppUrl = (Deno.env.get('PUBLIC_APP_URL') || Deno.env.get('BASE_URL') || '').replace(/\/$/, '');
+  const publicAppUrl = APP_MAIN_DOMAIN;
 
   const candidates = [
     configured,
     publicAppUrl ? `${publicAppUrl}/svg/Platinum_favicon.svg` : '',
     publicAppUrl ? `${publicAppUrl}/svg/Platinum_favicon.png` : '',
     publicAppUrl ? `${publicAppUrl}/img/Platinum%20Finance%20LTD%20Logo.png` : '',
-    'https://platinumfinancelimited.com/img/Platinum%20Finance%20LTD%20Logo.png',
+    `${APP_MAIN_DOMAIN}/img/Platinum%20Finance%20LTD%20Logo.png`,
   ].filter(Boolean) as string[];
 
   for (const url of candidates) {

@@ -29,6 +29,7 @@ import { ConfirmModal } from '@/components/ConfirmModal';
 import { AssignReviewerModal } from '@/components/AssignReviewerModal';
 import { approveApplication, rejectApplication, reviewApplication } from '@/lib/loanApplications';
 import { confirmRepayment } from '@/lib/repayments';
+import { getApplicationDisplayName, getLoanDisplayName } from '@/lib/displayNames';
 
 type QueueError = {
   message: string;
@@ -149,7 +150,7 @@ export default function Actions() {
         includesQuery(
           searchQuery,
           item.application.application_number,
-          `${item.application.client?.first_name || ''} ${item.application.client?.last_name || ''}`,
+          getApplicationDisplayName(item.application),
           item.application.product?.name
         )
       ),
@@ -162,7 +163,7 @@ export default function Actions() {
         includesQuery(
           searchQuery,
           item.application.application_number,
-          `${item.application.client?.first_name || ''} ${item.application.client?.last_name || ''}`,
+          getApplicationDisplayName(item.application),
           item.application.product?.name
         )
       ),
@@ -176,7 +177,7 @@ export default function Actions() {
           searchQuery,
           item.repayment.repayment_number,
           item.repayment.loan?.loan_number,
-          `${item.repayment.loan?.client?.first_name || ''} ${item.repayment.loan?.client?.last_name || ''}`
+          getLoanDisplayName(item.repayment.loan)
         )
       ),
     [pendingRepayments, searchQuery]
@@ -188,7 +189,7 @@ export default function Actions() {
         includesQuery(
           searchQuery,
           item.loan.loan_number,
-          `${item.loan.client?.first_name || ''} ${item.loan.client?.last_name || ''}`,
+          getLoanDisplayName(item.loan),
           item.loan.product?.name
         )
       ),
@@ -396,7 +397,7 @@ export default function Actions() {
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Client</p>
-                      <p className="text-[15px] font-medium leading-tight">{`${item.application.client?.first_name || ''} ${item.application.client?.last_name || ''}`.trim() || 'N/A'}</p>
+                      <p className="text-[15px] font-medium leading-tight">{getApplicationDisplayName(item.application)}</p>
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Product</p>
@@ -454,7 +455,7 @@ export default function Actions() {
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Client</p>
-                      <p className="text-[15px] font-medium leading-tight">{`${item.application.client?.first_name || ''} ${item.application.client?.last_name || ''}`.trim() || 'N/A'}</p>
+                      <p className="text-[15px] font-medium leading-tight">{getApplicationDisplayName(item.application)}</p>
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Product</p>
@@ -521,7 +522,7 @@ export default function Actions() {
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Client</p>
-                      <p className="text-[15px] font-medium leading-tight">{`${item.repayment.loan?.client?.first_name || ''} ${item.repayment.loan?.client?.last_name || ''}`.trim() || 'N/A'}</p>
+                      <p className="text-[15px] font-medium leading-tight">{getLoanDisplayName(item.repayment.loan)}</p>
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Amount</p>
@@ -580,7 +581,7 @@ export default function Actions() {
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Client</p>
-                      <p className="text-[15px] font-medium leading-tight">{`${item.loan.client?.first_name || ''} ${item.loan.client?.last_name || ''}`.trim() || 'N/A'}</p>
+                      <p className="text-[15px] font-medium leading-tight">{getLoanDisplayName(item.loan)}</p>
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Product</p>

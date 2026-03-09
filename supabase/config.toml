@@ -31,7 +31,7 @@ file_size_limit = "50MiB"
 
 [auth]
 enabled = true
-site_url = "https://app.platinumfinancelimited.com"
+site_url = "https://app.platinumfinancelimited.com/"
 additional_redirect_urls = ["https://app.platinumfinancelimited.com/reset-password"]
 jwt_expiry = 3600
 enable_signup = true
@@ -48,6 +48,18 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.daily-loan-evaluation]
+verify_jwt = false
+
+[functions.daily-admin-summary]
+verify_jwt = false
+
+[functions.weekly-portfolio-report]
+verify_jwt = false
+
+[functions.monthly-admin-report]
+verify_jwt = false
+
+[functions.critical-overdue-alert]
 verify_jwt = false
 
 [functions.r2-public-upload-by-link]

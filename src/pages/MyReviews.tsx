@@ -28,6 +28,7 @@ import {
   fetchMyReviewApplications,
   type LoanApplicationWithRelations,
 } from '@/lib/loanApplications';
+import { getApplicationDisplayName } from '@/lib/displayNames';
 import { PageLoader } from '@/components/ui/PageLoader';
 import { TablePagination } from '@/components/ui/TablePagination';
 import { useAuth } from '@/contexts/AuthContext';
@@ -135,7 +136,7 @@ function getAssignmentStatusLabel(status: LoanApplicationWithRelations['review_a
 }
 
 function getClientDisplayName(app: LoanApplicationWithRelations): string {
-  return `${app.client.first_name} ${app.client.last_name}`;
+  return getApplicationDisplayName(app);
 }
 
 export default function MyReviews() {
@@ -236,7 +237,7 @@ export default function MyReviews() {
           <div className="flex flex-col md:flex-row gap-4">
             <div className="flex-1">
               <Input
-                placeholder="Search by application number, client name, email, or phone..."
+                placeholder="Search by application number, group name, client name, email, or phone..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full"

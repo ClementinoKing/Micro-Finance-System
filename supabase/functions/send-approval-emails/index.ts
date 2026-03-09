@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { renderBodyFromLines, renderPlatinumEmailTemplate } from "../_shared/emailTemplate.ts";
 
 type QueueRow = {
   id: string;
@@ -87,7 +88,12 @@ Deno.serve(async (req) => {
             from: EMAIL_FROM,
             to: [row.recipient_email],
             subject: row.subject,
-            text: row.body
+            text: row.body,
+            html: renderPlatinumEmailTemplate({
+              subject: row.subject,
+              title: row.subject,
+              bodyHtml: renderBodyFromLines([row.body]),
+            }),
           })
         });
 

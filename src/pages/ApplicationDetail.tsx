@@ -517,13 +517,7 @@ export default function ApplicationDetail() {
     if (!application) return;
 
     if (!isGeneratedSignatureDocument(document)) {
-      const sourceUrl = await getDocumentUrl(document.file_path);
-      if (!sourceUrl) {
-        toast.error('Failed to open document');
-        return;
-      }
-
-      window.open(sourceUrl, '_blank', 'noopener,noreferrer');
+      navigate(`/documents/view/${document.id}`);
       return;
     }
 

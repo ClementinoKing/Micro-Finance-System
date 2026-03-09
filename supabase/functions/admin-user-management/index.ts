@@ -7,6 +7,7 @@ interface CreateUserPayload {
   email: string;
   password: string;
   role_id: string;
+  role_ids?: string[];
   status: 'active' | 'inactive' | 'suspended';
 }
 
@@ -14,6 +15,7 @@ interface UpdateUserPayload {
   id: string;
   name?: string;
   role_id?: string;
+  role_ids?: string[];
   status?: 'active' | 'inactive' | 'suspended';
 }
 
@@ -21,11 +23,95 @@ interface DeleteUserPayload {
   id: string;
 }
 
+type AppRole = 'admin' | 'credit_officer' | 'head_of_credit' | 'super_admin';
+type LoanType = 'civil' | 'business' | 'contract' | 'private_employee' | 'group';
+
+interface RoleRecord {
+  id: string;
+  app_role: AppRole;
+  loan_type: LoanType | null;
+  loan_types?: LoanType[] | null;
+  status: 'active' | 'inactive';
+}
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
+}
+
+function normalizeRoleIds(roleId: string | undefined, roleIds?: string[]) {
+  return Array.from(
+    new Set(
+      (roleIds && roleIds.length > 0 ? roleIds : [roleId]).filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      ),
+    ),
+  );
+}
+
+function resolveRoleAttributes(role: RoleRecord) {
+  const resolvedRole: AppRole =
+    role.app_role === 'credit_officer'
+      ? 'credit_officer'
+      : role.app_role === 'head_of_credit'
+        ? 'head_of_credit'
+        : role.app_role === 'super_admin'
+          ? 'super_admin'
+          : 'admin';
+
+  const resolvedLoanType =
+    resolvedRole === 'credit_officer'
+      ? role.loan_types?.[0] || role.loan_type || null
+      : null;
+
+  return {
+    resolvedRole,
+    resolvedLoanType,
+  };
+}
+
+async function upsertUserRoles(adminClient: ReturnType<typeof createClient>, userId: string, roleIds: string[]) {
+  const uniqueRoleIds = Array.from(new Set(roleIds.filter(Boolean)));
+  const { error: deleteError } = await adminClient.from('user_roles').delete().eq('user_id', userId);
+  if (deleteError) return deleteError;
+
+  if (uniqueRoleIds.length === 0) return null;
+
+  const rows = uniqueRoleIds.map((roleId) => ({ user_id: userId, role_id: roleId }));
+  const { error: insertError } = await adminClient.from('user_roles').insert(rows);
+  return insertError;
+}
+
+async function syncAuthUserState(
+  adminClient: ReturnType<typeof createClient>,
+  userId: string,
+  attributes: {
+    name?: string;
+    email?: string;
+    role: AppRole;
+    creditOfficerLoanType: LoanType | null;
+    status: 'active' | 'inactive' | 'suspended';
+  },
+) {
+  const updatePayload: Record<string, unknown> = {
+    user_metadata: {
+      name: attributes.name,
+      role: attributes.role,
+      credit_officer_loan_type: attributes.creditOfficerLoanType,
+      status: attributes.status,
+    },
+    ban_duration: attributes.status === 'active' ? 'none' : '876000h',
+  };
+
+  if (attributes.email) {
+    updatePayload.email = attributes.email;
+  }
+
+  const { error } = await adminClient.auth.admin.updateUserById(userId, updatePayload);
+
+  return error;
 }
 
 serve(async (req) => {
@@ -88,7 +174,7 @@ serve(async (req) => {
       return jsonResponse({ data });
     }
 
-    if (requester.role !== 'admin' || requester.status !== 'active') {
+    if (!['admin', 'super_admin'].includes(requester.role) || requester.status !== 'active') {
       return jsonResponse({ error: 'Admin privileges required' }, 403);
     }
 
@@ -98,9 +184,14 @@ serve(async (req) => {
         return jsonResponse({ error: 'Missing required user fields' }, 400);
       }
 
+      const selectedRoleIds = normalizeRoleIds(payload.role_id, payload.role_ids);
+      if (selectedRoleIds.length === 0) {
+        return jsonResponse({ error: 'At least one role is required' }, 400);
+      }
+
       const { data: selectedRole, error: selectedRoleError } = await adminClient
         .from('roles')
-        .select('id, app_role, loan_type, status')
+        .select('id, app_role, loan_type, loan_types, status')
         .eq('id', payload.role_id)
         .is('deleted_at', null)
         .single();
@@ -109,10 +200,19 @@ serve(async (req) => {
         return jsonResponse({ error: 'Invalid role selected' }, 400);
       }
 
+      const { resolvedRole, resolvedLoanType } = resolveRoleAttributes(selectedRole as RoleRecord);
+
       const { data: authUserData, error: createAuthError } = await adminClient.auth.admin.createUser({
         email: payload.email,
         password: payload.password,
         email_confirm: true,
+        user_metadata: {
+          name: payload.name,
+          role: resolvedRole,
+          credit_officer_loan_type: resolvedLoanType,
+          status: payload.status,
+        },
+        ban_duration: payload.status === 'active' ? 'none' : '876000h',
       });
 
       if (createAuthError || !authUserData.user) {
@@ -126,11 +226,8 @@ serve(async (req) => {
           name: payload.name,
           email: payload.email,
           role_id: payload.role_id,
-          role: selectedRole.app_role === 'credit_officer' ? 'credit_officer' : 'admin',
-          credit_officer_loan_type:
-            selectedRole.app_role === 'credit_officer'
-              ? selectedRole.loan_type || null
-              : null,
+          role: resolvedRole,
+          credit_officer_loan_type: resolvedLoanType,
           status: payload.status,
         })
         .select()
@@ -139,6 +236,24 @@ serve(async (req) => {
       if (error) {
         await adminClient.auth.admin.deleteUser(authUserData.user.id);
         return jsonResponse({ error: error.message }, 400);
+      }
+
+      const rolesError = await upsertUserRoles(adminClient, authUserData.user.id, selectedRoleIds);
+      if (rolesError) {
+        await adminClient.auth.admin.deleteUser(authUserData.user.id);
+        return jsonResponse({ error: rolesError.message }, 400);
+      }
+
+      const authSyncError = await syncAuthUserState(adminClient, authUserData.user.id, {
+        name: payload.name,
+        email: payload.email,
+        role: resolvedRole,
+        creditOfficerLoanType: resolvedLoanType,
+        status: payload.status,
+      });
+
+      if (authSyncError) {
+        return jsonResponse({ error: authSyncError.message }, 400);
       }
 
       return jsonResponse({ data });
@@ -150,15 +265,31 @@ serve(async (req) => {
         return jsonResponse({ error: 'User id is required' }, 400);
       }
 
-      let resolvedRoleId: string | undefined;
-      let resolvedRole: 'admin' | 'credit_officer' | undefined;
-      let resolvedLoanType: 'civil' | 'business' | 'contract' | 'private_employee' | 'group' | null | undefined;
+      const { data: existingUser, error: existingUserError } = await adminClient
+        .from('users')
+        .select('id, name, email, role_id, role, credit_officer_loan_type, status')
+        .eq('id', payload.id)
+        .is('deleted_at', null)
+        .single();
 
-      if (payload.role_id) {
+      if (existingUserError || !existingUser) {
+        return jsonResponse({ error: 'User not found' }, 404);
+      }
+
+      const selectedRoleIds = normalizeRoleIds(payload.role_id ?? existingUser.role_id, payload.role_ids);
+      if (selectedRoleIds.length === 0) {
+        return jsonResponse({ error: 'At least one role is required' }, 400);
+      }
+
+      let resolvedRoleId = payload.role_id ?? existingUser.role_id ?? undefined;
+      let resolvedRole = existingUser.role as AppRole;
+      let resolvedLoanType = existingUser.credit_officer_loan_type as LoanType | null;
+
+      if (resolvedRoleId) {
         const { data: selectedRole, error: selectedRoleError } = await adminClient
           .from('roles')
-          .select('id, app_role, loan_type, status')
-          .eq('id', payload.role_id)
+          .select('id, app_role, loan_type, loan_types, status')
+          .eq('id', resolvedRoleId)
           .is('deleted_at', null)
           .single();
 
@@ -167,21 +298,19 @@ serve(async (req) => {
         }
 
         resolvedRoleId = selectedRole.id;
-        resolvedRole = selectedRole.app_role === 'credit_officer' ? 'credit_officer' : 'admin';
-        resolvedLoanType =
-          selectedRole.app_role === 'credit_officer'
-            ? selectedRole.loan_type || null
-            : null;
+        const resolved = resolveRoleAttributes(selectedRole as RoleRecord);
+        resolvedRole = resolved.resolvedRole;
+        resolvedLoanType = resolved.resolvedLoanType;
       }
 
       const { data, error } = await adminClient
         .from('users')
         .update({
-          name: payload.name,
+          name: payload.name ?? existingUser.name,
           role_id: resolvedRoleId,
           role: resolvedRole,
           credit_officer_loan_type: resolvedLoanType,
-          status: payload.status,
+          status: payload.status ?? existingUser.status,
           updated_at: new Date().toISOString(),
         })
         .eq('id', payload.id)
@@ -190,6 +319,20 @@ serve(async (req) => {
         .single();
 
       if (error) return jsonResponse({ error: error.message }, 400);
+
+      const rolesError = await upsertUserRoles(adminClient, payload.id, selectedRoleIds);
+      if (rolesError) return jsonResponse({ error: rolesError.message }, 400);
+
+      const authSyncError = await syncAuthUserState(adminClient, payload.id, {
+        name: (payload.name ?? existingUser.name) as string,
+        email: existingUser.email as string,
+        role: resolvedRole,
+        creditOfficerLoanType: resolvedLoanType,
+        status: (payload.status ?? existingUser.status) as 'active' | 'inactive' | 'suspended',
+      });
+
+      if (authSyncError) return jsonResponse({ error: authSyncError.message }, 400);
+
       return jsonResponse({ data });
     }
 
@@ -209,6 +352,15 @@ serve(async (req) => {
         .is('deleted_at', null);
 
       if (error) return jsonResponse({ error: error.message }, 400);
+
+      const { error: authSyncError } = await adminClient.auth.admin.updateUserById(payload.id, {
+        ban_duration: '876000h',
+        user_metadata: {
+          status: 'inactive',
+        },
+      });
+
+      if (authSyncError) return jsonResponse({ error: authSyncError.message }, 400);
       return jsonResponse({ success: true });
     }
 
