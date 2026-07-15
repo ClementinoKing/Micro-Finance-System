@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import writeExcelFile, { type SheetData } from 'write-excel-file/browser';
 import { exportToCSV } from './utils';
 
 export interface ReportData {
@@ -60,6 +60,49 @@ function setFillColor(doc: jsPDF, color: readonly [number, number, number]): voi
 
 function setDrawColor(doc: jsPDF, color: readonly [number, number, number]): void {
   doc.setDrawColor(color[0], color[1], color[2]);
+}
+
+type ExcelCellValue = string | number | boolean | Date | null;
+
+function toExcelCellValue(value: unknown): ExcelCellValue {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return value;
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return String(value);
+}
+
+function toExcelSheetData(headers: unknown[], rows: unknown[][]): SheetData {
+  return [
+    headers.map(toExcelCellValue),
+    ...rows.map((row) => row.map(toExcelCellValue)),
+  ];
+}
+
+function getExcelColumnWidths(headers: unknown[], rows: unknown[][]): Array<{ width: number }> {
+  return headers.map((header, columnIndex) => {
+    const maxLength = Math.max(
+      String(toExcelCellValue(header) ?? '').length,
+      ...rows.map((row) => String(toExcelCellValue(row[columnIndex]) ?? '').length)
+    );
+
+    return { width: Math.min(Math.max(maxLength + 2, 10), 50) };
+  });
+}
+
+function getUniqueSheetName(title: string, usedNames: Set<string>): string {
+  const baseName = (title || 'Data').substring(0, 31).replace(/[\\/?*[\]]/g, '_') || 'Data';
+  let sheetName = baseName;
+  let suffix = 2;
+
+  while (usedNames.has(sheetName)) {
+    const suffixText = ` (${suffix})`;
+    sheetName = `${baseName.substring(0, 31 - suffixText.length)}${suffixText}`;
+    suffix += 1;
+  }
+
+  usedNames.add(sheetName);
+  return sheetName;
 }
 
 async function loadImageAsPngDataUrl(url: string): Promise<{
@@ -319,8 +362,9 @@ export async function generatePDF(reportData: ReportData, filename: string): Pro
 /**
  * Generate Excel report
  */
-export function generateExcel(reportData: ReportData, filename: string): void {
-  const workbook = XLSX.utils.book_new();
+export async function generateExcel(reportData: ReportData, filename: string): Promise<void> {
+  const sheets: Array<{ data: SheetData; sheet: string; columns: Array<{ width: number }> }> = [];
+  const usedSheetNames = new Set<string>();
 
   // Summary sheet
   if (reportData.summary && Object.keys(reportData.summary).length > 0) {
@@ -331,44 +375,42 @@ export function generateExcel(reportData: ReportData, filename: string): void {
         typeof value === 'number' ? value : String(value),
       ]),
     ];
-    const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);
-    XLSX.utils.book_append_sheet(workbook, summarySheet, 'Summary');
+    sheets.push({
+      data: toExcelSheetData(summaryData[0], summaryData.slice(1)),
+      sheet: getUniqueSheetName('Summary', usedSheetNames),
+      columns: getExcelColumnWidths(summaryData[0], summaryData.slice(1)),
+    });
   }
 
   // Data tables as separate sheets
   if (reportData.tables && reportData.tables.length > 0) {
     reportData.tables.forEach((table) => {
-      const sheetData = [table.headers, ...table.rows];
-      const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
-      
-      // Auto-size columns
-      const colWidths = table.headers.map((_, colIndex) => {
-        const maxLength = Math.max(
-          table.headers[colIndex].length,
-          ...table.rows.map((row) => {
-            const cell = row[colIndex];
-            return cell ? String(cell).length : 0;
-          })
-        );
-        return { wch: Math.min(Math.max(maxLength + 2, 10), 50) };
+      sheets.push({
+        data: toExcelSheetData(table.headers, table.rows),
+        sheet: getUniqueSheetName(table.title, usedSheetNames),
+        columns: getExcelColumnWidths(table.headers, table.rows),
       });
-      worksheet['!cols'] = colWidths;
-
-      // Use sanitized sheet name (Excel has restrictions)
-      const sheetName = table.title.substring(0, 31).replace(/[\\/?*\[\]]/g, '_');
-      XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
     });
   } else if (reportData.data && reportData.data.length > 0) {
     // If no tables but raw data, create a data sheet
     const headers = Object.keys(reportData.data[0]);
     const rows = reportData.data.map((row) => headers.map((h) => row[h]));
-    const sheetData = [headers, ...rows];
-    const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Data');
+    sheets.push({
+      data: toExcelSheetData(headers, rows),
+      sheet: getUniqueSheetName('Data', usedSheetNames),
+      columns: getExcelColumnWidths(headers, rows),
+    });
   }
 
-  // Save Excel file
-  XLSX.writeFile(workbook, filename);
+  if (sheets.length === 0) {
+    sheets.push({
+      data: [['No data available']],
+      sheet: getUniqueSheetName('Data', usedSheetNames),
+      columns: [{ width: 20 }],
+    });
+  }
+
+  await writeExcelFile(sheets).toFile(filename);
 }
 
 /**
@@ -438,8 +480,7 @@ export function generateReport(
     case 'pdf':
       return generatePDF(reportData, finalFilename);
     case 'excel':
-      generateExcel(reportData, finalFilename);
-      return Promise.resolve();
+      return generateExcel(reportData, finalFilename);
     case 'csv':
       generateCSV(reportData, finalFilename);
       return Promise.resolve();

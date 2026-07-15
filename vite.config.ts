@@ -21,7 +21,7 @@ export default defineConfig({
   },
   optimizeDeps: {
     force: true,
-    include: ['@supabase/supabase-js', 'jspdf', 'jspdf-autotable', 'xlsx'],
+    include: ['@supabase/supabase-js', 'jspdf', 'jspdf-autotable'],
   },
   build: {
     rollupOptions: {
@@ -42,7 +42,7 @@ export default defineConfig({
           if (id.includes('jspdf') || id.includes('pdf-lib')) {
             return 'pdf-vendor';
           }
-          if (id.includes('xlsx')) {
+          if (id.includes('write-excel-file')) {
             return 'excel-vendor';
           }
           if (
