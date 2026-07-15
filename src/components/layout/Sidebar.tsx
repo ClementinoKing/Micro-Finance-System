@@ -36,7 +36,6 @@ import {
   X,
   History,
   ClipboardCheck,
-  FlaskConical,
   Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -72,7 +71,6 @@ const navItems: NavItem[] = [
   { label: 'Audit Log', path: '/audit-log', icon: History, group: 'finance' },
   { label: 'Users', path: '/admin', icon: UsersRound, group: 'admin' },
   { label: 'Roles', path: '/roles', icon: ShieldCheck, group: 'admin' },
-  { label: 'Simulation Clock', path: '/simulation-clock', icon: FlaskConical, group: 'admin' },
   { label: 'Settings', path: '/settings', icon: Settings, group: 'top' },
   { label: 'Help', path: '/help', icon: HelpCircle, group: 'top' },
 ];
@@ -110,13 +108,9 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
   const accessibleNavItems = useMemo(() => {
     const userRole = userProfile?.role;
     const accessibleRoutes = getAccessibleNavItems(userRole);
-    const appEnv = (import.meta.env.VITE_APP_ENV || '').toLowerCase();
-    const isStaging = appEnv === 'staging';
-    const canSeeSimulationClock = isStaging && userRole === 'super_admin';
 
     return navItems.filter((item) => {
       if (!accessibleRoutes.includes(item.path)) return false;
-      if (item.path === '/simulation-clock' && !canSeeSimulationClock) return false;
       return true;
     });
   }, [userProfile?.role]);
@@ -284,14 +278,14 @@ export function Sidebar({ isCollapsed, onToggle, onClose, isMobile = false }: Si
         <div className={cn('flex items-center gap-3 min-w-0', !shouldShowText && 'w-full justify-center')}>
           <div className="flex h-9 w-9 items-center justify-center rounded-xl">
             <img
-              src="/svg/Platinum_favicon.svg"
-              alt="Platinum Finance LTD"
+              src="/svg/micro-finance-system-favicon.svg"
+              alt="Micro-Finance System"
               className="h-9 w-9 rounded-xl"
             />
           </div>
           {shouldShowText && (
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold tracking-wide">Platinum Finance LTD</h1>
+              <h1 className="truncate text-sm font-semibold tracking-wide">Micro-Finance System</h1>
               <p className="truncate text-[11px] uppercase text-primary-foreground/65">{roleLabel}</p>
             </div>
           )}

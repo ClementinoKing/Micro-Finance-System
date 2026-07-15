@@ -26,10 +26,6 @@ export function canAccessRoute(userRole: UserRole | null | undefined, route: str
     return userRole === 'head_of_credit';
   }
 
-  if (route === '/simulation-clock') {
-    return userRole === 'super_admin';
-  }
-
   // Admin-only routes
   const adminOnlyRoutes = ['/admin', '/roles', '/audit-log', '/actions'];
   if (adminOnlyRoutes.includes(route)) {
@@ -76,10 +72,6 @@ export function getAccessibleNavItems(userRole: UserRole | null | undefined): st
       '/audit-log',
       '/help',
     ];
-
-    if (userRole === 'super_admin') {
-      items.push('/simulation-clock');
-    }
 
     return items;
   }

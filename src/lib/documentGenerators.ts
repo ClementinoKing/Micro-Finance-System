@@ -164,7 +164,7 @@ export async function generatePDF(reportData: ReportData, filename: string): Pro
   const iconY = 6;
   const iconSize = 12;
   try {
-    const icon = await loadImageAsPngDataUrl('/svg/Platinum_favicon.svg');
+    const icon = await loadImageAsPngDataUrl('/svg/micro-finance-system-favicon.svg');
     doc.addImage(icon.dataUrl, 'PNG', iconX, iconY, iconSize, iconSize);
     iconRendered = true;
   } catch {
@@ -174,7 +174,7 @@ export async function generatePDF(reportData: ReportData, filename: string): Pro
   const titleX = iconRendered ? iconX + iconSize + 4 : 14;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.text('Platinum Finance', titleX, 11);
+  doc.text('Micro-Finance System', titleX, 11);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.text('Operational Report', titleX, 17);
@@ -344,7 +344,7 @@ export async function generatePDF(reportData: ReportData, filename: string): Pro
     doc.setFontSize(8);
     setTextColor(doc, PDF_THEME.textMuted);
     doc.setFont('helvetica', 'normal');
-    doc.text('Platinum Finance Reports', 14, pageHeight - 9);
+    doc.text('Micro-Finance System Reports', 14, pageHeight - 9);
     doc.text(
       `Page ${i} of ${totalPages}`,
       pageWidth / 2,

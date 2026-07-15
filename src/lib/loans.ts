@@ -6,7 +6,7 @@ import { logLoanEvent } from './auditLogs';
 import { generateRepaymentSchedules } from './repaymentSchedules';
 import { createDisbursementJournal, postJournal } from './financialJournal';
 import { sendDelinquencyNotifications } from './collections';
-import { getBusinessDate, getBusinessDateObject } from './businessDate';
+import { getCurrentDate, getCurrentDateObject } from './currentDate';
 import {
   applyLoanTypeFilter,
   getPortfolioScopeContext,
@@ -257,8 +257,8 @@ export async function fetchLoan(
  * Generate a unique loan number (format: LOAN-YYYY-NNNN)
  */
 async function generateLoanNumber(): Promise<string> {
-  const businessDate = await getBusinessDateObject();
-  const year = businessDate.getFullYear();
+  const currentDate = getCurrentDateObject();
+  const year = currentDate.getUTCFullYear();
   const prefix = `LOAN-${year}-`;
 
   const { data, error } = await supabase
@@ -339,13 +339,6 @@ function getIssueDateRepaymentPolicy(
   };
 }
 
-function toDateOnly(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const normalized = String(value).trim();
-  if (!normalized) return null;
-  return normalized.includes('T') ? normalized.split('T')[0] : normalized;
-}
-
 function calculateContractualTotals(
   principal: number,
   interestRate: number,
@@ -391,7 +384,7 @@ export async function createLoanFromApplication(
   applicationId: string
 ): Promise<{ data: Loan | null; error: any }> {
   try {
-    const businessDate = await getBusinessDate();
+    const currentDate = getCurrentDate();
     const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
@@ -412,7 +405,6 @@ export async function createLoanFromApplication(
         total_interest,
         total_amount,
         created_at,
-        disbursement_date,
         approved_at,
         approved_by_user_id,
         notes,
@@ -489,7 +481,7 @@ export async function createLoanFromApplication(
     const configuredGracePeriodDays = product?.grace_period_days ?? 5;
 
     // 4. Calculate dates
-    const effectiveAnchorDate = toDateOnly(application.disbursement_date) || toDateOnly(application.created_at) || businessDate;
+    const effectiveAnchorDate = currentDate;
     const issuePolicy = getIssueDateRepaymentPolicy(
       effectiveAnchorDate,
       repaymentStartDelay,
@@ -538,7 +530,7 @@ export async function createLoanFromApplication(
       interest_method: interestMethod,
       repayment_start_delay: issuePolicy.repaymentStartDelay,
       application_date: effectiveAnchorDate,
-      approved_date: application.approved_at?.split('T')[0] || businessDate,
+      approved_date: currentDate,
       start_date: dates.startDate,
       maturity_date: dates.maturityDate,
       next_payment_date: dates.nextPaymentDate,
@@ -617,7 +609,7 @@ export async function disburseLoan(
   _processingFeePaidUpfront: boolean = true
 ): Promise<{ data: Loan | null; error: any }> {
   try {
-    const businessDate = await getBusinessDate();
+    const currentDate = getCurrentDate();
     const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
@@ -703,25 +695,7 @@ export async function disburseLoan(
       return { data: null, error: snapshotError };
     }
 
-    let applicationBackdatedDisbursement: string | null = null;
-    if (loanData.application_id) {
-      const { data: applicationRow, error: applicationError } = await supabase
-        .from('loan_applications')
-        .select('disbursement_date')
-        .eq('id', loanData.application_id)
-        .maybeSingle();
-
-      if (applicationError) {
-        return { data: null, error: { message: applicationError.message || 'Failed to read application disbursement date' } };
-      }
-
-      applicationBackdatedDisbursement = toDateOnly(applicationRow?.disbursement_date);
-      if (applicationBackdatedDisbursement && applicationBackdatedDisbursement > businessDate) {
-        return { data: null, error: { message: `Disbursement date cannot be in the future. Business date is ${businessDate}.` } };
-      }
-    }
-
-    const effectiveDisbursementDate = applicationBackdatedDisbursement || businessDate;
+    const effectiveDisbursementDate = currentDate;
 
     const disbursementPolicy = getIssueDateRepaymentPolicy(
       effectiveDisbursementDate,
@@ -729,9 +703,8 @@ export async function disburseLoan(
       Number(loanData.grace_period_days || 0)
     );
 
-    // Force schedule alignment when disbursement date changes schedule anchor
-    // or issuance policy must be enforced (issued after 25th => no grace + immediate first payment).
-    if (applicationBackdatedDisbursement || disbursementPolicy.immediateFirstPayment) {
+    // Enforce the ordinary issuance policy when a loan is issued late in the month.
+    if (disbursementPolicy.immediateFirstPayment) {
       const alignedDates = calculateLoanDates(
         effectiveDisbursementDate,
         Number(loanData.term_months || 0),
@@ -828,7 +801,7 @@ export async function disburseLoan(
     ) / 100;
     const finalMonthlyPayment = Math.round(Number(finalRows[0]?.total_amount || 0) * 100) / 100;
     const unpaidRows = finalRows.filter((row: any) => String(row.status || 'pending') !== 'paid');
-    const nextPaymentDate = unpaidRows.length > 0 ? String(unpaidRows[0].due_date) : (loanData.start_date || businessDate);
+    const nextPaymentDate = unpaidRows.length > 0 ? String(unpaidRows[0].due_date) : (loanData.start_date || currentDate);
     const maturityDate = String(finalRows[finalRows.length - 1]?.due_date || nextPaymentDate);
     const gracePeriodDays = disbursementPolicy.gracePeriodDays;
     const gracePeriodEndObj = new Date(`${maturityDate}T00:00:00`);
@@ -910,17 +883,10 @@ export async function disburseLoan(
       .single();
 
     if (!error && data) {
-      const isBackdated = effectiveDisbursementDate < businessDate;
-      const oldValue = isBackdated ? { disbursement_date: businessDate } : null;
       const newValue = {
         disbursement_date: effectiveDisbursementDate,
-        is_backdated: isBackdated,
-        business_date: businessDate,
       };
-      const description = isBackdated
-        ? `Loan disbursed with backdated effective date ${effectiveDisbursementDate} (business date ${businessDate})`
-        : `Loan disbursed on ${effectiveDisbursementDate}`;
-      await logLoanEvent(loanId, 'disbursement', description, oldValue, newValue, user.id);
+      await logLoanEvent(loanId, 'disbursement', `Loan disbursed on ${effectiveDisbursementDate}`, null, newValue, user.id);
     }
 
     return { data, error };
@@ -982,7 +948,7 @@ export async function regenerateLoanRepaymentSchedule(
       return { error: deleteError };
     }
 
-    const startDate = loanData.start_date || (await getBusinessDate());
+    const startDate = loanData.start_date || getCurrentDate();
     const { error: generateError } = await generateRepaymentSchedules(
       loanId,
       Number(loanData.principal_amount || 0),
@@ -1033,7 +999,7 @@ export async function markLoanDefaulted(
  */
 export async function updateDelinquencyStatus(): Promise<{ error: any }> {
   try {
-    const today = await getBusinessDate();
+    const today = getCurrentDate();
 
     // 1. Find overdue repayment schedules
     const { data: overdueSchedules, error: scheduleError } = await supabase
@@ -1104,7 +1070,7 @@ export async function createExtensionRequest(
   reason: string
 ): Promise<{ data: any | null; error: any }> {
   try {
-    const businessDate = await getBusinessDate();
+    const currentDate = getCurrentDate();
     const { data: loan } = await supabase
       .from('loans')
       .select('term_months')
@@ -1123,7 +1089,7 @@ export async function createExtensionRequest(
         new_term: newTerm,
         reason,
         status: 'pending',
-        requested_date: businessDate,
+        requested_date: currentDate,
       })
       .select()
       .single();
@@ -1142,7 +1108,7 @@ export async function approveExtension(
   extensionRequestId: string
 ): Promise<{ data: Loan | null; error: any }> {
   try {
-    const businessDate = await getBusinessDate();
+    const currentDate = getCurrentDate();
     const { user, error: userError } = await getCurrentUserNetworkAware();
     if (userError || !user) {
       return { data: null, error: { message: 'User not authenticated' } };
@@ -1165,7 +1131,7 @@ export async function approveExtension(
       .from('loan_extension_requests')
       .update({
         status: 'approved',
-        approved_date: businessDate,
+        approved_date: currentDate,
         approved_by_user_id: user.id,
         updated_at: new Date().toISOString(),
       })
@@ -1196,7 +1162,7 @@ export async function approveExtension(
       loan.outstanding_principal,
       remainingPayments,
       loan.interest_rate,
-      loan.next_payment_date || businessDate,
+      loan.next_payment_date || currentDate,
       loan.interest_method,
       {
         paymentNumberOffset: Number(loan.payments_made || 0),

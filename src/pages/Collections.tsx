@@ -53,7 +53,7 @@ import {
   markCollectionCaseResolved,
   recordCollectionReminderSent,
 } from '@/lib/collections';
-import { getBusinessDateObject } from '@/lib/businessDate';
+import { getCurrentDateObject } from '@/lib/currentDate';
 import { RepaymentScheduleModal } from '@/components/RepaymentScheduleModal';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TablePagination } from '@/components/ui/TablePagination';
@@ -246,16 +246,16 @@ export default function Collections() {
     setError(null);
     let deferLoadingComplete = false;
     try {
-      const currentBusinessDate = await getBusinessDateObject({ forceRefresh: true });
-      setBusinessToday(currentBusinessDate);
+      const currentDate = getCurrentDateObject();
+      setBusinessToday(currentDate);
 
       // Keep selected month aligned with simulation month while user stays on default selection.
       const realNow = new Date();
       const realCurrentMonth = `${realNow.getFullYear()}-${String(realNow.getMonth() + 1).padStart(2, '0')}`;
-      const simulationCurrentMonth = `${currentBusinessDate.getFullYear()}-${String(currentBusinessDate.getMonth() + 1).padStart(2, '0')}`;
-      if (selectedMonth === realCurrentMonth && selectedMonth !== simulationCurrentMonth) {
+      const currentMonth = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`;
+      if (selectedMonth !== currentMonth && selectedMonth === realCurrentMonth) {
         deferLoadingComplete = true;
-        setSelectedMonth(simulationCurrentMonth);
+        setSelectedMonth(currentMonth);
         return;
       }
 
@@ -325,8 +325,8 @@ export default function Collections() {
       'Last Payment Date': formatDate(item.last_payment_date),
     }));
 
-    const businessDateKey = businessToday.toISOString().split('T')[0];
-    exportToCSV(exportData, `collections-${businessDateKey}.csv`);
+    const currentDateKey = businessToday.toISOString().split('T')[0];
+    exportToCSV(exportData, `collections-${currentDateKey}.csv`);
   };
 
   const handleSendReminder = async (item: CollectionItem) => {

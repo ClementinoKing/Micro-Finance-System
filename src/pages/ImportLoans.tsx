@@ -20,7 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Upload, FileSpreadsheet, CircleCheck, AlertTriangle, Database, Clock3 } from 'lucide-react';
 
-type ImportMode = 'ongoing' | 'old';
+type ImportMode = 'ongoing';
 
 const REQUIRED_COLUMNS: Record<ImportMode, string[]> = {
   ongoing: [
@@ -28,19 +28,9 @@ const REQUIRED_COLUMNS: Record<ImportMode, string[]> = {
     'client_id',
     'principal_amount',
     'interest_rate',
-    'disbursement_date',
     'next_due_date',
     'outstanding_balance',
     'status',
-  ],
-  old: [
-    'loan_number',
-    'client_id',
-    'principal_amount',
-    'disbursement_date',
-    'closed_date',
-    'total_paid',
-    'final_status',
   ],
 };
 
@@ -111,7 +101,6 @@ export default function ImportLoans() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ongoing">Ongoing Loans</SelectItem>
-                  <SelectItem value="old">Old/Closed Loans</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -204,7 +193,7 @@ export default function ImportLoans() {
         <Card>
           <CardHeader>
             <CardTitle>Template Requirements</CardTitle>
-            <CardDescription>Required CSV columns for {importMode === 'ongoing' ? 'ongoing' : 'old'} loans</CardDescription>
+            <CardDescription>Required CSV columns for ongoing loans</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-wrap gap-2">
@@ -223,7 +212,7 @@ export default function ImportLoans() {
             <div className="space-y-3 text-sm">
               <div className="flex items-start gap-2">
                 <CircleCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
-                <p>Use one CSV per import type: ongoing loans or old/closed loans.</p>
+                <p>Use the ongoing-loan CSV template. New imported loans receive their actual current date from the backend.</p>
               </div>
               <div className="flex items-start gap-2">
                 <Database className="mt-0.5 h-4 w-4 text-primary" />

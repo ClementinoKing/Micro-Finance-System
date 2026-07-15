@@ -43,7 +43,7 @@ If you have already made this payment, please disregard this message.
 Thank you for your prompt attention to this matter.
 
 Best regards,
-Platinum Finance`,
+Micro-Finance System`,
     variables: ['client_name', 'loan_number', 'due_date', 'amount_due'],
   },
   payment_overdue: {
@@ -70,7 +70,7 @@ We strongly urge you to make this payment immediately to avoid:
 Please contact us immediately if you are experiencing financial difficulties so we can discuss payment arrangements.
 
 Best regards,
-Platinum Finance`,
+Micro-Finance System`,
     variables: ['client_name', 'loan_number', 'amount_due', 'due_date', 'days_overdue'],
   },
   loan_update: {
@@ -88,7 +88,7 @@ We are writing to inform you about an update regarding your loan {{loan_number}}
 If you have any questions or concerns, please do not hesitate to contact us.
 
 Best regards,
-Platinum Finance`,
+Micro-Finance System`,
     variables: ['client_name', 'loan_number', 'update_message'],
   },
   document_request: {
@@ -113,7 +113,7 @@ If you have any questions about what documents are needed, please contact us.
 Thank you for your cooperation.
 
 Best regards,
-Platinum Finance`,
+Micro-Finance System`,
     variables: ['client_name', 'loan_number', 'document_list'],
   },
   general_notification: {
@@ -121,7 +121,7 @@ Platinum Finance`,
     name: 'General Notification',
     description: 'General notification to client',
     channel: 'email',
-    subject: 'Important Notice from Platinum Finance',
+    subject: 'Important Notice from Micro-Finance System',
     message: `Dear {{client_name}},
 
 {{notification_message}}
@@ -129,7 +129,7 @@ Platinum Finance`,
 If you have any questions, please feel free to contact us.
 
 Best regards,
-Platinum Finance`,
+Micro-Finance System`,
     variables: ['client_name', 'notification_message'],
   },
   amortization_statement: {
@@ -149,7 +149,7 @@ Please use the secure link below to view your latest amortization summary, full 
 This secure link expires on {{expiry_date}}.
 
 Best regards,
-Platinum Finance`,
+Micro-Finance System`,
     variables: ['client_name', 'loan_number', 'statement_link', 'expiry_date'],
   },
   whatsapp_payment_reminder: {
@@ -158,7 +158,7 @@ Platinum Finance`,
     description: 'WhatsApp reminder for upcoming payment',
     channel: 'whatsapp',
     subject: '',
-    message: `Hello {{client_name}}, your payment of {{amount_due}} for loan {{loan_number}} is due on {{due_date}}. Please make payment on time to avoid penalties. Thank you, Platinum Finance.`,
+    message: `Hello {{client_name}}, your payment of {{amount_due}} for loan {{loan_number}} is due on {{due_date}}. Please make payment on time to avoid penalties. Thank you, Micro-Finance System.`,
     variables: ['client_name', 'loan_number', 'due_date', 'amount_due'],
   },
   whatsapp_overdue_notice: {
@@ -176,7 +176,7 @@ Platinum Finance`,
     description: 'General WhatsApp notification',
     channel: 'whatsapp',
     subject: '',
-    message: `Hello {{client_name}}, {{notification_message}} - Platinum Finance.`,
+    message: `Hello {{client_name}}, {{notification_message}} - Micro-Finance System.`,
     variables: ['client_name', 'notification_message'],
   },
   whatsapp_amortization_statement: {

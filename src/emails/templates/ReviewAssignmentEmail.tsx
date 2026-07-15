@@ -59,7 +59,7 @@ export const ReviewAssignmentEmail = ({
           )}
           <Hr style={hr} />
           <Text style={footer}>
-            This is an automated message from Platinum Finance. Please do not reply to this email.
+            This is an automated message from Micro-Finance System. Please do not reply to this email.
           </Text>
         </Container>
       </Body>

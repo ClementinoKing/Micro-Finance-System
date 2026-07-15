@@ -265,21 +265,21 @@ export const mockUsers: User[] = [
   {
     id: '2',
     name: 'Sarah Johnson',
-    email: 'sarah.johnson@platinumfinance.com',
+    email: 'sarah.johnson@micro-finance-system.example',
     role: 'credit_officer',
     status: 'active',
   },
   {
     id: '4',
     name: 'David Wilson',
-    email: 'david.wilson@platinumfinance.com',
+    email: 'david.wilson@micro-finance-system.example',
     role: 'credit_officer',
     status: 'active',
   },
   {
     id: '5',
     name: 'John Doe',
-    email: 'john.doe@platinumfinance.com',
+    email: 'john.doe@micro-finance-system.example',
     role: 'admin',
     status: 'active',
   },
@@ -682,4 +682,3 @@ export function getStatusLabel(status: LoanApplication['status']): string {
       return status;
   }
 }
-

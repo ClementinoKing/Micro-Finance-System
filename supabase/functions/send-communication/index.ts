@@ -9,7 +9,8 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
+import { renderBodyFromLines, renderMicroFinanceEmailTemplate } from '../_shared/emailTemplate.ts';
+import { getFromEmail, getFromName } from '../_shared/emailConfig.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
 const TWILIO_ACCOUNT_SID = Deno.env.get('TWILIO_ACCOUNT_SID') || '';
@@ -19,8 +20,8 @@ const WHATSAPP_ACCESS_TOKEN = Deno.env.get('WHATSAPP_ACCESS_TOKEN') || '';
 const WHATSAPP_PHONE_NUMBER_ID = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '';
 const WHATSAPP_API_VERSION = Deno.env.get('WHATSAPP_API_VERSION') || 'v24.0';
 const WHATSAPP_DEFAULT_LANGUAGE_CODE = Deno.env.get('WHATSAPP_DEFAULT_LANGUAGE_CODE') || 'en';
-const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
-const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
+const FROM_EMAIL = getFromEmail();
+const FROM_NAME = getFromName();
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
@@ -202,10 +203,10 @@ serve(async (req) => {
         );
       }
 
-      // Always render with the shared Platinum template.
-      const emailHtml = renderPlatinumEmailTemplate({
-        subject: communication.subject || 'Message from Platinum Finance',
-        title: communication.subject || 'Message from Platinum Finance',
+      // Always render with the shared Micro-Finance System template.
+      const emailHtml = renderMicroFinanceEmailTemplate({
+        subject: communication.subject || 'Message from Micro-Finance System',
+        title: communication.subject || 'Message from Micro-Finance System',
         bodyHtml:
           communication.html ||
           renderBodyFromLines([
@@ -224,7 +225,7 @@ serve(async (req) => {
         body: JSON.stringify({
           from: `${FROM_NAME} <${FROM_EMAIL}>`,
           to: [communication.recipient_email],
-          subject: communication.subject || 'Message from Platinum Finance',
+          subject: communication.subject || 'Message from Micro-Finance System',
           html: emailHtml,
         }),
       });

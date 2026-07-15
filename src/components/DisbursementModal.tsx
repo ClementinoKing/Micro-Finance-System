@@ -32,7 +32,6 @@ interface DisbursementModalProps {
     processingFeePaidUpfront: boolean;
   }) => Promise<void>;
   loan: Loan | null;
-  effectiveDisbursementDate?: string | null;
   isLoading?: boolean;
 }
 
@@ -41,7 +40,6 @@ export function DisbursementModal({
   onClose,
   onDisburse,
   loan,
-  effectiveDisbursementDate = null,
   isLoading = false,
 }: DisbursementModalProps) {
   const [disbursementMethod, setDisbursementMethod] = useState<'bank_transfer' | 'cash' | 'cheque'>('cheque');
@@ -182,12 +180,6 @@ export function DisbursementModal({
               <div>
                 <span className="text-muted-foreground">Status:</span>
                 <p className="font-medium">{loan.status}</p>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Effective Disbursement Date:</span>
-                <p className="font-medium">
-                  {effectiveDisbursementDate || 'Current business date'}
-                </p>
               </div>
             </div>
           </div>

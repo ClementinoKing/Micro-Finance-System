@@ -64,7 +64,7 @@ export async function enrollTotp(friendlyName: string) {
   const { data, error } = await supabase.auth.mfa.enroll({
     factorType: 'totp',
     friendlyName,
-    issuer: 'Platinum Finance',
+    issuer: 'Micro-Finance System',
   });
 
   if (error) {

@@ -432,7 +432,7 @@ export async function createClientCommunication(
               const { error: emailError } = await sendCommunicationEmail(
                 clientData.email,
                 recipientName,
-                subject || 'Message from Platinum Finance',
+                subject || 'Message from Micro-Finance System',
                 options?.emailMessageOverride || message,
                 loanNumber ?? undefined,
                 loanId ?? undefined,

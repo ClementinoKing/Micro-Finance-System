@@ -30,7 +30,6 @@ const Products = lazy(() => import('./pages/Products'))
 const AuditLogs = lazy(() => import('./pages/AuditLogs'))
 const Help = lazy(() => import('./pages/Help'))
 const Settings = lazy(() => import('./pages/Settings'))
-const SimulationClock = lazy(() => import('./pages/SimulationClock'))
 const Collections = lazy(() => import('./pages/Collections'))
 const CollectionDetail = lazy(() => import('./pages/CollectionDetail'))
 const Accounting = lazy(() => import('./pages/Accounting'))
@@ -379,18 +378,6 @@ function App() {
               <DashboardLayout>
                 <Suspense fallback={<PageLoader />}>
                   <Settings />
-                </Suspense>
-              </DashboardLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/simulation-clock"
-          element={
-            <ProtectedRoute>
-              <DashboardLayout>
-                <Suspense fallback={<PageLoader />}>
-                  <SimulationClock />
                 </Suspense>
               </DashboardLayout>
             </ProtectedRoute>

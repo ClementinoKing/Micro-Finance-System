@@ -79,7 +79,7 @@ export default function Help() {
           System Documentation
         </h1>
         <p className="text-sm md:text-base text-muted-foreground mt-2">
-          Practical reference for the current Platinum Finance implementation.
+          Practical reference for the current Micro-Finance System implementation.
         </p>
       </div>
 
@@ -116,7 +116,7 @@ export default function Help() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                Platinum Finance currently covers the full lending cycle from client onboarding to application review,
+                Micro-Finance System currently covers the full lending cycle from client onboarding to application review,
                 loan management, repayments, collections, communications, accounting, reconciliation, reporting, and
                 administration.
               </p>

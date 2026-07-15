@@ -38,7 +38,7 @@ export const CommunicationEmail = ({
       <Preview>{subject}</Preview>
       <Body style={main}>
         <Container style={container}>
-          <Heading style={h1}>Platinum Finance</Heading>
+          <Heading style={h1}>Micro-Finance System</Heading>
           <Text style={text}>Dear {recipientName},</Text>
           <Section style={messageContainer}>
             {htmlMessage}
@@ -51,7 +51,7 @@ export const CommunicationEmail = ({
           )}
           <Hr style={hr} />
           <Text style={footer}>
-            This is an automated message from Platinum Finance. Please do not reply to this email.
+            This is an automated message from Micro-Finance System. Please do not reply to this email.
             <br />
             For questions, please contact our support team.
           </Text>

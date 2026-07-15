@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { getTodayIsoDateUtc } from '../_shared/currentDate.ts';
 
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
@@ -36,9 +36,8 @@ serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    const requestBody = await req.json().catch(() => ({}));
-    const effectiveDate = typeof requestBody?.effectiveDate === 'string' ? requestBody.effectiveDate : null;
-    const today = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
+    await req.json().catch(() => ({}));
+    const today = getTodayIsoDateUtc();
 
     const { data, error } = await supabaseClient.rpc('evaluate_loans_daily');
     if (error) {

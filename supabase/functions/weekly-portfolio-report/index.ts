@@ -6,13 +6,14 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { addDaysIso, getTodayIsoDateUtc } from '../_shared/currentDate.ts';
 import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
-import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
+import { renderBodyFromLines, renderMicroFinanceEmailTemplate } from '../_shared/emailTemplate.ts';
+import { getFromEmail, getFromName } from '../_shared/emailConfig.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
-const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
-const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
+const FROM_EMAIL = getFromEmail();
+const FROM_NAME = getFromName();
 const BASE_URL = APP_MAIN_DOMAIN;
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
@@ -44,11 +45,8 @@ serve(async (req) => {
       }
     );
 
-    const requestBody = await req.json().catch(() => ({}));
-    const effectiveDate = typeof requestBody?.effectiveDate === 'string'
-      ? requestBody.effectiveDate
-      : null;
-    const todayStr = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
+    await req.json().catch(() => ({}));
+    const todayStr = getTodayIsoDateUtc();
     const weekStartStr = addDaysIso(todayStr, -7);
 
     console.log(`Processing weekly admin summary for week ending ${todayStr}`);
@@ -208,7 +206,7 @@ serve(async (req) => {
     // Send email to each admin
     for (const admin of admins) {
       const subject = `Weekly Admin Summary - Week Ending ${new Date(todayStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-      const emailHtml = renderPlatinumEmailTemplate({
+      const emailHtml = renderMicroFinanceEmailTemplate({
         subject,
         title: 'Weekly Admin Summary',
         bodyHtml: renderBodyFromLines([
@@ -377,7 +375,7 @@ function buildWeeklyReportEmailHtml(data: {
           </div>
 
           <p style="color: #9ca3af; font-size: 12px; margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb; text-align: center;">
-            This is an automated weekly report from Platinum Finance.<br>
+            This is an automated weekly report from Micro-Finance System.<br>
             Generated on ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}.
           </p>
         </div>

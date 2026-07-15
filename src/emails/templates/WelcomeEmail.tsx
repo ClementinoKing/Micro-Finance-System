@@ -20,15 +20,15 @@ interface WelcomeEmailProps {
 export const WelcomeEmail = ({
   recipientName,
   recipientEmail,
-  loginUrl = 'https://app.platinumfinancelimited.com/',
+  loginUrl = '/',
 }: WelcomeEmailProps) => {
   return (
     <Html>
       <Head />
-      <Preview>Welcome to Platinum Finance - Your account has been created</Preview>
+      <Preview>Welcome to Micro-Finance System - Your account has been created</Preview>
       <Body style={main}>
         <Container style={container}>
-          <Heading style={h1}>Welcome to Platinum Finance</Heading>
+          <Heading style={h1}>Welcome to Micro-Finance System</Heading>
           <Text style={text}>Dear {recipientName},</Text>
           <Text style={text}>
             Your account has been successfully created. You can now log in to access your dashboard and manage your loan applications.
@@ -46,7 +46,7 @@ export const WelcomeEmail = ({
           </Text>
           <Hr style={hr} />
           <Text style={footer}>
-            This is an automated message from Platinum Finance. Please do not reply to this email.
+            This is an automated message from Micro-Finance System. Please do not reply to this email.
             <br />
             If you did not create this account, please contact support immediately.
           </Text>

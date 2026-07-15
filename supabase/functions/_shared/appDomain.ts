@@ -1,4 +1,5 @@
-export const APP_MAIN_DOMAIN = 'https://app.platinumfinancelimited.com';
+export const APP_MAIN_DOMAIN =
+  Deno.env.get('APP_URL')?.trim().replace(/\/+$/, '') || 'http://localhost:5173';
 
 export function appUrl(path = ''): string {
   if (!path) return APP_MAIN_DOMAIN;

@@ -47,15 +47,14 @@ function drawTextRight(page: PDFPage, text: string, xRight: number, y: number, f
 }
 
 async function tryLoadLogo(pdfDoc: PDFDocument): Promise<PDFImage | null> {
-  const configured = Deno.env.get('LOGO_URL')?.trim();
+  const configured = Deno.env.get('MICRO_FINANCE_LOGO_URL')?.trim();
   const publicAppUrl = APP_MAIN_DOMAIN;
 
   const candidates = [
     configured,
-    publicAppUrl ? `${publicAppUrl}/svg/Platinum_favicon.svg` : '',
-    publicAppUrl ? `${publicAppUrl}/svg/Platinum_favicon.png` : '',
-    publicAppUrl ? `${publicAppUrl}/img/Platinum%20Finance%20LTD%20Logo.png` : '',
-    `${APP_MAIN_DOMAIN}/img/Platinum%20Finance%20LTD%20Logo.png`,
+    publicAppUrl ? `${publicAppUrl}/svg/micro-finance-system-favicon.svg` : '',
+    publicAppUrl ? `${publicAppUrl}/img/micro-finance-system-logo.png` : '',
+    `${APP_MAIN_DOMAIN}/img/micro-finance-system-logo.png`,
   ].filter(Boolean) as string[];
 
   for (const url of candidates) {
@@ -114,7 +113,7 @@ function drawHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, s
       height: 60,
       color: rgb(0.1, 0.25, 0.56),
     });
-    page.drawText('PF', {
+    page.drawText('MF', {
       x: MARGIN_X + 17,
       y: PAGE_HEIGHT - 58,
       font: fonts.bold,
@@ -123,7 +122,7 @@ function drawHeader(page: PDFPage, fonts: { regular: PDFFont; bold: PDFFont }, s
     });
   }
 
-  page.drawText('Platinum Finance Limited', {
+  page.drawText('Micro-Finance System', {
     x: MARGIN_X + 84,
     y: topY,
     font: fonts.bold,
@@ -359,7 +358,7 @@ function drawFooters(pdfDoc: PDFDocument, fonts: { regular: PDFFont }) {
       color: rgb(0.84, 0.87, 0.92),
     });
 
-    page.drawText('Platinum Finance Limited • Confidential Loan Statement', {
+    page.drawText('Micro-Finance System • Confidential Loan Statement', {
       x: MARGIN_X,
       y: 8,
       font: fonts.regular,

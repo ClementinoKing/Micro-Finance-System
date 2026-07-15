@@ -166,13 +166,13 @@ export default function Login() {
               <div className="relative text-center text-white">
                 <div className="mx-auto mb-5 flex h-28 w-28 items-center justify-center">
                   <img
-                    src="/svg/Platinum_favicon.svg"
-                    alt="Platinum Finance Limited"
+                    src="/svg/micro-finance-system-favicon.svg"
+                    alt="Micro-Finance System"
                     className="h-full w-full object-contain"
                   />
                 </div>
                 <h2 className="whitespace-nowrap text-xl font-semibold leading-none tracking-tight">
-                  Platinum Finance Limited
+                  Micro-Finance System
                 </h2>
                 <p className="mt-2.5 whitespace-nowrap text-sm font-medium leading-none text-white/95">
                   Microfinance Core Banking &amp; Loan Management System

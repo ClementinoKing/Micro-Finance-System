@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { renderBodyFromLines, renderPlatinumEmailTemplate } from "../_shared/emailTemplate.ts";
+import { renderBodyFromLines, renderMicroFinanceEmailTemplate } from "../_shared/emailTemplate.ts";
+import { getFromEmail } from "../_shared/emailConfig.ts";
 
 type QueueRow = {
   id: string;
@@ -22,7 +23,7 @@ Deno.serve(async (req) => {
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
-    const EMAIL_FROM = Deno.env.get("EMAIL_FROM");
+    const EMAIL_FROM = getFromEmail();
     const DISPATCH_AUTH_TOKEN = Deno.env.get("DISPATCH_AUTH_TOKEN");
 
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
@@ -32,7 +33,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (!RESEND_API_KEY || !EMAIL_FROM) {
+    if (!RESEND_API_KEY) {
       return new Response(JSON.stringify({ error: "Missing email provider env vars" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" }
@@ -89,7 +90,7 @@ Deno.serve(async (req) => {
             to: [row.recipient_email],
             subject: row.subject,
             text: row.body,
-            html: renderPlatinumEmailTemplate({
+            html: renderMicroFinanceEmailTemplate({
               subject: row.subject,
               title: row.subject,
               bodyHtml: renderBodyFromLines([row.body]),

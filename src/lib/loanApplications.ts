@@ -51,7 +51,6 @@ export interface LoanApplication {
   administration_fee: number | null;
   crb_fee: number | null;
   psm_fee: number | null;
-  disbursement_date: string | null;
   disbursement_method: 'cheque' | 'bank_transfer' | 'mobile_money' | 'cash' | null;
   financial_statements_frequency: number | null;
   received_by_user_id: string | null;
@@ -101,7 +100,6 @@ export interface CreateLoanApplicationData {
   administration_fee?: number | null;
   crb_fee?: number | null;
   psm_fee?: number | null;
-  disbursement_date?: string | null;
   disbursement_method?: 'cheque' | 'bank_transfer' | 'mobile_money' | 'cash' | null;
   financial_statements_frequency?: number | null;
   received_by_user_id?: string | null;
@@ -142,7 +140,6 @@ export interface UpdateLoanApplicationData {
   administration_fee?: number | null;
   crb_fee?: number | null;
   psm_fee?: number | null;
-  disbursement_date?: string | null;
   disbursement_method?: 'cheque' | 'bank_transfer' | 'mobile_money' | 'cash' | null;
   financial_statements_frequency?: number | null;
   received_by_user_id?: string | null;

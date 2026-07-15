@@ -3,7 +3,7 @@ import type { CollectionItem } from '@/data/mockCollectionsData';
 import type { RepaymentSchedule } from './repaymentSchedules';
 import type { Loan } from './loans';
 import type { Client } from './clients';
-import { getBusinessDateObject } from './businessDate';
+import { getCurrentDateObject } from './currentDate';
 import {
   getPortfolioScopeContext,
   isCreditOfficerPortfolioScoped,
@@ -83,8 +83,8 @@ export async function recordCollectionReminderSent(
   notes?: string
 ): Promise<{ data: any[] | null; error: any }> {
   try {
-    const businessDate = await getBusinessDateObject();
-    const collectionMonth = toCollectionMonthDate(monthYear, businessDate);
+    const currentDate = getCurrentDateObject();
+    const collectionMonth = toCollectionMonthDate(monthYear, currentDate);
     const { data, error } = await supabase.rpc('record_collection_reminder_sent', {
       p_loan_id: loanId,
       p_collection_month: collectionMonth,
@@ -104,8 +104,8 @@ export async function markCollectionCaseResolved(
   notes?: string
 ): Promise<{ data: any[] | null; error: any }> {
   try {
-    const businessDate = await getBusinessDateObject();
-    const collectionMonth = toCollectionMonthDate(monthYear, businessDate);
+    const currentDate = getCurrentDateObject();
+    const collectionMonth = toCollectionMonthDate(monthYear, currentDate);
     const { data, error } = await supabase.rpc('mark_collection_case_resolved', {
       p_loan_id: loanId,
       p_collection_month: collectionMonth,
@@ -164,10 +164,10 @@ function calculateDaysUntilDue(dueDate: string | null, referenceDate: Date): num
   return diffDays >= 0 ? diffDays : null;
 }
 
-function buildCollectionsSummary(items: CollectionItem[], businessDate: Date): FetchCollectionsSummary {
+function buildCollectionsSummary(items: CollectionItem[], currentDate: Date): FetchCollectionsSummary {
   const overdue = items.filter((item) => item.days_overdue > 0).length;
   const upcoming = items.filter((item) => {
-    const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, businessDate);
+    const daysUntilDue = calculateDaysUntilDue(item.next_payment_date, currentDate);
     return daysUntilDue !== null && daysUntilDue >= 0 && item.days_overdue === 0 && item.status !== 'collected';
   }).length;
   const collected = items.filter((item) => item.status === 'collected').length;
@@ -212,7 +212,7 @@ async function fetchCollectionsPaginated(
   const sortBy = options.sortBy;
   const sortDirection = options.sortDirection || 'asc';
 
-  const today = await getBusinessDateObject();
+  const today = getCurrentDateObject();
   let targetDate = today;
   const collectionMonth = toCollectionMonthDate(monthYear, today);
 
@@ -585,7 +585,7 @@ export async function fetchCollections(
       };
     }
 
-    const today = await getBusinessDateObject();
+    const today = getCurrentDateObject();
     let targetDate = today;
     const collectionMonth = toCollectionMonthDate(monthYear, today);
     

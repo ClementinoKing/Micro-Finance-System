@@ -61,7 +61,7 @@ export async function sendWelcomeEmail(
   return sendEmailViaEdgeFunction({
     recipientEmail,
     recipientName,
-    subject: 'Welcome to Platinum Finance',
+    subject: 'Welcome to Micro-Finance System',
     html,
   });
 }

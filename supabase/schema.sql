@@ -23,54 +23,12 @@ COMMENT ON SCHEMA "public" IS 'standard public schema';
 
 
 
-CREATE OR REPLACE FUNCTION "public"."get_business_date"() RETURNS "date"
+CREATE OR REPLACE FUNCTION "public"."accrue_reducing_balance_penalties_monthly"() RETURNS integer
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
 DECLARE
-  simulation_enabled_raw text;
-  simulation_enabled boolean := false;
-  simulation_date_raw text;
-  simulation_date date;
-BEGIN
-  SELECT setting_value
-  INTO simulation_enabled_raw
-  FROM public.simulation_settings
-  WHERE setting_key = 'simulation.enabled'
-  LIMIT 1;
-
-  simulation_enabled := COALESCE(LOWER(simulation_enabled_raw), 'false') IN ('true', '1', 'yes', 'on');
-
-  IF simulation_enabled THEN
-    SELECT setting_value
-    INTO simulation_date_raw
-    FROM public.simulation_settings
-    WHERE setting_key = 'simulation.current_business_date'
-    LIMIT 1;
-
-    BEGIN
-      simulation_date := simulation_date_raw::date;
-    EXCEPTION WHEN others THEN
-      simulation_date := CURRENT_DATE;
-    END;
-
-    RETURN COALESCE(simulation_date, CURRENT_DATE);
-  END IF;
-
-  RETURN CURRENT_DATE;
-END;
-$$;
-
-
-ALTER FUNCTION "public"."get_business_date"() OWNER TO "postgres";
-
-
-CREATE OR REPLACE FUNCTION "public"."accrue_reducing_balance_penalties_monthly"("p_business_date" "date" DEFAULT "public"."get_business_date"()) RETURNS integer
-    LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO 'public'
-    AS $$
-DECLARE
-  v_business_month date := date_trunc('month', p_business_date)::date;
+  v_business_month date := date_trunc('month', CURRENT_DATE)::date;
   v_rows_affected integer := 0;
 
   v_loan RECORD;
@@ -96,11 +54,10 @@ BEGIN
     LEFT JOIN public.loan_products lp ON lp.id = l.product_id
     WHERE l.deleted_at IS NULL
       AND l.interest_method = 'reducing_balance'
-      AND NOT COALESCE(l.is_backdated, false)
       AND COALESCE(lp.penalty_rate, l.penalty_rate, 0) > 0
       AND l.contractual_due_date IS NOT NULL
   LOOP
-    IF p_business_date < (v_loan.contractual_due_date + v_loan.effective_grace_days) THEN
+    IF CURRENT_DATE < (v_loan.contractual_due_date + v_loan.effective_grace_days) THEN
       CONTINUE;
     END IF;
 
@@ -125,7 +82,7 @@ BEGIN
       FROM public.penalty_accruals pa
       WHERE pa.loan_id = v_loan.loan_id
         AND pa.accrual_date >= v_start_month
-        AND pa.accrual_date <= p_business_date
+        AND pa.accrual_date <= CURRENT_DATE
       ORDER BY pa.accrual_date ASC, pa.created_at ASC
       LIMIT 1;
     END IF;
@@ -143,7 +100,7 @@ BEGIN
 
     WHILE v_month <= v_end_month LOOP
       v_eval_date := LEAST(
-        p_business_date,
+        CURRENT_DATE,
         (v_month + INTERVAL '1 month - 1 day')::date
       );
       v_days_past_due := GREATEST(v_eval_date - v_loan.contractual_due_date, 0);
@@ -193,47 +150,7 @@ END;
 $$;
 
 
-ALTER FUNCTION "public"."accrue_reducing_balance_penalties_monthly"("p_business_date" "date") OWNER TO "postgres";
-
-
-CREATE OR REPLACE FUNCTION "public"."advance_business_days"("p_days" integer DEFAULT 1) RETURNS "date"
-    LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO 'public'
-    AS $$
-declare
-  business_date date;
-  i integer;
-begin
-  if p_days is null or p_days < 1 then
-    raise exception 'p_days must be >= 1';
-  end if;
-
-  -- Admin authorization is already enforced in edge function simulation-control
-  business_date := public.get_business_date();
-
-  for i in 1..p_days loop
-    business_date := business_date + 1;
-    while extract(dow from business_date) = 0 loop
-      business_date := business_date + 1;
-    end loop;
-  end loop;
-
-  insert into public.simulation_settings (setting_key, setting_value, setting_type, category, description, is_public, updated_at)
-  values
-    ('simulation.enabled', 'true', 'boolean', 'simulation', 'Enable business-date simulation mode', false, now()),
-    ('simulation.current_business_date', business_date::text, 'string', 'simulation', 'Current simulated business date (YYYY-MM-DD)', false, now()),
-    ('simulation.last_advanced_at', now()::text, 'string', 'simulation', 'Last timestamp simulation was advanced', false, now())
-  on conflict (setting_key)
-  do update set
-    setting_value = excluded.setting_value,
-    updated_at = now();
-
-  return business_date;
-end;
-$$;
-
-
-ALTER FUNCTION "public"."advance_business_days"("p_days" integer) OWNER TO "postgres";
+ALTER FUNCTION "public"."accrue_reducing_balance_penalties_monthly"() OWNER TO "postgres";
 
 SET default_tablespace = '';
 
@@ -283,7 +200,6 @@ CREATE TABLE IF NOT EXISTS "public"."loan_applications" (
     "administration_fee" numeric(12,2),
     "crb_fee" numeric(12,2),
     "psm_fee" numeric(12,2),
-    "disbursement_date" timestamp without time zone,
     "disbursement_method" character varying(20),
     "financial_statements_frequency" integer,
     "received_by_user_id" "uuid",
@@ -293,8 +209,8 @@ CREATE TABLE IF NOT EXISTS "public"."loan_applications" (
     "agreeable_surety_value" numeric(12,2),
     "repayment_start_date" "date",
     "repayment_end_date" "date",
-    CONSTRAINT "check_disbursement_method" CHECK (((("disbursement_method")::"text" = ANY ((ARRAY['cheque'::character varying, 'bank_transfer'::character varying, 'mobile_money'::character varying, 'cash'::character varying])::"text"[])) OR ("disbursement_method" IS NULL))),
-    CONSTRAINT "loan_applications_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['draft'::character varying, 'submitted'::character varying, 'under_review'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying])::"text"[])))
+    CONSTRAINT "check_disbursement_method" CHECK (((("disbursement_method")::"text" = ANY (ARRAY[('cheque'::character varying)::"text", ('bank_transfer'::character varying)::"text", ('mobile_money'::character varying)::"text", ('cash'::character varying)::"text"])) OR ("disbursement_method" IS NULL))),
+    CONSTRAINT "loan_applications_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('draft'::character varying)::"text", ('submitted'::character varying)::"text", ('under_review'::character varying)::"text", ('approved'::character varying)::"text", ('rejected'::character varying)::"text", ('cancelled'::character varying)::"text"])))
 );
 
 
@@ -322,10 +238,6 @@ COMMENT ON COLUMN "public"."loan_applications"."crb_fee" IS 'Credit Reference Bu
 
 
 COMMENT ON COLUMN "public"."loan_applications"."psm_fee" IS 'PSM verification fees';
-
-
-
-COMMENT ON COLUMN "public"."loan_applications"."disbursement_date" IS 'Actual date when loan was disbursed';
 
 
 
@@ -638,10 +550,10 @@ CREATE TABLE IF NOT EXISTS "public"."repayments" (
     "payment_state" "text" DEFAULT 'full'::"text" NOT NULL,
     "received_amount" numeric(14,2) DEFAULT 0,
     "loan_sync_applied_at" timestamp with time zone,
-    CONSTRAINT "repayments_payment_method_check" CHECK ((("payment_method")::"text" = ANY ((ARRAY['bank_transfer'::character varying, 'mobile_money'::character varying, 'cash'::character varying, 'cheque'::character varying, 'payroll_deduction'::character varying])::"text"[]))),
+    CONSTRAINT "repayments_payment_method_check" CHECK ((("payment_method")::"text" = ANY (ARRAY[('bank_transfer'::character varying)::"text", ('mobile_money'::character varying)::"text", ('cash'::character varying)::"text", ('cheque'::character varying)::"text", ('payroll_deduction'::character varying)::"text"]))),
     CONSTRAINT "repayments_payment_state_check" CHECK (("payment_state" = ANY (ARRAY['full'::"text", 'partial'::"text"]))),
     CONSTRAINT "repayments_received_amount_nonnegative" CHECK (("received_amount" >= (0)::numeric)),
-    CONSTRAINT "repayments_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['pending'::character varying, 'confirmed'::character varying, 'reversed'::character varying, 'failed'::character varying])::"text"[])))
+    CONSTRAINT "repayments_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('pending'::character varying)::"text", ('confirmed'::character varying)::"text", ('reversed'::character varying)::"text", ('failed'::character varying)::"text"])))
 );
 
 
@@ -1220,7 +1132,7 @@ BEGIN
 
   PERFORM public.reconcile_loan_from_factual_tables(
     v_penalty.loan_id,
-    public.get_business_date()
+    CURRENT_DATE
   );
 
   RETURN v_penalty;
@@ -1464,41 +1376,34 @@ ALTER FUNCTION "public"."enforce_application_document_uploader_is_creator"() OWN
 CREATE OR REPLACE FUNCTION "public"."evaluate_loans_daily"() RETURNS TABLE("loans_processed" integer, "status_changes" integer, "penalty_accruals" integer, "notices_generated" integer, "threshold_flags" integer, "errors" "text"[])
     LANGUAGE "plpgsql"
     AS $$
-DECLARE
-  v_result RECORD;
-  v_monthly_rows INTEGER := 0;
-  v_removed_backdated_rows INTEGER := 0;
-BEGIN
-  IF to_regprocedure('public.evaluate_loans_daily_base()') IS NULL THEN
-    RAISE EXCEPTION 'evaluate_loans_daily_base() not found';
-  END IF;
+declare
+  v_result record;
+  v_monthly_rows integer := 0;
+begin
+  if to_regprocedure('public.evaluate_loans_daily_base()') is null then
+    raise exception 'evaluate_loans_daily_base() not found';
+  end if;
 
-  SELECT *
-  INTO v_result
-  FROM public.evaluate_loans_daily_base();
+  select * into v_result from public.evaluate_loans_daily_base();
+  v_monthly_rows := coalesce(public.accrue_reducing_balance_penalties_monthly(), 0);
+  perform public.reconcile_reducing_balance_penalty_totals();
 
-  v_monthly_rows := COALESCE(public.accrue_reducing_balance_penalties_monthly(public.get_business_date()), 0);
-  v_removed_backdated_rows := COALESCE(public.remove_system_backdated_penalty_accruals(public.get_business_date()), 0);
-
-  PERFORM public.reconcile_reducing_balance_penalty_totals(public.get_business_date());
-  PERFORM public.reconcile_backdated_manual_penalty_totals(public.get_business_date());
-
-  RETURN QUERY
-  SELECT
-    COALESCE(v_result.loans_processed, 0),
-    COALESCE(v_result.status_changes, 0),
-    GREATEST(COALESCE(v_result.penalty_accruals, 0) + v_monthly_rows - v_removed_backdated_rows, 0),
-    COALESCE(v_result.notices_generated, 0),
-    COALESCE(v_result.threshold_flags, 0),
-    COALESCE(v_result.errors, ARRAY[]::TEXT[]);
-END;
+  return query
+  select
+    coalesce(v_result.loans_processed, 0),
+    coalesce(v_result.status_changes, 0),
+    greatest(coalesce(v_result.penalty_accruals, 0) + v_monthly_rows, 0),
+    coalesce(v_result.notices_generated, 0),
+    coalesce(v_result.threshold_flags, 0),
+    coalesce(v_result.errors, array[]::text[]);
+end;
 $$;
 
 
 ALTER FUNCTION "public"."evaluate_loans_daily"() OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."evaluate_loans_daily"() IS 'Daily evaluation wrapper. Runs base evaluator, recomputes reducing-balance monthly compounded penalties (base before penalty + monthly penalty), then reconciles total_outstanding as latest_base + latest_penalty as-of business date.';
+COMMENT ON FUNCTION "public"."evaluate_loans_daily"() IS 'Daily evaluation wrapper. Runs the base evaluator, recomputes reducing-balance monthly compounded penalties, then reconciles total_outstanding as of the current date.';
 
 
 
@@ -1529,7 +1434,7 @@ DECLARE
   v_notice_count INTEGER := 0;
   v_threshold_count INTEGER := 0;
   v_error_messages TEXT[] := ARRAY[]::TEXT[];
-  v_today DATE := public.get_business_date();
+  v_today DATE := CURRENT_DATE;
   v_grace_period_end DATE;
   v_accrual_exists BOOLEAN;
 
@@ -2827,10 +2732,9 @@ CREATE TABLE IF NOT EXISTS "public"."loans" (
     "exposure_threshold_flag" boolean DEFAULT false NOT NULL,
     "final_notice_date" "date",
     "final_notice_expiry_date" "date",
-    "is_backdated" boolean DEFAULT false NOT NULL,
-    CONSTRAINT "loans_disbursement_method_check" CHECK ((("disbursement_method")::"text" = ANY ((ARRAY['bank_transfer'::character varying, 'mobile_money'::character varying, 'cash'::character varying, 'cheque'::character varying])::"text"[]))),
-    CONSTRAINT "loans_interest_method_check" CHECK ((("interest_method")::"text" = ANY ((ARRAY['simple_compound'::character varying, 'true_compound'::character varying, 'reducing_balance'::character varying])::"text"[]))),
-    CONSTRAINT "loans_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['pending'::character varying, 'active'::character varying, 'grace_period'::character varying, 'penalized'::character varying, 'completed'::character varying, 'defaulted'::character varying, 'written_off'::character varying, 'cancelled'::character varying])::"text"[])))
+    CONSTRAINT "loans_disbursement_method_check" CHECK ((("disbursement_method")::"text" = ANY (ARRAY[('bank_transfer'::character varying)::"text", ('mobile_money'::character varying)::"text", ('cash'::character varying)::"text", ('cheque'::character varying)::"text"]))),
+    CONSTRAINT "loans_interest_method_check" CHECK ((("interest_method")::"text" = ANY (ARRAY[('simple_compound'::character varying)::"text", ('true_compound'::character varying)::"text", ('reducing_balance'::character varying)::"text"]))),
+    CONSTRAINT "loans_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('pending'::character varying)::"text", ('active'::character varying)::"text", ('grace_period'::character varying)::"text", ('penalized'::character varying)::"text", ('completed'::character varying)::"text", ('defaulted'::character varying)::"text", ('written_off'::character varying)::"text", ('cancelled'::character varying)::"text"])))
 );
 
 
@@ -2880,7 +2784,7 @@ CREATE OR REPLACE FUNCTION "public"."mark_loan_defaulted"("p_loan_id" "uuid", "p
 DECLARE
   v_loan public.loans%ROWTYPE;
   v_actor uuid := auth.uid();
-  v_today date := public.get_business_date();
+  v_today date := CURRENT_DATE;
   v_is_admin boolean := false;
 BEGIN
   SELECT EXISTS (
@@ -3032,7 +2936,7 @@ BEGIN
     RAISE EXCEPTION 'Forbidden';
   END IF;
 
-  v_year := EXTRACT(YEAR FROM public.get_business_date())::integer;
+  v_year := EXTRACT(YEAR FROM CURRENT_DATE)::integer;
   v_prefix := format('APP-%s-', v_year);
 
   -- Serialize allocation within the same year to avoid duplicate numbers.
@@ -3065,7 +2969,7 @@ BEGIN
      AND COALESCE(NEW.total_outstanding, 0) > 0.01
      AND NEW.status <> 'completed'
   THEN
-    PERFORM public.settle_civil_loan_residual(NEW.id, public.get_business_date());
+    PERFORM public.settle_civil_loan_residual(NEW.id);
   END IF;
 
   RETURN NEW;
@@ -3148,7 +3052,7 @@ DECLARE
   v_repayment_number text;
 BEGIN
   IF p_payment_date IS NULL THEN
-    p_payment_date := public.get_business_date();
+    p_payment_date := CURRENT_DATE;
   END IF;
 
   SELECT EXISTS (
@@ -3446,77 +3350,7 @@ $_$;
 ALTER FUNCTION "public"."queue_admin_approval_email_on_review"() OWNER TO "postgres";
 
 
-CREATE OR REPLACE FUNCTION "public"."reconcile_backdated_manual_penalty_totals"("p_business_date" "date" DEFAULT "public"."get_business_date"()) RETURNS "void"
-    LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO 'public'
-    AS $$
-BEGIN
-  WITH manual_penalty_totals AS (
-    SELECT
-      pa.loan_id,
-      ROUND(COALESCE(SUM(COALESCE(pa.penalty_amount, 0)), 0), 2)::numeric(15, 2) AS accrued_penalties
-    FROM public.penalty_accruals pa
-    INNER JOIN public.loans l ON l.id = pa.loan_id
-    WHERE COALESCE(l.is_backdated, false)
-      AND pa.accrual_date <= p_business_date
-      AND pa.provenance = 'manual_mark'
-    GROUP BY pa.loan_id
-  ),
-  latest_manual_row AS (
-    SELECT DISTINCT ON (pa.loan_id)
-      pa.loan_id,
-      ROUND(
-        COALESCE(pa.outstanding_balance, 0)
-        + COALESCE(pa.penalty_amount, 0)
-        - CASE
-            WHEN pa.provenance = 'manual_mark' THEN COALESCE(pa.amount, 0)
-            ELSE 0
-          END,
-        2
-      )::numeric(15, 2) AS closing_balance
-    FROM public.penalty_accruals pa
-    INNER JOIN public.loans l ON l.id = pa.loan_id
-    WHERE COALESCE(l.is_backdated, false)
-      AND pa.accrual_date <= p_business_date
-      AND pa.provenance = 'manual_mark'
-    ORDER BY pa.loan_id, pa.accrual_date DESC, pa.created_at DESC, pa.id DESC
-  ),
-  recalculated AS (
-    SELECT
-      l.id AS loan_id,
-      COALESCE(mpt.accrued_penalties, 0)::numeric(15, 2) AS accrued_penalties,
-      ROUND(
-        COALESCE(
-          lmr.closing_balance,
-          GREATEST(COALESCE(l.outstanding_principal, 0) + COALESCE(l.outstanding_interest, 0), 0)
-        ),
-        2
-      )::numeric(15, 2) AS total_outstanding
-    FROM public.loans l
-    LEFT JOIN manual_penalty_totals mpt ON mpt.loan_id = l.id
-    LEFT JOIN latest_manual_row lmr ON lmr.loan_id = l.id
-    WHERE l.deleted_at IS NULL
-      AND COALESCE(l.is_backdated, false)
-  )
-  UPDATE public.loans l
-  SET
-    accrued_penalties = r.accrued_penalties,
-    total_outstanding = r.total_outstanding,
-    updated_at = NOW()
-  FROM recalculated r
-  WHERE l.id = r.loan_id
-    AND (
-      COALESCE(l.accrued_penalties, 0) <> r.accrued_penalties
-      OR COALESCE(l.total_outstanding, 0) <> r.total_outstanding
-    );
-END;
-$$;
-
-
-ALTER FUNCTION "public"."reconcile_backdated_manual_penalty_totals"("p_business_date" "date") OWNER TO "postgres";
-
-
-CREATE OR REPLACE FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid", "p_as_of_date" "date" DEFAULT "public"."get_business_date"()) RETURNS "void"
+CREATE OR REPLACE FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid") RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -3577,7 +3411,7 @@ BEGIN
       ROUND(COALESCE(pa.outstanding_balance, 0) + COALESCE(pa.penalty_amount, 0), 2)::numeric AS closing_balance
     FROM public.penalty_accruals pa
     WHERE pa.loan_id = p_loan_id
-      AND pa.accrual_date <= p_as_of_date
+      AND pa.accrual_date <= CURRENT_DATE
     ORDER BY pa.accrual_date DESC, pa.created_at DESC, pa.id DESC
     LIMIT 1
   ),
@@ -3609,7 +3443,7 @@ BEGIN
         WHEN COALESCE(st.total_amount, 0) <= 0 THEN 'paid'
         WHEN COALESCE(st.confirmed_paid_amount, 0) >= COALESCE(st.total_amount, 0) - 0.01 THEN 'paid'
         WHEN COALESCE(st.confirmed_paid_amount, 0) > 0 THEN 'partial'
-        WHEN s.due_date < p_as_of_date THEN 'overdue'
+        WHEN s.due_date < CURRENT_DATE THEN 'overdue'
         ELSE 'pending'
       END,
       updated_at = NOW()
@@ -3623,7 +3457,7 @@ BEGIN
       COUNT(*) FILTER (WHERE s.status = 'paid')::integer AS payments_made,
       COUNT(*) FILTER (WHERE s.status IN ('pending', 'overdue', 'partial'))::integer AS payments_remaining,
       MIN(s.due_date) FILTER (WHERE s.status IN ('pending', 'overdue', 'partial')) AS next_payment_date,
-      MIN(s.due_date) FILTER (WHERE s.status IN ('pending', 'overdue', 'partial') AND s.due_date < p_as_of_date) AS oldest_past_due_date
+      MIN(s.due_date) FILTER (WHERE s.status IN ('pending', 'overdue', 'partial') AND s.due_date < CURRENT_DATE) AS oldest_past_due_date
     FROM public.repayment_schedules s
     WHERE s.loan_id = p_loan_id
   )
@@ -3682,17 +3516,17 @@ BEGIN
       FLOOR(
         EXTRACT(
           epoch
-          FROM (p_as_of_date::timestamp - v_oldest_past_due_date::timestamp)
+          FROM (CURRENT_DATE::timestamp - v_oldest_past_due_date::timestamp)
         ) / 86400
       )::integer
     );
-  ELSIF v_loan.contractual_due_date IS NOT NULL AND p_as_of_date >= v_loan.contractual_due_date THEN
+  ELSIF v_loan.contractual_due_date IS NOT NULL AND CURRENT_DATE >= v_loan.contractual_due_date THEN
     v_remaining_days_overdue := GREATEST(
       0,
       FLOOR(
         EXTRACT(
           epoch
-          FROM (p_as_of_date::timestamp - v_loan.contractual_due_date::timestamp)
+          FROM (CURRENT_DATE::timestamp - v_loan.contractual_due_date::timestamp)
         ) / 86400
       )::integer
     );
@@ -3708,7 +3542,7 @@ BEGIN
       v_payments_remaining := 0;
       v_next_payment_date := NULL;
       v_remaining_days_overdue := 0;
-    ELSIF v_loan.contractual_due_date IS NULL OR p_as_of_date < v_loan.contractual_due_date OR (v_outstanding_principal + v_outstanding_interest) <= 0 THEN
+    ELSIF v_loan.contractual_due_date IS NULL OR CURRENT_DATE < v_loan.contractual_due_date OR (v_outstanding_principal + v_outstanding_interest) <= 0 THEN
       v_new_status := 'active';
     ELSIF v_remaining_days_overdue <= v_grace_days THEN
       v_new_status := 'grace_period';
@@ -3740,10 +3574,10 @@ END;
 $$;
 
 
-ALTER FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid", "p_as_of_date" "date") OWNER TO "postgres";
+ALTER FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid") OWNER TO "postgres";
 
 
-CREATE OR REPLACE FUNCTION "public"."reconcile_reducing_balance_penalty_totals"("p_business_date" "date" DEFAULT "public"."get_business_date"()) RETURNS "void"
+CREATE OR REPLACE FUNCTION "public"."reconcile_reducing_balance_penalty_totals"() RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -3753,7 +3587,7 @@ BEGIN
       pa.loan_id,
       COALESCE(SUM(pa.penalty_amount), 0)::numeric(15, 2) AS accrued_penalties
     FROM public.penalty_accruals pa
-    WHERE pa.accrual_date <= p_business_date
+    WHERE pa.accrual_date <= CURRENT_DATE
     GROUP BY pa.loan_id
   ),
   latest_penalty_row AS (
@@ -3762,7 +3596,7 @@ BEGIN
       COALESCE(pa.outstanding_balance, 0)::numeric(15, 2) AS latest_base,
       COALESCE(pa.penalty_amount, 0)::numeric(15, 2) AS latest_penalty
     FROM public.penalty_accruals pa
-    WHERE pa.accrual_date <= p_business_date
+    WHERE pa.accrual_date <= CURRENT_DATE
     ORDER BY pa.loan_id, pa.accrual_date DESC, pa.created_at DESC
   ),
   recalculated AS (
@@ -3797,7 +3631,7 @@ END;
 $$;
 
 
-ALTER FUNCTION "public"."reconcile_reducing_balance_penalty_totals"("p_business_date" "date") OWNER TO "postgres";
+ALTER FUNCTION "public"."reconcile_reducing_balance_penalty_totals"() OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."record_collection_reminder_sent"("p_loan_id" "uuid", "p_collection_month" "date" DEFAULT ("date_trunc"('month'::"text", "now"()))::"date", "p_channel" "text" DEFAULT 'email'::"text", "p_notes" "text" DEFAULT NULL::"text", "p_created_by_user_id" "uuid" DEFAULT "auth"."uid"()) RETURNS TABLE("loan_id" "uuid", "collection_month" "date", "reminders_sent_count" integer, "last_reminder_sent_at" timestamp with time zone)
@@ -3860,29 +3694,6 @@ $$;
 ALTER FUNCTION "public"."record_collection_reminder_sent"("p_loan_id" "uuid", "p_collection_month" "date", "p_channel" "text", "p_notes" "text", "p_created_by_user_id" "uuid") OWNER TO "postgres";
 
 
-CREATE OR REPLACE FUNCTION "public"."remove_system_backdated_penalty_accruals"("p_business_date" "date" DEFAULT "public"."get_business_date"()) RETURNS integer
-    LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO 'public'
-    AS $$
-DECLARE
-  v_deleted integer := 0;
-BEGIN
-  DELETE FROM public.penalty_accruals pa
-  USING public.loans l
-  WHERE l.id = pa.loan_id
-    AND COALESCE(l.is_backdated, false)
-    AND pa.accrual_date <= p_business_date
-    AND COALESCE(pa.provenance, 'system_accrual') = 'system_accrual';
-
-  GET DIAGNOSTICS v_deleted = ROW_COUNT;
-  RETURN v_deleted;
-END;
-$$;
-
-
-ALTER FUNCTION "public"."remove_system_backdated_penalty_accruals"("p_business_date" "date") OWNER TO "postgres";
-
-
 CREATE OR REPLACE FUNCTION "public"."replace_mfa_recovery_codes"("p_code_hashes" "text"[]) RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -3909,187 +3720,6 @@ $$;
 
 
 ALTER FUNCTION "public"."replace_mfa_recovery_codes"("p_code_hashes" "text"[]) OWNER TO "postgres";
-
-
-CREATE OR REPLACE FUNCTION "public"."reset_simulation_derived_state"("p_restart_date" "date") RETURNS "jsonb"
-    LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO 'public'
-    AS $$
-DECLARE
-  v_deleted_repayments integer := 0;
-  v_reset_schedules integer := 0;
-  v_deleted_penalties integer := 0;
-  v_deleted_notices integer := 0;
-  v_recomputed_loans integer := 0;
-BEGIN
-  IF p_restart_date IS NULL THEN
-    RAISE EXCEPTION 'p_restart_date is required';
-  END IF;
-
-  WITH target_loans AS (
-    SELECT id
-    FROM public.loans
-    WHERE deleted_at IS NULL
-  ),
-  delete_repayments AS (
-    DELETE FROM public.repayments r
-    USING target_loans tl
-    WHERE r.loan_id = tl.id
-      AND r.deleted_at IS NULL
-    RETURNING r.id
-  ),
-  reset_schedules AS (
-    UPDATE public.repayment_schedules rs
-    SET
-      status = CASE WHEN rs.due_date < p_restart_date THEN 'overdue' ELSE 'pending' END,
-      paid_date = NULL,
-      paid_amount = 0,
-      updated_at = NOW()
-    FROM target_loans tl
-    WHERE rs.loan_id = tl.id
-    RETURNING rs.id
-  )
-  SELECT
-    COALESCE((SELECT COUNT(*) FROM delete_repayments), 0),
-    COALESCE((SELECT COUNT(*) FROM reset_schedules), 0)
-  INTO v_deleted_repayments, v_reset_schedules;
-
-  DELETE FROM public.penalty_accruals
-  WHERE accrual_date >= p_restart_date;
-  GET DIAGNOSTICS v_deleted_penalties = ROW_COUNT;
-
-  DELETE FROM public.loan_notices
-  WHERE notice_type IN ('initial', 'final_7day')
-    AND notice_date >= p_restart_date;
-  GET DIAGNOSTICS v_deleted_notices = ROW_COUNT;
-
-  WITH repayment_totals AS (
-    SELECT
-      loan_id,
-      COALESCE(SUM(amount), 0)::numeric AS total_paid,
-      COALESCE(SUM(principal_amount), 0)::numeric AS principal_paid,
-      COALESCE(SUM(interest_amount), 0)::numeric AS interest_paid,
-      MAX(payment_date) AS last_payment_date
-    FROM public.repayments
-    WHERE deleted_at IS NULL
-      AND status = 'confirmed'
-    GROUP BY loan_id
-  ),
-  penalty_totals AS (
-    SELECT
-      loan_id,
-      COALESCE(SUM(penalty_amount), 0)::numeric AS accrued_penalties
-    FROM public.penalty_accruals
-    GROUP BY loan_id
-  ),
-  schedule_stats AS (
-    SELECT
-      loan_id,
-      COUNT(*) FILTER (WHERE status = 'paid')::integer AS payments_made,
-      MIN(due_date) FILTER (WHERE status IN ('pending', 'overdue', 'partial')) AS next_payment_date
-    FROM public.repayment_schedules
-    GROUP BY loan_id
-  ),
-  recalc AS (
-    SELECT
-      l.id,
-      l.status AS current_status,
-      l.contractual_due_date,
-      COALESCE(rt.total_paid, 0)::numeric AS total_paid,
-      COALESCE(rt.principal_paid, 0)::numeric AS principal_paid,
-      COALESCE(rt.interest_paid, 0)::numeric AS interest_paid,
-      GREATEST(COALESCE(l.principal_amount, 0) - COALESCE(rt.principal_paid, 0), 0)::numeric AS outstanding_principal,
-      GREATEST(COALESCE(l.total_interest, 0) - COALESCE(rt.interest_paid, 0), 0)::numeric AS outstanding_interest,
-      COALESCE(pt.accrued_penalties, 0)::numeric AS accrued_penalties,
-      COALESCE(ss.payments_made, 0)::integer AS payments_made,
-      GREATEST(COALESCE(l.term_months, 0) - COALESCE(ss.payments_made, 0), 0)::integer AS payments_remaining,
-      rt.last_payment_date,
-      ss.next_payment_date,
-      COALESCE(l.grace_period_days, 5)::integer AS grace_days
-    FROM public.loans l
-    LEFT JOIN repayment_totals rt ON rt.loan_id = l.id
-    LEFT JOIN penalty_totals pt ON pt.loan_id = l.id
-    LEFT JOIN schedule_stats ss ON ss.loan_id = l.id
-    WHERE l.deleted_at IS NULL
-  ),
-  calc AS (
-    SELECT
-      r.*,
-      (r.outstanding_principal + r.outstanding_interest) AS principal_interest_outstanding,
-      (r.outstanding_principal + r.outstanding_interest + r.accrued_penalties)::numeric AS total_outstanding,
-      CASE
-        WHEN (r.outstanding_principal + r.outstanding_interest) <= 0
-          OR r.contractual_due_date IS NULL
-          OR p_restart_date < r.contractual_due_date
-          THEN 0
-        ELSE GREATEST((p_restart_date - r.contractual_due_date)::integer, 0)
-      END::integer AS days_overdue,
-      CASE
-        WHEN r.contractual_due_date IS NULL THEN false
-        WHEN p_restart_date >= r.contractual_due_date THEN true
-        ELSE false
-      END AS due_reached,
-      CASE
-        WHEN r.contractual_due_date IS NULL THEN NULL
-        ELSE (r.contractual_due_date + (r.grace_days || ' days')::INTERVAL)::date
-      END AS grace_period_end_date_calc
-    FROM recalc r
-  ),
-  final_calc AS (
-    SELECT
-      c.*,
-      CASE
-        WHEN c.current_status = 'defaulted' THEN 'defaulted'
-        WHEN c.current_status = 'written_off' THEN 'written_off'
-        WHEN c.current_status = 'cancelled' THEN 'cancelled'
-        WHEN c.total_outstanding <= 0 AND c.payments_remaining = 0 THEN 'completed'
-        WHEN c.principal_interest_outstanding <= 0 THEN 'active'
-        WHEN NOT c.due_reached THEN 'active'
-        WHEN c.days_overdue < c.grace_days THEN 'grace_period'
-        ELSE 'penalized'
-      END AS status_calc
-    FROM calc c
-  )
-  UPDATE public.loans l
-  SET
-    total_paid = c.total_paid,
-    principal_paid = c.principal_paid,
-    interest_paid = c.interest_paid,
-    outstanding_principal = c.outstanding_principal,
-    outstanding_interest = c.outstanding_interest,
-    accrued_penalties = c.accrued_penalties,
-    total_outstanding = c.total_outstanding,
-    payments_made = c.payments_made,
-    payments_remaining = c.payments_remaining,
-    last_payment_date = c.last_payment_date,
-    next_payment_date = c.next_payment_date,
-    days_overdue = c.days_overdue,
-    grace_period_days = c.grace_days,
-    grace_period_end_date = c.grace_period_end_date_calc,
-    status = c.status_calc,
-    final_notice_date = CASE WHEN c.status_calc = 'defaulted' THEN l.final_notice_date ELSE NULL END,
-    final_notice_expiry_date = CASE WHEN c.status_calc = 'defaulted' THEN l.final_notice_expiry_date ELSE NULL END,
-    updated_at = NOW()
-  FROM final_calc c
-  WHERE l.id = c.id;
-
-  GET DIAGNOSTICS v_recomputed_loans = ROW_COUNT;
-
-  REFRESH MATERIALIZED VIEW public.mv_par30;
-
-  RETURN jsonb_build_object(
-    'deleted_repayments', v_deleted_repayments,
-    'reset_schedules', v_reset_schedules,
-    'deleted_penalties', v_deleted_penalties,
-    'deleted_notices', v_deleted_notices,
-    'recomputed_loans', v_recomputed_loans,
-    'restart_date', p_restart_date
-  );
-END;
-$$;
-
-
-ALTER FUNCTION "public"."reset_simulation_derived_state"("p_restart_date" "date") OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."reverse_repayment"("p_repayment_id" "uuid", "p_reason" "text" DEFAULT NULL::"text") RETURNS "public"."repayments"
@@ -4200,7 +3830,7 @@ BEGIN
 
   PERFORM public.reconcile_loan_from_factual_tables(
     v_repayment.loan_id,
-    COALESCE(v_repayment.payment_date, public.get_business_date())
+    COALESCE(v_repayment.payment_date, CURRENT_DATE)
   );
 
   RETURN v_repayment;
@@ -4209,108 +3839,6 @@ $$;
 
 
 ALTER FUNCTION "public"."reverse_repayment"("p_repayment_id" "uuid", "p_reason" "text") OWNER TO "postgres";
-
-
-CREATE OR REPLACE FUNCTION "public"."save_backdated_month_end_penalty_row"("p_loan_id" "uuid", "p_target_month" "date", "p_accrual_date" "date", "p_outstanding_balance" numeric, "p_penalty_rate" numeric, "p_penalty_amount" numeric, "p_status" "text" DEFAULT 'accrued'::"text", "p_days_past_due" integer DEFAULT 0, "p_amount" numeric DEFAULT 0, "p_business_date" "date" DEFAULT "public"."get_business_date"()) RETURNS TABLE("inserted_count" integer, "selected_month" "date")
-    LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO 'public'
-    AS $$
-DECLARE
-  v_actor uuid := auth.uid();
-  v_actor_ok boolean := false;
-  v_month_start date := date_trunc('month', COALESCE(p_target_month, p_accrual_date))::date;
-  v_accrual_date date := COALESCE(p_accrual_date, (date_trunc('month', COALESCE(p_target_month, p_accrual_date)) + INTERVAL '1 month - 1 day')::date);
-  v_existing_id uuid := NULL;
-  v_normalized_status text := CASE WHEN p_status = 'on_time' THEN 'on_time' ELSE 'accrued' END;
-  v_outstanding_balance numeric(15, 2) := ROUND(GREATEST(COALESCE(p_outstanding_balance, 0), 0), 2)::numeric(15, 2);
-  v_penalty_rate numeric(15, 4) := ROUND(GREATEST(COALESCE(p_penalty_rate, 0), 0), 4)::numeric(15, 4);
-  v_penalty_amount numeric(15, 2) := ROUND(GREATEST(COALESCE(p_penalty_amount, 0), 0), 2)::numeric(15, 2);
-  v_amount numeric(15, 2) := ROUND(GREATEST(COALESCE(p_amount, 0), 0), 2)::numeric(15, 2);
-  v_days_past_due integer := GREATEST(COALESCE(p_days_past_due, 0), 0);
-BEGIN
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.users u
-    WHERE u.id = v_actor
-      AND u.status = 'active'
-      AND u.role IN ('admin', 'super_admin', 'credit_officer', 'head_of_credit')
-      AND u.deleted_at IS NULL
-  )
-  INTO v_actor_ok;
-
-  IF NOT v_actor_ok THEN
-    RAISE EXCEPTION 'User is not allowed to save penalty accruals';
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.loans l
-    WHERE l.id = p_loan_id
-      AND l.deleted_at IS NULL
-  ) THEN
-    RAISE EXCEPTION 'Loan not found';
-  END IF;
-
-  SELECT pa.id
-  INTO v_existing_id
-  FROM public.penalty_accruals pa
-  WHERE pa.loan_id = p_loan_id
-    AND date_trunc('month', pa.accrual_date) = v_month_start
-  ORDER BY pa.accrual_date DESC, pa.created_at DESC, pa.id DESC
-  LIMIT 1;
-
-  IF FOUND THEN
-    UPDATE public.penalty_accruals
-    SET
-      accrual_date = v_accrual_date,
-      outstanding_balance = v_outstanding_balance,
-      penalty_rate = v_penalty_rate,
-      penalty_amount = CASE WHEN v_normalized_status = 'on_time' THEN 0 ELSE v_penalty_amount END,
-      amount = v_amount,
-      status = v_normalized_status,
-      provenance = 'manual_mark',
-      days_past_due = v_days_past_due
-    WHERE id = v_existing_id;
-  ELSE
-    INSERT INTO public.penalty_accruals (
-      loan_id,
-      accrual_date,
-      outstanding_balance,
-      penalty_rate,
-      penalty_amount,
-      amount,
-      status,
-      provenance,
-      days_past_due
-    ) VALUES (
-      p_loan_id,
-      v_accrual_date,
-      v_outstanding_balance,
-      v_penalty_rate,
-      CASE WHEN v_normalized_status = 'on_time' THEN 0 ELSE v_penalty_amount END,
-      v_amount,
-      v_normalized_status,
-      'manual_mark',
-      v_days_past_due
-    )
-    RETURNING id INTO v_existing_id;
-  END IF;
-
-  DELETE FROM public.penalty_accruals
-  WHERE loan_id = p_loan_id
-    AND date_trunc('month', accrual_date) = v_month_start
-    AND id <> v_existing_id;
-
-  PERFORM public.reconcile_backdated_manual_penalty_totals(p_business_date);
-
-  inserted_count := 1;
-  selected_month := v_month_start;
-  RETURN NEXT;
-END;
-$$;
-
-
-ALTER FUNCTION "public"."save_backdated_month_end_penalty_row"("p_loan_id" "uuid", "p_target_month" "date", "p_accrual_date" "date", "p_outstanding_balance" numeric, "p_penalty_rate" numeric, "p_penalty_amount" numeric, "p_status" "text", "p_days_past_due" integer, "p_amount" numeric, "p_business_date" "date") OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."set_document_signatures_updated_at"() RETURNS "trigger"
@@ -4365,7 +3893,7 @@ $$;
 ALTER FUNCTION "public"."set_user_preferences_updated_at"() OWNER TO "postgres";
 
 
-CREATE OR REPLACE FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid", "p_payment_date" "date" DEFAULT "public"."get_business_date"()) RETURNS boolean
+CREATE OR REPLACE FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid") RETURNS boolean
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -4445,13 +3973,13 @@ BEGIN
     v_repayment_number,
     v_loan.id,
     NULL,
-    p_payment_date,
+    CURRENT_DATE,
     v_residual_total,
     v_residual_principal,
     v_residual_interest,
     v_residual_penalty,
     'payroll_deduction',
-    format('PAYROLL-TRUEUP-%s', to_char(p_payment_date, 'YYYYMMDD')),
+    format('PAYROLL-TRUEUP-%s', to_char(CURRENT_DATE, 'YYYYMMDD')),
     NULL,
     'confirmed',
     NULL,
@@ -4471,7 +3999,7 @@ BEGIN
     status = 'completed',
     next_payment_date = NULL,
     days_overdue = 0,
-    last_payment_date = p_payment_date,
+    last_payment_date = CURRENT_DATE,
     updated_at = NOW()
   WHERE id = v_loan.id;
 
@@ -4486,7 +4014,7 @@ BEGIN
     'Auto payroll true-up settled residual outstanding after final installment',
     jsonb_build_object(
       'payment_method', 'payroll_deduction',
-      'payment_date', p_payment_date,
+      'payment_date', CURRENT_DATE,
       'amount', v_residual_total,
       'principal_amount', v_residual_principal,
       'interest_amount', v_residual_interest,
@@ -4500,7 +4028,7 @@ END;
 $$;
 
 
-ALTER FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid", "p_payment_date" "date") OWNER TO "postgres";
+ALTER FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid") OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."sync_collection_from_confirmed_repayment"("p_repayment_id" "uuid") RETURNS "uuid"
@@ -4552,7 +4080,7 @@ BEGIN
     v_repayment.id,
     v_repayment.loan_id,
     v_client_id,
-    COALESCE(v_repayment.payment_date, public.get_business_date()),
+    COALESCE(v_repayment.payment_date, CURRENT_DATE),
     GREATEST(0, COALESCE(v_repayment.received_amount, v_repayment.amount, 0)),
     GREATEST(0, COALESCE(v_repayment.principal_amount, 0)),
     GREATEST(0, COALESCE(v_repayment.interest_amount, 0)),
@@ -4667,7 +4195,7 @@ BEGIN
     RETURN;
   END IF;
 
-  v_effective_payment_date := COALESCE(v_repayment.payment_date, public.get_business_date());
+  v_effective_payment_date := COALESCE(v_repayment.payment_date, CURRENT_DATE);
   v_received_amount := GREATEST(0, COALESCE(v_repayment.received_amount, v_repayment.amount, 0));
 
   IF v_repayment.schedule_id IS NOT NULL THEN
@@ -5095,8 +4623,8 @@ CREATE TABLE IF NOT EXISTS "public"."client_communications" (
     "sent_at" timestamp without time zone,
     "created_by_user_id" "uuid",
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT "client_communications_communication_type_check" CHECK ((("communication_type")::"text" = ANY ((ARRAY['email'::character varying, 'sms'::character varying, 'whatsapp'::character varying, 'phone'::character varying, 'in_person'::character varying, 'letter'::character varying])::"text"[]))),
-    CONSTRAINT "client_communications_direction_check" CHECK ((("direction")::"text" = ANY ((ARRAY['inbound'::character varying, 'outbound'::character varying])::"text"[])))
+    CONSTRAINT "client_communications_communication_type_check" CHECK ((("communication_type")::"text" = ANY (ARRAY[('email'::character varying)::"text", ('sms'::character varying)::"text", ('whatsapp'::character varying)::"text", ('phone'::character varying)::"text", ('in_person'::character varying)::"text", ('letter'::character varying)::"text"]))),
+    CONSTRAINT "client_communications_direction_check" CHECK ((("direction")::"text" = ANY (ARRAY[('inbound'::character varying)::"text", ('outbound'::character varying)::"text"])))
 );
 
 
@@ -5140,13 +4668,13 @@ CREATE TABLE IF NOT EXISTS "public"."clients" (
     "other_income" numeric(15,2),
     "total_gross_income" numeric(15,2),
     "net_take_home_pay" numeric(15,2),
-    CONSTRAINT "check_gender" CHECK (((("gender")::"text" = ANY ((ARRAY['male'::character varying, 'female'::character varying, 'other'::character varying])::"text"[])) OR ("gender" IS NULL))),
-    CONSTRAINT "check_title" CHECK (((("title")::"text" = ANY ((ARRAY['Prof'::character varying, 'Dr'::character varying, 'Mr'::character varying, 'Mrs'::character varying, 'Ms'::character varying])::"text"[])) OR ("title" IS NULL))),
+    CONSTRAINT "check_gender" CHECK (((("gender")::"text" = ANY (ARRAY[('male'::character varying)::"text", ('female'::character varying)::"text", ('other'::character varying)::"text"])) OR ("gender" IS NULL))),
+    CONSTRAINT "check_title" CHECK (((("title")::"text" = ANY (ARRAY[('Prof'::character varying)::"text", ('Dr'::character varying)::"text", ('Mr'::character varying)::"text", ('Mrs'::character varying)::"text", ('Ms'::character varying)::"text"])) OR ("title" IS NULL))),
     CONSTRAINT "clients_dependents_check" CHECK (("dependents" >= 0)),
-    CONSTRAINT "clients_id_type_check" CHECK ((("id_type")::"text" = ANY ((ARRAY['national_id'::character varying, 'passport'::character varying, 'drivers_license'::character varying])::"text"[]))),
-    CONSTRAINT "clients_marital_status_check" CHECK ((("marital_status")::"text" = ANY ((ARRAY['single'::character varying, 'married'::character varying, 'divorced'::character varying, 'widowed'::character varying, 'separated'::character varying])::"text"[]))),
-    CONSTRAINT "clients_preferred_contact_method_check" CHECK ((("preferred_contact_method")::"text" = ANY ((ARRAY['email'::character varying, 'phone'::character varying, 'sms'::character varying])::"text"[]))),
-    CONSTRAINT "clients_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['active'::character varying, 'inactive'::character varying, 'blacklisted'::character varying])::"text"[])))
+    CONSTRAINT "clients_id_type_check" CHECK ((("id_type")::"text" = ANY (ARRAY[('national_id'::character varying)::"text", ('passport'::character varying)::"text", ('drivers_license'::character varying)::"text"]))),
+    CONSTRAINT "clients_marital_status_check" CHECK ((("marital_status")::"text" = ANY (ARRAY[('single'::character varying)::"text", ('married'::character varying)::"text", ('divorced'::character varying)::"text", ('widowed'::character varying)::"text", ('separated'::character varying)::"text"]))),
+    CONSTRAINT "clients_preferred_contact_method_check" CHECK ((("preferred_contact_method")::"text" = ANY (ARRAY[('email'::character varying)::"text", ('phone'::character varying)::"text", ('sms'::character varying)::"text"]))),
+    CONSTRAINT "clients_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('active'::character varying)::"text", ('inactive'::character varying)::"text", ('blacklisted'::character varying)::"text"])))
 );
 
 
@@ -5373,9 +4901,9 @@ CREATE TABLE IF NOT EXISTS "public"."documents" (
     "expiry_date" timestamp without time zone,
     "application_id" "uuid",
     "id_type" character varying(20),
-    CONSTRAINT "documents_document_type_check" CHECK ((("document_type")::"text" = ANY ((ARRAY['id'::character varying, 'payslip'::character varying, 'verification'::character varying, 'psm'::character varying, 'business_certificate'::character varying, 'bank_statement'::character varying, 'lpo'::character varying, 'mou'::character varying, 'collateral'::character varying, 'loan_application_form'::character varying, 'facility_offer_letter'::character varying, 'loan_agreement_form'::character varying, 'loan_acknowledgement_form'::character varying, 'pledge_of_surety'::character varying, 'other'::character varying])::"text"[]))),
-    CONSTRAINT "documents_entity_type_check" CHECK ((("entity_type")::"text" = ANY ((ARRAY['client'::character varying, 'application'::character varying, 'loan'::character varying])::"text"[]))),
-    CONSTRAINT "documents_id_type_check" CHECK ((("id_type" IS NULL) OR (("id_type")::"text" = ANY ((ARRAY['national_id'::character varying, 'passport'::character varying, 'drivers_license'::character varying])::"text"[]))))
+    CONSTRAINT "documents_document_type_check" CHECK ((("document_type")::"text" = ANY (ARRAY[('id'::character varying)::"text", ('payslip'::character varying)::"text", ('verification'::character varying)::"text", ('psm'::character varying)::"text", ('business_certificate'::character varying)::"text", ('bank_statement'::character varying)::"text", ('lpo'::character varying)::"text", ('mou'::character varying)::"text", ('collateral'::character varying)::"text", ('loan_application_form'::character varying)::"text", ('facility_offer_letter'::character varying)::"text", ('loan_agreement_form'::character varying)::"text", ('loan_acknowledgement_form'::character varying)::"text", ('pledge_of_surety'::character varying)::"text", ('other'::character varying)::"text"]))),
+    CONSTRAINT "documents_entity_type_check" CHECK ((("entity_type")::"text" = ANY (ARRAY[('client'::character varying)::"text", ('application'::character varying)::"text", ('loan'::character varying)::"text"]))),
+    CONSTRAINT "documents_id_type_check" CHECK ((("id_type" IS NULL) OR (("id_type")::"text" = ANY (ARRAY[('national_id'::character varying)::"text", ('passport'::character varying)::"text", ('drivers_license'::character varying)::"text"]))))
 );
 
 
@@ -5426,8 +4954,8 @@ CREATE TABLE IF NOT EXISTS "public"."financial_journal" (
     "created_by_user_id" "uuid",
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "metadata" "jsonb",
-    CONSTRAINT "financial_journal_journal_type_check" CHECK ((("journal_type")::"text" = ANY ((ARRAY['disbursement'::character varying, 'repayment'::character varying, 'fee'::character varying, 'penalty'::character varying, 'reversal'::character varying, 'commission'::character varying, 'settlement'::character varying, 'other'::character varying])::"text"[]))),
-    CONSTRAINT "financial_journal_related_entity_type_check" CHECK ((("related_entity_type")::"text" = ANY ((ARRAY['loan'::character varying, 'repayment'::character varying, 'application'::character varying, 'client'::character varying, 'commission'::character varying])::"text"[])))
+    CONSTRAINT "financial_journal_journal_type_check" CHECK ((("journal_type")::"text" = ANY (ARRAY[('disbursement'::character varying)::"text", ('repayment'::character varying)::"text", ('fee'::character varying)::"text", ('penalty'::character varying)::"text", ('reversal'::character varying)::"text", ('commission'::character varying)::"text", ('settlement'::character varying)::"text", ('other'::character varying)::"text"]))),
+    CONSTRAINT "financial_journal_related_entity_type_check" CHECK ((("related_entity_type")::"text" = ANY (ARRAY[('loan'::character varying)::"text", ('repayment'::character varying)::"text", ('application'::character varying)::"text", ('client'::character varying)::"text", ('commission'::character varying)::"text"])))
 );
 
 
@@ -5441,7 +4969,7 @@ CREATE TABLE IF NOT EXISTS "public"."financial_journal_entries" (
     "account" character varying NOT NULL,
     "amount" numeric(18,2) NOT NULL,
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT "financial_journal_entries_entry_type_check" CHECK ((("entry_type")::"text" = ANY ((ARRAY['debit'::character varying, 'credit'::character varying])::"text"[])))
+    CONSTRAINT "financial_journal_entries_entry_type_check" CHECK ((("entry_type")::"text" = ANY (ARRAY[('debit'::character varying)::"text", ('credit'::character varying)::"text"])))
 );
 
 
@@ -5468,7 +4996,7 @@ CREATE TABLE IF NOT EXISTS "public"."loan_application_status_history" (
     "changed_by_user_id" "uuid",
     "notes" "text",
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT "loan_application_status_history_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['draft'::character varying, 'submitted'::character varying, 'under_review'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying])::"text"[])))
+    CONSTRAINT "loan_application_status_history_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('draft'::character varying)::"text", ('submitted'::character varying)::"text", ('under_review'::character varying)::"text", ('approved'::character varying)::"text", ('rejected'::character varying)::"text", ('cancelled'::character varying)::"text"])))
 );
 
 
@@ -5484,7 +5012,7 @@ CREATE TABLE IF NOT EXISTS "public"."loan_audit_logs" (
     "new_value" "jsonb",
     "changed_by_user_id" "uuid",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    CONSTRAINT "loan_audit_logs_event_type_check" CHECK ((("event_type")::"text" = ANY ((ARRAY['penalty_accrual'::character varying, 'status_change'::character varying, 'notice_issued'::character varying, 'threshold_flag'::character varying, 'manual_override'::character varying, 'collateral_endorsed'::character varying, 'disbursement'::character varying, 'repayment'::character varying, 'extension'::character varying, 'other'::character varying])::"text"[])))
+    CONSTRAINT "loan_audit_logs_event_type_check" CHECK ((("event_type")::"text" = ANY (ARRAY[('penalty_accrual'::character varying)::"text", ('status_change'::character varying)::"text", ('notice_issued'::character varying)::"text", ('threshold_flag'::character varying)::"text", ('manual_override'::character varying)::"text", ('collateral_endorsed'::character varying)::"text", ('disbursement'::character varying)::"text", ('repayment'::character varying)::"text", ('extension'::character varying)::"text", ('other'::character varying)::"text"])))
 );
 
 
@@ -5537,7 +5065,7 @@ CREATE TABLE IF NOT EXISTS "public"."loan_extension_requests" (
     "rejection_reason" "text",
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "updated_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT "loan_extension_requests_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying])::"text"[])))
+    CONSTRAINT "loan_extension_requests_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('pending'::character varying)::"text", ('approved'::character varying)::"text", ('rejected'::character varying)::"text"])))
 );
 
 
@@ -5556,8 +5084,8 @@ CREATE TABLE IF NOT EXISTS "public"."loan_notices" (
     "created_by_user_id" "uuid",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    CONSTRAINT "loan_notices_delivery_status_check" CHECK ((("delivery_status")::"text" = ANY ((ARRAY['pending'::character varying, 'delivered'::character varying, 'failed'::character varying])::"text"[]))),
-    CONSTRAINT "loan_notices_notice_type_check" CHECK ((("notice_type")::"text" = ANY ((ARRAY['initial'::character varying, 'final_7day'::character varying])::"text"[])))
+    CONSTRAINT "loan_notices_delivery_status_check" CHECK ((("delivery_status")::"text" = ANY (ARRAY[('pending'::character varying)::"text", ('delivered'::character varying)::"text", ('failed'::character varying)::"text"]))),
+    CONSTRAINT "loan_notices_notice_type_check" CHECK ((("notice_type")::"text" = ANY (ARRAY[('initial'::character varying)::"text", ('final_7day'::character varying)::"text"])))
 );
 
 
@@ -5632,13 +5160,13 @@ CREATE TABLE IF NOT EXISTS "public"."loan_products" (
     "grace_period_days" integer DEFAULT 5 NOT NULL,
     CONSTRAINT "loan_products_check" CHECK (("max_amount" >= "min_amount")),
     CONSTRAINT "loan_products_check1" CHECK (("max_term" >= "min_term")),
-    CONSTRAINT "loan_products_interest_method_check" CHECK ((("interest_method")::"text" = ANY ((ARRAY['simple_compound'::character varying, 'true_compound'::character varying, 'reducing_balance'::character varying])::"text"[]))),
+    CONSTRAINT "loan_products_interest_method_check" CHECK ((("interest_method")::"text" = ANY (ARRAY[('simple_compound'::character varying)::"text", ('true_compound'::character varying)::"text", ('reducing_balance'::character varying)::"text"]))),
     CONSTRAINT "loan_products_interest_rate_check" CHECK (("interest_rate" >= (0)::numeric)),
     CONSTRAINT "loan_products_min_amount_check" CHECK (("min_amount" > (0)::numeric)),
     CONSTRAINT "loan_products_min_term_check" CHECK (("min_term" > 0)),
     CONSTRAINT "loan_products_processing_fee_check" CHECK (("processing_fee" >= (0)::numeric)),
-    CONSTRAINT "loan_products_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['active'::character varying, 'inactive'::character varying])::"text"[]))),
-    CONSTRAINT "loan_products_type_check" CHECK ((("type")::"text" = ANY ((ARRAY['civil'::character varying, 'business'::character varying, 'contract'::character varying, 'private_employee'::character varying, 'group'::character varying])::"text"[])))
+    CONSTRAINT "loan_products_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('active'::character varying)::"text", ('inactive'::character varying)::"text"]))),
+    CONSTRAINT "loan_products_type_check" CHECK ((("type")::"text" = ANY (ARRAY[('civil'::character varying)::"text", ('business'::character varying)::"text", ('contract'::character varying)::"text", ('private_employee'::character varying)::"text", ('group'::character varying)::"text"])))
 );
 
 
@@ -5668,7 +5196,7 @@ CREATE TABLE IF NOT EXISTS "public"."repayment_schedules" (
     "penalty_amount" numeric(18,2) DEFAULT 0 NOT NULL,
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "updated_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT "repayment_schedules_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['pending'::character varying, 'paid'::character varying, 'overdue'::character varying, 'skipped'::character varying, 'partial'::character varying])::"text"[])))
+    CONSTRAINT "repayment_schedules_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('pending'::character varying)::"text", ('paid'::character varying)::"text", ('overdue'::character varying)::"text", ('skipped'::character varying)::"text", ('partial'::character varying)::"text"])))
 );
 
 
@@ -5681,15 +5209,15 @@ CREATE MATERIALIZED VIEW "public"."mv_par30" AS
     "l"."product_id",
     "sum"(
         CASE
-            WHEN (("rs"."due_date" <= ("public"."get_business_date"() - 30)) AND (("rs"."status")::"text" <> 'paid'::"text")) THEN "rs"."total_amount"
+            WHEN (("rs"."due_date" <= (CURRENT_DATE - 30)) AND (("rs"."status")::"text" <> 'paid'::"text")) THEN "rs"."total_amount"
             ELSE (0)::numeric
         END) AS "past_due_amount",
     "sum"(
         CASE
-            WHEN ("rs"."due_date" <= ("public"."get_business_date"() - 30)) THEN 1
+            WHEN ("rs"."due_date" <= (CURRENT_DATE - 30)) THEN 1
             ELSE 0
         END) AS "past_due_count",
-    "public"."get_business_date"() AS "as_of"
+    CURRENT_DATE AS "as_of"
    FROM ("public"."loans" "l"
      JOIN "public"."repayment_schedules" "rs" ON (("rs"."loan_id" = "l"."id")))
   GROUP BY "l"."id", "l"."client_id", "l"."product_id"
@@ -5710,8 +5238,8 @@ CREATE TABLE IF NOT EXISTS "public"."notifications" (
     "is_read" boolean DEFAULT false NOT NULL,
     "read_at" timestamp without time zone,
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT "notifications_entity_type_check" CHECK ((("entity_type")::"text" = ANY ((ARRAY['application'::character varying, 'loan'::character varying, 'repayment'::character varying, 'commission'::character varying, 'system'::character varying])::"text"[]))),
-    CONSTRAINT "notifications_notification_type_check" CHECK ((("notification_type")::"text" = ANY ((ARRAY['application_submitted'::character varying, 'application_approved'::character varying, 'application_rejected'::character varying, 'loan_disbursed'::character varying, 'payment_due'::character varying, 'payment_overdue'::character varying, 'payment_received'::character varying, 'commission_earned'::character varying, 'commission_paid'::character varying, 'system_announcement'::character varying, 'other'::character varying])::"text"[])))
+    CONSTRAINT "notifications_entity_type_check" CHECK ((("entity_type")::"text" = ANY (ARRAY[('application'::character varying)::"text", ('loan'::character varying)::"text", ('repayment'::character varying)::"text", ('commission'::character varying)::"text", ('system'::character varying)::"text"]))),
+    CONSTRAINT "notifications_notification_type_check" CHECK ((("notification_type")::"text" = ANY (ARRAY[('application_submitted'::character varying)::"text", ('application_approved'::character varying)::"text", ('application_rejected'::character varying)::"text", ('loan_disbursed'::character varying)::"text", ('payment_due'::character varying)::"text", ('payment_overdue'::character varying)::"text", ('payment_received'::character varying)::"text", ('commission_earned'::character varying)::"text", ('commission_paid'::character varying)::"text", ('system_announcement'::character varying)::"text", ('other'::character varying)::"text"])))
 );
 
 
@@ -5749,7 +5277,7 @@ CREATE TABLE IF NOT EXISTS "public"."payment_reconciliation" (
     "status" character varying DEFAULT 'unmatched'::character varying NOT NULL,
     "matched_at" timestamp without time zone,
     "created_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT "payment_reconciliation_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['unmatched'::character varying, 'auto_matched'::character varying, 'manual_review'::character varying, 'matched'::character varying, 'reconciled'::character varying])::"text"[])))
+    CONSTRAINT "payment_reconciliation_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('unmatched'::character varying)::"text", ('auto_matched'::character varying)::"text", ('manual_review'::character varying)::"text", ('matched'::character varying)::"text", ('reconciled'::character varying)::"text"])))
 );
 
 
@@ -5839,60 +5367,6 @@ CREATE TABLE IF NOT EXISTS "public"."roles" (
 ALTER TABLE "public"."roles" OWNER TO "postgres";
 
 
-CREATE TABLE IF NOT EXISTS "public"."simulation_job_runs" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "sim_date" "date" NOT NULL,
-    "job_name" "text" NOT NULL,
-    "status" "text" NOT NULL,
-    "started_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "finished_at" timestamp with time zone,
-    "error" "text",
-    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    CONSTRAINT "simulation_job_runs_status_check" CHECK (("status" = ANY (ARRAY['running'::"text", 'success'::"text", 'failed'::"text", 'skipped'::"text"])))
-);
-
-
-ALTER TABLE "public"."simulation_job_runs" OWNER TO "postgres";
-
-
-CREATE TABLE IF NOT EXISTS "public"."simulation_settings" (
-    "setting_key" "text" NOT NULL,
-    "setting_value" "text",
-    "setting_type" "text" DEFAULT 'string'::"text" NOT NULL,
-    "category" "text" DEFAULT 'simulation'::"text" NOT NULL,
-    "description" "text",
-    "is_public" boolean DEFAULT false NOT NULL,
-    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL
-);
-
-
-ALTER TABLE "public"."simulation_settings" OWNER TO "postgres";
-
-
-CREATE OR REPLACE VIEW "public"."simulation_state" WITH ("security_invoker"='true', "security_barrier"='true') AS
- SELECT COALESCE(( SELECT ("lower"("simulation_settings"."setting_value") = ANY (ARRAY['true'::"text", '1'::"text", 'yes'::"text", 'on'::"text"]))
-           FROM "public"."simulation_settings"
-          WHERE ("simulation_settings"."setting_key" = 'simulation.enabled'::"text")
-         LIMIT 1), false) AS "enabled",
-    COALESCE(( SELECT ("simulation_settings"."setting_value")::"date" AS "setting_value"
-           FROM "public"."simulation_settings"
-          WHERE ("simulation_settings"."setting_key" = 'simulation.current_business_date'::"text")
-         LIMIT 1), CURRENT_DATE) AS "current_business_date",
-    ( SELECT ("simulation_settings"."setting_value")::timestamp with time zone AS "setting_value"
-           FROM "public"."simulation_settings"
-          WHERE ("simulation_settings"."setting_key" = 'simulation.last_advanced_at'::"text")
-         LIMIT 1) AS "last_advanced_at",
-    COALESCE(( SELECT ("simulation_settings"."setting_value")::integer AS "setting_value"
-           FROM "public"."simulation_settings"
-          WHERE ("simulation_settings"."setting_key" = 'simulation.version'::"text")
-         LIMIT 1), 1) AS "version";
-
-
-ALTER VIEW "public"."simulation_state" OWNER TO "postgres";
-
-
 CREATE TABLE IF NOT EXISTS "public"."user_mfa_recovery_codes" (
     "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
     "user_id" "uuid" NOT NULL,
@@ -5928,9 +5402,9 @@ CREATE TABLE IF NOT EXISTS "public"."users" (
     "updated_at" timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "deleted_at" timestamp without time zone,
     "role_id" "uuid",
-    CONSTRAINT "users_credit_officer_loan_type_check" CHECK ((("credit_officer_loan_type")::"text" = ANY ((ARRAY['civil'::character varying, 'business'::character varying, 'contract'::character varying, 'private_employee'::character varying, 'group'::character varying])::"text"[]))),
-    CONSTRAINT "users_role_check" CHECK ((("role")::"text" = ANY ((ARRAY['admin'::character varying, 'credit_officer'::character varying, 'head_of_credit'::character varying, 'super_admin'::character varying])::"text"[]))),
-    CONSTRAINT "users_status_check" CHECK ((("status")::"text" = ANY ((ARRAY['active'::character varying, 'inactive'::character varying, 'suspended'::character varying])::"text"[])))
+    CONSTRAINT "users_credit_officer_loan_type_check" CHECK ((("credit_officer_loan_type")::"text" = ANY (ARRAY[('civil'::character varying)::"text", ('business'::character varying)::"text", ('contract'::character varying)::"text", ('private_employee'::character varying)::"text", ('group'::character varying)::"text"]))),
+    CONSTRAINT "users_role_check" CHECK ((("role")::"text" = ANY (ARRAY[('admin'::character varying)::"text", ('credit_officer'::character varying)::"text", ('head_of_credit'::character varying)::"text", ('super_admin'::character varying)::"text"]))),
+    CONSTRAINT "users_status_check" CHECK ((("status")::"text" = ANY (ARRAY[('active'::character varying)::"text", ('inactive'::character varying)::"text", ('suspended'::character varying)::"text"])))
 );
 
 
@@ -6260,21 +5734,6 @@ ALTER TABLE ONLY "public"."roles"
 
 
 
-ALTER TABLE ONLY "public"."simulation_job_runs"
-    ADD CONSTRAINT "simulation_job_runs_pkey" PRIMARY KEY ("id");
-
-
-
-ALTER TABLE ONLY "public"."simulation_job_runs"
-    ADD CONSTRAINT "simulation_job_runs_sim_date_job_name_key" UNIQUE ("sim_date", "job_name");
-
-
-
-ALTER TABLE ONLY "public"."simulation_settings"
-    ADD CONSTRAINT "simulation_settings_pkey" PRIMARY KEY ("setting_key");
-
-
-
 ALTER TABLE ONLY "public"."user_mfa_recovery_codes"
     ADD CONSTRAINT "user_mfa_recovery_codes_pkey" PRIMARY KEY ("id");
 
@@ -6537,10 +5996,6 @@ CREATE INDEX "idx_loan_applications_deleted_at" ON "public"."loan_applications" 
 
 
 
-CREATE INDEX "idx_loan_applications_disbursement_date" ON "public"."loan_applications" USING "btree" ("disbursement_date") WHERE ("disbursement_date" IS NOT NULL);
-
-
-
 CREATE INDEX "idx_loan_applications_disbursement_method" ON "public"."loan_applications" USING "btree" ("disbursement_method") WHERE ("disbursement_method" IS NOT NULL);
 
 
@@ -6790,14 +6245,6 @@ CREATE INDEX "idx_schedules_due_date_status" ON "public"."repayment_schedules" U
 
 
 CREATE INDEX "idx_schedules_loan_status" ON "public"."repayment_schedules" USING "btree" ("loan_id", "status");
-
-
-
-CREATE INDEX "idx_simulation_job_runs_job_name" ON "public"."simulation_job_runs" USING "btree" ("job_name");
-
-
-
-CREATE INDEX "idx_simulation_job_runs_sim_date" ON "public"."simulation_job_runs" USING "btree" ("sim_date");
 
 
 
@@ -7377,9 +6824,9 @@ ALTER TABLE ONLY "public"."witnesses"
 
 CREATE POLICY "Admin and credit officers can update financial journals" ON "public"."financial_journal" FOR UPDATE USING ((("auth"."role"() = 'authenticated'::"text") AND (EXISTS ( SELECT 1
    FROM "public"."users"
-  WHERE (("users"."id" = "auth"."uid"()) AND (("users"."role")::"text" = ANY ((ARRAY['admin'::character varying, 'credit_officer'::character varying])::"text"[])) AND ("users"."deleted_at" IS NULL)))))) WITH CHECK ((("auth"."role"() = 'authenticated'::"text") AND (EXISTS ( SELECT 1
+  WHERE (("users"."id" = "auth"."uid"()) AND (("users"."role")::"text" = ANY (ARRAY[('admin'::character varying)::"text", ('credit_officer'::character varying)::"text"])) AND ("users"."deleted_at" IS NULL)))))) WITH CHECK ((("auth"."role"() = 'authenticated'::"text") AND (EXISTS ( SELECT 1
    FROM "public"."users"
-  WHERE (("users"."id" = "auth"."uid"()) AND (("users"."role")::"text" = ANY ((ARRAY['admin'::character varying, 'credit_officer'::character varying])::"text"[])) AND ("users"."deleted_at" IS NULL))))));
+  WHERE (("users"."id" = "auth"."uid"()) AND (("users"."role")::"text" = ANY (ARRAY[('admin'::character varying)::"text", ('credit_officer'::character varying)::"text"])) AND ("users"."deleted_at" IS NULL))))));
 
 
 
@@ -7649,6 +7096,9 @@ CREATE POLICY "documents_staff_write" ON "public"."documents" TO "authenticated"
 
 
 
+ALTER TABLE "public"."email_notification_queue" ENABLE ROW LEVEL SECURITY;
+
+
 ALTER TABLE "public"."financial_journal" ENABLE ROW LEVEL SECURITY;
 
 
@@ -7869,28 +7319,6 @@ ALTER TABLE "public"."role_permissions" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."roles" ENABLE ROW LEVEL SECURITY;
 
 
-ALTER TABLE "public"."simulation_job_runs" ENABLE ROW LEVEL SECURITY;
-
-
-CREATE POLICY "simulation_job_runs_admin_select" ON "public"."simulation_job_runs" FOR SELECT TO "authenticated" USING ("public"."is_admin_user"());
-
-
-
-CREATE POLICY "simulation_job_runs_admin_write" ON "public"."simulation_job_runs" TO "authenticated" USING ("public"."is_admin_user"()) WITH CHECK ("public"."is_admin_user"());
-
-
-
-ALTER TABLE "public"."simulation_settings" ENABLE ROW LEVEL SECURITY;
-
-
-CREATE POLICY "simulation_settings_admin_write" ON "public"."simulation_settings" TO "authenticated" USING ("public"."is_admin_user"()) WITH CHECK ("public"."is_admin_user"());
-
-
-
-CREATE POLICY "simulation_settings_select_admin_or_public" ON "public"."simulation_settings" FOR SELECT TO "authenticated" USING (("public"."is_admin_user"() OR ("is_public" = true)));
-
-
-
 ALTER TABLE "public"."user_mfa_recovery_codes" ENABLE ROW LEVEL SECURITY;
 
 
@@ -7945,23 +7373,10 @@ GRANT USAGE ON SCHEMA "public" TO "service_role";
 
 
 
-REVOKE ALL ON FUNCTION "public"."get_business_date"() FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."get_business_date"() TO "anon";
-GRANT ALL ON FUNCTION "public"."get_business_date"() TO "authenticated";
-GRANT ALL ON FUNCTION "public"."get_business_date"() TO "service_role";
-
-
-
-GRANT ALL ON FUNCTION "public"."accrue_reducing_balance_penalties_monthly"("p_business_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."accrue_reducing_balance_penalties_monthly"("p_business_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."accrue_reducing_balance_penalties_monthly"("p_business_date" "date") TO "service_role";
-
-
-
-REVOKE ALL ON FUNCTION "public"."advance_business_days"("p_days" integer) FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."advance_business_days"("p_days" integer) TO "anon";
-GRANT ALL ON FUNCTION "public"."advance_business_days"("p_days" integer) TO "authenticated";
-GRANT ALL ON FUNCTION "public"."advance_business_days"("p_days" integer) TO "service_role";
+REVOKE ALL ON FUNCTION "public"."accrue_reducing_balance_penalties_monthly"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."accrue_reducing_balance_penalties_monthly"() TO "anon";
+GRANT ALL ON FUNCTION "public"."accrue_reducing_balance_penalties_monthly"() TO "authenticated";
+GRANT ALL ON FUNCTION "public"."accrue_reducing_balance_penalties_monthly"() TO "service_role";
 
 
 
@@ -8110,6 +7525,7 @@ GRANT ALL ON FUNCTION "public"."enforce_application_document_uploader_is_creator
 
 
 
+REVOKE ALL ON FUNCTION "public"."evaluate_loans_daily"() FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."evaluate_loans_daily"() TO "anon";
 GRANT ALL ON FUNCTION "public"."evaluate_loans_daily"() TO "authenticated";
 GRANT ALL ON FUNCTION "public"."evaluate_loans_daily"() TO "service_role";
@@ -8297,34 +7713,23 @@ GRANT ALL ON FUNCTION "public"."queue_admin_approval_email_on_review"() TO "serv
 
 
 
-GRANT ALL ON FUNCTION "public"."reconcile_backdated_manual_penalty_totals"("p_business_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."reconcile_backdated_manual_penalty_totals"("p_business_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."reconcile_backdated_manual_penalty_totals"("p_business_date" "date") TO "service_role";
+REVOKE ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid") TO "anon";
+GRANT ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid") TO "service_role";
 
 
 
-REVOKE ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid", "p_as_of_date" "date") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid", "p_as_of_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid", "p_as_of_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."reconcile_loan_from_factual_tables"("p_loan_id" "uuid", "p_as_of_date" "date") TO "service_role";
-
-
-
-GRANT ALL ON FUNCTION "public"."reconcile_reducing_balance_penalty_totals"("p_business_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."reconcile_reducing_balance_penalty_totals"("p_business_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."reconcile_reducing_balance_penalty_totals"("p_business_date" "date") TO "service_role";
+REVOKE ALL ON FUNCTION "public"."reconcile_reducing_balance_penalty_totals"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."reconcile_reducing_balance_penalty_totals"() TO "anon";
+GRANT ALL ON FUNCTION "public"."reconcile_reducing_balance_penalty_totals"() TO "authenticated";
+GRANT ALL ON FUNCTION "public"."reconcile_reducing_balance_penalty_totals"() TO "service_role";
 
 
 
 GRANT ALL ON FUNCTION "public"."record_collection_reminder_sent"("p_loan_id" "uuid", "p_collection_month" "date", "p_channel" "text", "p_notes" "text", "p_created_by_user_id" "uuid") TO "anon";
 GRANT ALL ON FUNCTION "public"."record_collection_reminder_sent"("p_loan_id" "uuid", "p_collection_month" "date", "p_channel" "text", "p_notes" "text", "p_created_by_user_id" "uuid") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."record_collection_reminder_sent"("p_loan_id" "uuid", "p_collection_month" "date", "p_channel" "text", "p_notes" "text", "p_created_by_user_id" "uuid") TO "service_role";
-
-
-
-GRANT ALL ON FUNCTION "public"."remove_system_backdated_penalty_accruals"("p_business_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."remove_system_backdated_penalty_accruals"("p_business_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."remove_system_backdated_penalty_accruals"("p_business_date" "date") TO "service_role";
 
 
 
@@ -8335,24 +7740,10 @@ GRANT ALL ON FUNCTION "public"."replace_mfa_recovery_codes"("p_code_hashes" "tex
 
 
 
-REVOKE ALL ON FUNCTION "public"."reset_simulation_derived_state"("p_restart_date" "date") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."reset_simulation_derived_state"("p_restart_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."reset_simulation_derived_state"("p_restart_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."reset_simulation_derived_state"("p_restart_date" "date") TO "service_role";
-
-
-
 REVOKE ALL ON FUNCTION "public"."reverse_repayment"("p_repayment_id" "uuid", "p_reason" "text") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."reverse_repayment"("p_repayment_id" "uuid", "p_reason" "text") TO "anon";
 GRANT ALL ON FUNCTION "public"."reverse_repayment"("p_repayment_id" "uuid", "p_reason" "text") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."reverse_repayment"("p_repayment_id" "uuid", "p_reason" "text") TO "service_role";
-
-
-
-REVOKE ALL ON FUNCTION "public"."save_backdated_month_end_penalty_row"("p_loan_id" "uuid", "p_target_month" "date", "p_accrual_date" "date", "p_outstanding_balance" numeric, "p_penalty_rate" numeric, "p_penalty_amount" numeric, "p_status" "text", "p_days_past_due" integer, "p_amount" numeric, "p_business_date" "date") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."save_backdated_month_end_penalty_row"("p_loan_id" "uuid", "p_target_month" "date", "p_accrual_date" "date", "p_outstanding_balance" numeric, "p_penalty_rate" numeric, "p_penalty_amount" numeric, "p_status" "text", "p_days_past_due" integer, "p_amount" numeric, "p_business_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."save_backdated_month_end_penalty_row"("p_loan_id" "uuid", "p_target_month" "date", "p_accrual_date" "date", "p_outstanding_balance" numeric, "p_penalty_rate" numeric, "p_penalty_amount" numeric, "p_status" "text", "p_days_past_due" integer, "p_amount" numeric, "p_business_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."save_backdated_month_end_penalty_row"("p_loan_id" "uuid", "p_target_month" "date", "p_accrual_date" "date", "p_outstanding_balance" numeric, "p_penalty_rate" numeric, "p_penalty_amount" numeric, "p_status" "text", "p_days_past_due" integer, "p_amount" numeric, "p_business_date" "date") TO "service_role";
 
 
 
@@ -8380,10 +7771,10 @@ GRANT ALL ON FUNCTION "public"."set_user_preferences_updated_at"() TO "service_r
 
 
 
-REVOKE ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid", "p_payment_date" "date") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid", "p_payment_date" "date") TO "anon";
-GRANT ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid", "p_payment_date" "date") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid", "p_payment_date" "date") TO "service_role";
+REVOKE ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid") TO "anon";
+GRANT ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."settle_civil_loan_residual"("p_loan_id" "uuid") TO "service_role";
 
 
 
@@ -8578,6 +7969,8 @@ GRANT ALL ON TABLE "public"."repayment_schedules" TO "service_role";
 
 
 
+GRANT ALL ON TABLE "public"."mv_par30" TO "anon";
+GRANT ALL ON TABLE "public"."mv_par30" TO "authenticated";
 GRANT ALL ON TABLE "public"."mv_par30" TO "service_role";
 
 
@@ -8630,22 +8023,6 @@ GRANT ALL ON TABLE "public"."roles" TO "service_role";
 
 
 
-GRANT ALL ON TABLE "public"."simulation_job_runs" TO "anon";
-GRANT ALL ON TABLE "public"."simulation_job_runs" TO "authenticated";
-GRANT ALL ON TABLE "public"."simulation_job_runs" TO "service_role";
-
-
-
-GRANT ALL ON TABLE "public"."simulation_settings" TO "authenticated";
-GRANT ALL ON TABLE "public"."simulation_settings" TO "service_role";
-
-
-
-GRANT ALL ON TABLE "public"."simulation_state" TO "authenticated";
-GRANT ALL ON TABLE "public"."simulation_state" TO "service_role";
-
-
-
 GRANT ALL ON TABLE "public"."user_mfa_recovery_codes" TO "anon";
 GRANT ALL ON TABLE "public"."user_mfa_recovery_codes" TO "authenticated";
 GRANT ALL ON TABLE "public"."user_mfa_recovery_codes" TO "service_role";
@@ -8664,6 +8041,7 @@ GRANT ALL ON TABLE "public"."users" TO "service_role";
 
 
 
+GRANT ALL ON TABLE "public"."vw_par30_secure" TO "anon";
 GRANT ALL ON TABLE "public"."vw_par30_secure" TO "authenticated";
 GRANT ALL ON TABLE "public"."vw_par30_secure" TO "service_role";
 

@@ -6,13 +6,14 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { addDaysIso, getEffectiveBusinessDate } from '../_shared/businessDate.ts';
+import { addDaysIso, getTodayIsoDateUtc } from '../_shared/currentDate.ts';
 import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
-import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
+import { renderBodyFromLines, renderMicroFinanceEmailTemplate } from '../_shared/emailTemplate.ts';
+import { getFromEmail, getFromName } from '../_shared/emailConfig.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
-const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
-const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
+const FROM_EMAIL = getFromEmail();
+const FROM_NAME = getFromName();
 const BASE_URL = APP_MAIN_DOMAIN;
 const CRON_SECRET = Deno.env.get('CRON_SECRET') || '';
 
@@ -44,11 +45,8 @@ serve(async (req) => {
       }
     );
 
-    const requestBody = await req.json().catch(() => ({}));
-    const effectiveDate = typeof requestBody?.effectiveDate === 'string'
-      ? requestBody.effectiveDate
-      : null;
-    const today = await getEffectiveBusinessDate(supabaseClient, effectiveDate);
+    await req.json().catch(() => ({}));
+    const today = getTodayIsoDateUtc();
     const thirtyDaysAgo = addDaysIso(today, -30);
     const sixtyDaysAgo = addDaysIso(today, -60);
 
@@ -158,7 +156,7 @@ serve(async (req) => {
     for (const admin of admins) {
       const subject = `Critical Overdue Alert - ${(overdue30Plus || []).length} Loans Overdue 30+ Days`;
       const collectionsUrl = `${BASE_URL}/collections`;
-      const emailHtml = renderPlatinumEmailTemplate({
+      const emailHtml = renderMicroFinanceEmailTemplate({
         subject,
         title: 'Critical Overdue Alert',
         bodyHtml: renderBodyFromLines([
@@ -384,7 +382,7 @@ function buildCriticalOverdueEmailHtml(data: {
           </div>
 
           <p style="color: #9ca3af; font-size: 12px; margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb; text-align: center;">
-            This is an automated critical alert from Platinum Finance.<br>
+            This is an automated critical alert from Micro-Finance System.<br>
             Generated on ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}.
           </p>
         </div>

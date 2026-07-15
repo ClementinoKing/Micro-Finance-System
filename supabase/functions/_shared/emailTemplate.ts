@@ -1,3 +1,5 @@
+import { APP_MAIN_DOMAIN } from './appDomain.ts';
+
 export type EmailInfoRow = {
   label: string;
   value: string;
@@ -40,7 +42,10 @@ export function renderInfoBox(rows: EmailInfoRow[]): string {
   return `<div class="info-box">${rowHtml}</div>`;
 }
 
-export function renderPlatinumEmailTemplate(options: RenderEmailTemplateOptions): string {
+export function renderMicroFinanceEmailTemplate(options: RenderEmailTemplateOptions): string {
+  const logoUrl =
+    Deno.env.get('MICRO_FINANCE_LOGO_URL')?.trim() ||
+    `${APP_MAIN_DOMAIN}/img/micro-finance-system-logo.png`;
   const primaryCtaHtml =
     options.primaryCtaUrl && options.primaryCtaText
       ? `<a class="button" href="${escapeHtml(options.primaryCtaUrl)}">${escapeHtml(options.primaryCtaText)}</a>`
@@ -185,8 +190,8 @@ export function renderPlatinumEmailTemplate(options: RenderEmailTemplateOptions)
 <div class="container">
   <div class="header">
     <img
-      src="https://gnfbakgvmwwusgjtcivq.supabase.co/storage/v1/object/public/images/Platinum%20Finance%20LTD%20Logo.png"
-      alt="Platinum Finance Limited"
+      src="${escapeHtml(logoUrl)}"
+      alt="Micro-Finance System"
     >
   </div>
 
@@ -200,7 +205,7 @@ export function renderPlatinumEmailTemplate(options: RenderEmailTemplateOptions)
   </div>
 
   <div class="footer">
-    © 2026 Platinum Finance Limited<br>
+    © 2026 Micro-Finance System<br>
     Microfinance Core Banking &amp; Loan Management System
   </div>
 </div>

@@ -1,14 +1,15 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { APP_MAIN_DOMAIN } from '../_shared/appDomain.ts';
-import { renderBodyFromLines, renderPlatinumEmailTemplate } from '../_shared/emailTemplate.ts';
+import { renderBodyFromLines, renderMicroFinanceEmailTemplate } from '../_shared/emailTemplate.ts';
+import { getFromEmail, getFromName } from '../_shared/emailConfig.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || '';
-const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@platinumfinancelimited.com';
-const FROM_NAME = Deno.env.get('FROM_NAME') || 'Platinum Finance';
+const FROM_EMAIL = getFromEmail();
+const FROM_NAME = getFromName();
 const APP_BASE_URL = APP_MAIN_DOMAIN;
 const OUTBOUND_COMMUNICATION_ENABLED =
   (Deno.env.get('OUTBOUND_COMMUNICATION_ENABLED') || 'true').toLowerCase() === 'true';
@@ -222,7 +223,7 @@ serve(async (req) => {
     const failed: Array<{ email: string; error: string }> = [];
 
     for (const recipient of dedupedRecipients) {
-      const emailHtml = renderPlatinumEmailTemplate({
+      const emailHtml = renderMicroFinanceEmailTemplate({
         subject,
         title: 'Application Rejected',
         bodyHtml: renderBodyFromLines([

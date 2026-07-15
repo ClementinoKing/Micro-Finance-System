@@ -149,7 +149,7 @@ async function addLogoAndContactInfo(
   pageWidth: number,
   margin: number
 ): Promise<number> {
-  const logoPath = '/img/Platinum Finance LTD Logo.png';
+  const logoPath = '/img/micro-finance-system-logo.png';
   let logoHeight = 0;
 
   try {
@@ -175,7 +175,7 @@ async function addLogoAndContactInfo(
   
   const contactInfo = [
     'P. Box 3383, Lilongwe Malawi',
-    'Cell: +265 (0) 996 132 252. Email: info@platinumfinancelimited.com'
+    'Cell: +265 (0) 996 132 252. Email: support@micro-finance-system.example'
   ];
   
   contactInfo.forEach((line) => {
@@ -1487,7 +1487,7 @@ export async function generateFacilityOfferLetterPDF(
     doc.text('(The Customer)', margin + 15 + doc.getTextWidth(customerName) + 5, yPosition);
     yPosition += 6;
 
-    doc.text('2.2 PLATINUM FINANCE LIMITED (The Finance Institution)', margin + 5, yPosition);
+    doc.text('2.2 MICRO-FINANCE SYSTEM (The Finance Institution)', margin + 5, yPosition);
     yPosition += 10;
 
     // Check if we need a new page
@@ -1732,7 +1732,7 @@ export async function generateFacilityOfferLetterPDF(
     doc.setFont('times', 'normal');
     doc.text('Yours faithfully,', margin, yPosition);
     yPosition += 8;
-    doc.text('For and on Behalf of Platinum Finance Limited', margin, yPosition);
+    doc.text('For and on Behalf of Micro-Finance System', margin, yPosition);
     yPosition += 10;
 
     // CEO and Credits Officer signatures
@@ -1909,7 +1909,7 @@ export async function generateLoanAgreementFormPDF(
     ) + 3;
 
     // Lender
-    doc.text('(1) PLATINUM FINANCE LIMITED (Herein referred to as the Lender) registration', margin + 5, yPosition);
+    doc.text('(1) MICRO-FINANCE SYSTEM (Herein referred to as the Lender) registration', margin + 5, yPosition);
     yPosition += 5;
     doc.text('MCA022/20 of, P.O Box 3383, Lilongwe. Malawi. Central Africa.', margin + 5, yPosition);
     yPosition += 6;
@@ -1944,14 +1944,14 @@ export async function generateLoanAgreementFormPDF(
     yPosition += 6;
     
     doc.text('•', margin + 5, yPosition);
-    doc.text('\'Available amount\' means the amount under this Agreement given by Platinum', margin + 10, yPosition);
+    doc.text('\'Available amount\' means the amount under this Agreement given by Micro-Finance System', margin + 10, yPosition);
     yPosition += 5;
-    doc.text('Microfinance Limited to Prof/Dr/Mr/Mrs', margin + 10, yPosition);
+    doc.text('Micro-Finance System to Prof/Dr/Mr/Mrs', margin + 10, yPosition);
     if (titlePrefix) {
-      doc.text(titlePrefix, margin + 10 + doc.getTextWidth('Microfinance Limited to Prof/Dr/Mr/Mrs') + 2, yPosition);
+      doc.text(titlePrefix, margin + 10 + doc.getTextWidth('Micro-Finance System to Prof/Dr/Mr/Mrs') + 2, yPosition);
     }
     if (borrowerName) {
-      doc.text(borrowerName, margin + 10 + doc.getTextWidth('Microfinance Limited to Prof/Dr/Mr/Mrs') + (titlePrefix ? doc.getTextWidth(titlePrefix) + 2 : 0) + 2, yPosition);
+      doc.text(borrowerName, margin + 10 + doc.getTextWidth('Micro-Finance System to Prof/Dr/Mr/Mrs') + (titlePrefix ? doc.getTextWidth(titlePrefix) + 2 : 0) + 2, yPosition);
     }
     yPosition += 5;
     doc.text('for the purpose of economic upliftment.', margin + 10, yPosition);
@@ -2022,22 +2022,22 @@ export async function generateLoanAgreementFormPDF(
     doc.text('or any outstanding loans at present which the lender is not aware of', margin + 5, yPosition);
     yPosition += 8;
     
-    doc.text('3.3 Platinum shall revoke its surety on two grounds;', margin + 5, yPosition);
+    doc.text('3.3 Micro-Finance System shall revoke its surety on two grounds;', margin + 5, yPosition);
     yPosition += 6;
     doc.text('A. When the loan is not being serviced', margin + 10, yPosition);
     yPosition += 5;
     doc.text('B. when the loan period has elapsed', margin + 10, yPosition);
     yPosition += 8;
     
-    doc.text('3.4. In the event of continued default for a period exceeding 2 months, Platinum finance', margin + 5, yPosition);
+    doc.text('3.4. In the event of continued default for a period exceeding 2 months, Micro-Finance System', margin + 5, yPosition);
     yPosition += 5;
     doc.text('Limited will have to sell assigned surety to realize its losses.', margin + 5, yPosition);
     yPosition += 6;
-    doc.text('A. Where a deficit has been registered after sell of surety Platinum Finance Limited will', margin + 10, yPosition);
+    doc.text('A. Where a deficit has been registered after sell of surety Micro-Finance System will', margin + 10, yPosition);
     yPosition += 5;
     doc.text('demand the balance to cover its losses in full.', margin + 10, yPosition);
     yPosition += 5;
-    doc.text('B. Where a surplus has been registered Platinum Finance Limited will give the balance', margin + 10, yPosition);
+    doc.text('B. Where a surplus has been registered Micro-Finance System will give the balance', margin + 10, yPosition);
     yPosition += 5;
     doc.text('to the owner after deduction of all costs.', margin + 10, yPosition);
     yPosition += 10;
@@ -2094,10 +2094,10 @@ export async function generateLoanAgreementFormPDF(
     yPosition += 5;
     doc.text('purchased by way of this loan Agreement without the prior written consent of', margin + 5, yPosition);
     yPosition += 5;
-    doc.text('Platinum finance Limited.', margin + 5, yPosition);
+    doc.text('Micro-Finance System.', margin + 5, yPosition);
     yPosition += 8;
     
-    doc.text('5.3 The borrower undertakes to provide Platinum Finance Limited with financial', margin + 5, yPosition);
+    doc.text('5.3 The borrower undertakes to provide Micro-Finance System with financial', margin + 5, yPosition);
     yPosition += 5;
     doc.text('statements and figures as agreed between the parties every', margin + 5, yPosition);
     if (application.financial_statements_frequency) {
@@ -2199,7 +2199,7 @@ export async function generateLoanAgreementFormPDF(
     doc.setDrawColor(COLORS.primary.r, COLORS.primary.g, COLORS.primary.b);
     doc.setLineWidth(0.4);
     doc.line(margin + 45, yPosition + 1, pageWidth - margin, yPosition + 1);
-    doc.text('PLATINUM FINANCE LIMITED', margin + 47, yPosition - 2);
+    doc.text('MICRO-FINANCE SYSTEM', margin + 47, yPosition - 2);
     yPosition += 8;
     
     doc.setFont('times', 'bold');
@@ -2367,7 +2367,7 @@ export async function generateLoanAcknowledgementFormPDF(
     }
     yPosition += 8;
 
-    doc.text('being loan obtained from Platinum Finance Limited on the following Terms and Condition', margin, yPosition);
+    doc.text('being loan obtained from Micro-Finance System on the following Terms and Condition', margin, yPosition);
     yPosition += 10;
 
     // Loan Amount section
@@ -2631,7 +2631,7 @@ export async function generatePledgeOfSuretyPDF(
     doc.setFontSize(TYPE_SCALE.body);
     yPosition = drawBodyParagraph(
       doc,
-      '1. Platinum Finance Limited will register the collateral to show its interest and costs of registration to be borne by the client (borrower).',
+      '1. Micro-Finance System will register the collateral to show its interest and costs of registration to be borne by the client (borrower).',
       margin + 5,
       yPosition,
       pageWidth - 2 * margin - 5
@@ -2639,7 +2639,7 @@ export async function generatePledgeOfSuretyPDF(
 
     yPosition = drawBodyParagraph(
       doc,
-      '2. On satisfactory servicing of the loan, Platinum Finance Limited will surrender back the collateral and all costs to be borne by the client (borrower).',
+      '2. On satisfactory servicing of the loan, Micro-Finance System will surrender back the collateral and all costs to be borne by the client (borrower).',
       margin + 5,
       yPosition,
       pageWidth - 2 * margin - 5
@@ -2647,7 +2647,7 @@ export async function generatePledgeOfSuretyPDF(
 
     yPosition = drawBodyParagraph(
       doc,
-      '3. In event of default exceeding two months, Platinum Finance Limited will have the mandate to sell the collateral to realize its losses.',
+      '3. In event of default exceeding two months, Micro-Finance System will have the mandate to sell the collateral to realize its losses.',
       margin + 5,
       yPosition,
       pageWidth - 2 * margin - 5
@@ -2680,7 +2680,7 @@ export async function generatePledgeOfSuretyPDF(
     const borrowerName = `${client.first_name || ''} ${client.last_name || ''}`.trim();
     yPosition = drawSignatureLine(doc, 'Name of Borrower:', margin + 4, yPosition + 2, pageWidth - 2 * margin - 8, borrowerName);
     yPosition = drawSignatureLine(doc, 'Borrower Signature:', margin + 4, yPosition, pageWidth - 2 * margin - 8);
-    yPosition = drawSignatureLine(doc, 'Name of Lender:', margin + 4, yPosition, pageWidth - 2 * margin - 8, 'PLATINUM FINANCE LIMITED');
+    yPosition = drawSignatureLine(doc, 'Name of Lender:', margin + 4, yPosition, pageWidth - 2 * margin - 8, 'MICRO-FINANCE SYSTEM');
     drawSignatureLine(doc, 'Lender Signature:', margin + 4, yPosition, pageWidth - 2 * margin - 8);
 
     addProfessionalPageDecorations(

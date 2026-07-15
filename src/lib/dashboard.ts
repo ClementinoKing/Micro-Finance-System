@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import type { UserProfile } from '@/contexts/AuthContext';
-import { getBusinessDateObject } from './businessDate';
+import { getCurrentDateObject } from './currentDate';
 
 export interface DashboardScope {
   mode: 'all' | 'product';
@@ -103,7 +103,7 @@ export interface DashboardSnapshot {
 const DASHBOARD_CACHE_TTL_MS = 30_000;
 let dashboardSnapshotCache: {
   key: string;
-  businessDate: string;
+  currentDate: string;
   fetchedAt: number;
   data: DashboardSnapshot;
 } | null = null;
@@ -324,14 +324,14 @@ export async function fetchDashboardSnapshot(
   try {
     const canViewCollectorPerformance = userProfile?.role === 'admin' || userProfile?.role === 'super_admin';
     const normalizedScope = normalizeDashboardScope(scope);
-    const today = startOfDay(await getBusinessDateObject());
-    const businessDate = toDateKey(today);
+    const today = startOfDay(getCurrentDateObject());
+    const currentDate = toDateKey(today);
     const cacheKey = dashboardCacheKey(userProfile, normalizedScope);
     const now = Date.now();
     if (
       dashboardSnapshotCache
       && dashboardSnapshotCache.key === cacheKey
-      && dashboardSnapshotCache.businessDate === businessDate
+      && dashboardSnapshotCache.currentDate === currentDate
       && (now - dashboardSnapshotCache.fetchedAt) < DASHBOARD_CACHE_TTL_MS
     ) {
       return { data: dashboardSnapshotCache.data, error: null };
@@ -729,7 +729,7 @@ export async function fetchDashboardSnapshot(
 
     const expiredStatementLinks = (statementLinksResult.data || []).filter((row: any) => {
       const expiryDate = String(row.expires_at || '').slice(0, 10);
-      return expiryDate !== '' && expiryDate < businessDate && !row.revoked_at;
+      return expiryDate !== '' && expiryDate < currentDate && !row.revoked_at;
     }).length;
 
     const pastGraceCount = activeLikeLoans.filter((loan) => Number(loan.days_overdue || 0) > Number(loan.grace_period_days || 5)).length;
@@ -813,7 +813,7 @@ export async function fetchDashboardSnapshot(
 
     dashboardSnapshotCache = {
       key: cacheKey,
-      businessDate,
+    currentDate,
       fetchedAt: Date.now(),
       data: snapshot,
     };
